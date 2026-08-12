@@ -1,0 +1,74 @@
+# GHOST CHAT - Database Schema
+
+type User @table(key: "uid") {
+  uid: String! @default(expr: "auth.uid")
+  username: String!
+  email: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+  bio: String
+  profileImageUrl: String
+  isOnline: Boolean @default(value: false)
+  lastSeen: Timestamp
+}
+
+type Post @table {
+  id: UUID! @default(expr: "uuidV4()")
+  author: User!
+  contentText: String!
+  mediaUrl: String
+  mediaType: String
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type Follow @table(key: ["follower", "followed"]) {
+  follower: User!
+  followed: User!
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type Block @table(key: ["blocker", "blocked"]) {
+  blocker: User!
+  blocked: User!
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type Like @table(key: ["user", "post"]) {
+  user: User!
+  post: Post!
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type Comment @table {
+  id: UUID! @default(expr: "uuidV4()")
+  user: User!
+  post: Post!
+  text: String!
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type ChatMessage @table {
+  id: UUID! @default(expr: "uuidV4()")
+  sender: User!
+  receiver: User!
+  messageText: String!
+  isRead: Boolean @default(value: false)
+  createdAt: Timestamp! @default(expr: "request.time")
+}
+
+type Notification @table {
+  id: UUID! @default(expr: "uuidV4()")
+  user: User!
+  type: String!
+  title: String!
+  body: String
+  isRead: Boolean @default(value: false)
+  createdAt: Timestamp! @default(expr: "request.time")
+  relatedUserUid: String
+}
+
+type TypingStatus @table(key: ["userUid", "chattingWithUid"]) {
+  userUid: String!
+  chattingWithUid: String!
+  isTyping: Boolean @default(value: false)
+  updatedAt: Timestamp! @default(expr: "request.time")
+}

@@ -1,0 +1,221 @@
+# GHOST CHAT - GraphQL Mutations
+
+# ========== USER MUTATIONS ==========
+
+mutation CreateUser(
+  $username: String!
+  $email: String!
+  $profileImageUrl: String
+  $bio: String
+) @auth(level: USER) {
+  user_insert(data: {
+    uid_expr: "auth.uid"
+    username: $username
+    email: $email
+    profileImageUrl: $profileImageUrl
+    bio: $bio
+    isOnline: true
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation UpdateUserProfile(
+  $bio: String
+  $profileImageUrl: String
+) @auth(level: USER) {
+  user_update(
+    key: { uid_expr: "auth.uid" }
+    data: {
+      bio: $bio
+      profileImageUrl: $profileImageUrl
+    }
+  )
+}
+
+mutation UpdateOnlineStatus($isOnline: Boolean!) @auth(level: USER) {
+  user_update(
+    key: { uid_expr: "auth.uid" }
+    data: {
+      isOnline: $isOnline
+      lastSeen_expr: "request.time"
+    }
+  )
+}
+
+# ========== POST MUTATIONS ==========
+
+mutation CreatePost(
+  $contentText: String!
+  $mediaUrl: String
+  $mediaType: String
+) @auth(level: USER) {
+  post_insert(data: {
+    contentText: $contentText
+    mediaUrl: $mediaUrl
+    mediaType: $mediaType
+    author: { uid_expr: "auth.uid" }
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation DeletePost($postId: UUID!) @auth(level: USER) {
+  post_delete(key: { id: $postId })
+}
+
+# ========== LIKE MUTATIONS ==========
+
+mutation LikePost($postId: UUID!) @auth(level: USER) {
+  like_insert(data: {
+    user: { uid_expr: "auth.uid" }
+    post: { id: $postId }
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation UnlikePost($postId: UUID!) @auth(level: USER) {
+  like_delete(key: {
+    user: { uid_expr: "auth.uid" }
+    post: { id: $postId }
+  })
+}
+
+# ========== COMMENT MUTATIONS ==========
+
+mutation AddComment($postId: UUID!, $text: String!) @auth(level: USER) {
+  comment_insert(data: {
+    user: { uid_expr: "auth.uid" }
+    post: { id: $postId }
+    text: $text
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation DeleteComment($commentId: UUID!) @auth(level: USER) {
+  comment_delete(key: { id: $commentId })
+}
+
+# ========== FOLLOW MUTATIONS ==========
+
+mutation FollowUser($followedUid: String!) @auth(level: USER) {
+  follow_insert(data: {
+    follower: { uid_expr: "auth.uid" }
+    followed: { uid: $followedUid }
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation UnfollowUser($followedUid: String!) @auth(level: USER) {
+  follow_delete(key: {
+    follower: { uid_expr: "auth.uid" }
+    followed: { uid: $followedUid }
+  })
+}
+
+# ========== BLOCK MUTATIONS ==========
+
+mutation BlockUser($blockedUid: String!) @auth(level: USER) {
+  block_insert(data: {
+    blocker: { uid_expr: "auth.uid" }
+    blocked: { uid: $blockedUid }
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation UnblockUser($blockedUid: String!) @auth(level: USER) {
+  block_delete(key: {
+    blocker: { uid_expr: "auth.uid" }
+    blocked: { uid: $blockedUid }
+  })
+}
+
+# ========== CHAT MUTATIONS ==========
+
+mutation SendMessage(
+  $receiverUid: String!
+  $messageText: String!
+) @auth(level: USER) {
+  chatMessage_insert(data: {
+    sender: { uid_expr: "auth.uid" }
+    receiver: { uid: $receiverUid }
+    messageText: $messageText
+    isRead: false
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation MarkMessageAsRead($messageId: UUID!) @auth(level: USER) {
+  chatMessage_update(
+    key: { id: $messageId }
+    data: { isRead: true }
+  )
+}
+
+mutation MarkAllMessagesAsRead($senderUid: String!) @auth(level: USER) {
+  chatMessages_updateMany(
+    where: {
+      sender: { uid: { eq: $senderUid } }
+      receiver: { uid: { eq_expr: "auth.uid" } }
+      isRead: { eq: false }
+    }
+    data: { isRead: true }
+  )
+}
+
+# ========== TYPING STATUS MUTATIONS ==========
+
+mutation UpdateTypingStatus(
+  $chattingWithUid: String!
+  $isTyping: Boolean!
+) @auth(level: USER) {
+  typingStatus_upsert(
+    key: {
+      userUid_expr: "auth.uid"
+      chattingWithUid: $chattingWithUid
+    }
+    data: {
+      isTyping: $isTyping
+      updatedAt_expr: "request.time"
+    }
+  )
+}
+
+# ========== NOTIFICATION MUTATIONS ==========
+
+mutation CreateNotification(
+  $userUid: String!
+  $type: String!
+  $title: String!
+  $body: String
+  $relatedUserUid: String
+) @auth(level: USER) {
+  notification_insert(data: {
+    user: { uid: $userUid }
+    type: $type
+    title: $title
+    body: $body
+    isRead: false
+    relatedUserUid: $relatedUserUid
+    createdAt_expr: "request.time"
+  })
+}
+
+mutation MarkNotificationAsRead($notificationId: UUID!) @auth(level: USER) {
+  notification_update(
+    key: { id: $notificationId }
+    data: { isRead: true }
+  )
+}
+
+mutation MarkAllNotificationsAsRead @auth(level: USER) {
+  notifications_updateMany(
+    where: {
+      user: { uid: { eq_expr: "auth.uid" } }
+      isRead: { eq: false }
+    }
+    data: { isRead: true }
+  )
+}
+
+mutation DeleteNotification($notificationId: UUID!) @auth(level: USER) {
+  notification_delete(key: { id: $notificationId })
+}

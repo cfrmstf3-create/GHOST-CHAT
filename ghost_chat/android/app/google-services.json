@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "654170735883",
+    "project_id": "ghost-chat-ae9f9",
+    "storage_bucket": "ghost-chat-ae9f9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:654170735883:android:5f79f3aa05e68e71b7ce0e",
+        "android_client_info": {
+          "package_name": "com.ghostech.ghoschat"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDcF62HpyxxCAvl-LaTKWH6AXjTLFKJaL0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
