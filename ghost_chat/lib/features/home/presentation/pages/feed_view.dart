@@ -91,49 +91,50 @@ class _FeedViewState extends State<FeedView> {
               // Header
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              ShaderMask(
-                                shaderCallback: (bounds) =>
-                                    AppColors.neonGradient.createShader(bounds),
-                                child: const Text(
-                                  'GHOST CHAT',
-                                  style: TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w900,
-                                    letterSpacing: 1.5,
-                                    color: Colors.white,
-                                  ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ShaderMask(
+                              shaderCallback: (bounds) =>
+                                  AppColors.neonGradient.createShader(bounds),
+                              child: const Text(
+                                'GHOST CHAT',
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.2,
+                                  color: Colors.white,
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Hoş geldin, ${currentUser.fullName} (@${currentUser.username})',
-                            style: const TextStyle(
-                              color: AppColors.secondaryText,
-                              fontSize: 13,
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 2),
+                            Text(
+                              'Hoş geldin, ${currentUser.fullName} (@${currentUser.username})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.secondaryText,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       ElevatedButton.icon(
                         onPressed: widget.onOpenChat,
-                        icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                        icon: const Icon(Icons.chat_bubble_outline, size: 16),
                         label: const Text('Sohbetler'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primaryNeonPurple,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
+                              horizontal: 12, vertical: 10),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),

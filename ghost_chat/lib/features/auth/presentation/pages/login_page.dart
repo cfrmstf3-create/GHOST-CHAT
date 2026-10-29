@@ -158,16 +158,22 @@ class _LoginPageState extends State<LoginPage>
   // GOOGLE İLE GİRİŞ
   // ---------------------------------------------------------------
   Future<void> _signInWithGoogle() async {
-    if (!kIsWeb && Platform.isLinux) {
-      _showSetPasswordDialog(
-        prefilledEmail: _emailController.text.trim(),
-        reason: 'Linux masaüstünde Google penceresi açılamıyor.',
-      );
-      return;
-    }
     setState(() => _isLoading = true);
     try {
-      final GoogleSignInAccount? googleUser = await GoogleSignIn().signIn();
+      if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
+        setState(() => _isLoading = false);
+        _showSetPasswordDialog(
+          prefilledEmail: _emailController.text.trim(),
+          reason: 'Masaüstünde Google OAuth web görünümü kısıtlıdır. Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
+        );
+        return;
+      }
+
+      final GoogleSignIn googleSignIn = GoogleSignIn(
+        serverClientId: '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
+        scopes: ['email', 'profile'],
+      );
+      final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
       if (googleUser == null) {
         setState(() => _isLoading = false);
         return;
@@ -212,9 +218,7 @@ class _LoginPageState extends State<LoginPage>
     } on FirebaseAuthException catch (e) {
       _showErrorSnackBar(_authErrorToTurkish(e.code));
     } catch (e) {
-      // Masaüstünde Google SignIn çalışmayabilir, fallback
-      _showErrorSnackBar(
-          'Google girişi bu platformda desteklenmiyor. E-posta ile giriş yapın.');
+      _showErrorSnackBar('Google girişi hatası: $e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -224,21 +228,33 @@ class _LoginPageState extends State<LoginPage>
   // TELEFON İLE GİRİŞ - SMS GÖNDERİMİ
   // ---------------------------------------------------------------
   Future<void> _sendSmsCode() async {
-    if (!kIsWeb && Platform.isLinux) {
+    final rawPhone = _phoneController.text.trim();
+    if (rawPhone.isEmpty || rawPhone.length < 7) {
+      _showErrorSnackBar('Geçerli bir telefon numarası girin (Örn: 0555 123 4567)');
+      return;
+    }
+
+    // Uluslararası E.164 standardına otomatik çevir (+90...)
+    String formattedPhone = rawPhone.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+    if (formattedPhone.startsWith('00')) {
+      formattedPhone = '+${formattedPhone.substring(2)}';
+    } else if (formattedPhone.startsWith('0')) {
+      formattedPhone = '+90${formattedPhone.substring(1)}';
+    } else if (!formattedPhone.startsWith('+')) {
+      formattedPhone = '+90$formattedPhone';
+    }
+
+    if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
       _showErrorSnackBar(
-          'SMS doğrulaması yalnızca Android ve iOS mobil cihazlarda desteklenmektedir. Lütfen E-Posta ile giriş yapın.');
+          'SMS doğrulaması mobil platformlar (Android & iOS) için optimize edilmiştir. Masaüstünde e-posta ile anında giriş yapabilirsiniz.');
       return;
     }
-    final phone = _phoneController.text.trim();
-    if (phone.isEmpty || phone.length < 10) {
-      _showErrorSnackBar('Geçerli bir telefon numarası girin (+90...)');
-      return;
-    }
+
     setState(() => _isLoading = true);
 
     try {
       await FirebaseAuth.instance.verifyPhoneNumber(
-        phoneNumber: phone,
+        phoneNumber: formattedPhone,
         verificationCompleted: (PhoneAuthCredential credential) async {
           await FirebaseAuth.instance.signInWithCredential(credential);
           _goToHome();
@@ -253,15 +269,14 @@ class _LoginPageState extends State<LoginPage>
             _smsSent = true;
             _isLoading = false;
           });
-          _showSuccessSnackBar('SMS kodu gönderildi! 📱');
+          _showSuccessSnackBar('SMS doğrulama kodu gönderildi! 📱');
         },
         codeAutoRetrievalTimeout: (String verId) {
           _verificationId = verId;
         },
       );
     } catch (e) {
-      _showErrorSnackBar(
-          'SMS gönderim hatası. Masaüstünde telefon girişi kısıtlı olabilir.');
+      _showErrorSnackBar('SMS gönderim hatası: $e');
       setState(() => _isLoading = false);
     }
   }

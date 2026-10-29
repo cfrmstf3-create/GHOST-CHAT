@@ -222,20 +222,60 @@ class _SearchViewState extends State<SearchView> {
                               style: const TextStyle(
                                   color: AppColors.hintText, fontSize: 12),
                             ),
-                            trailing: ElevatedButton.icon(
-                              onPressed: () {
-                                data.addContact(u);
-                                widget.onOpenChat();
-                              },
-                              icon: const Icon(Icons.chat_bubble_rounded,
-                                  size: 14),
-                              label: const Text('Mesaj'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primaryNeonPurple,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 8),
-                              ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Builder(
+                                  builder: (context) {
+                                    final isMutual = data.isMutualFollow(u.uid);
+                                    final iFollow = data.isFollowing(u.uid);
+                                    final followsMe = data.isFollower(u.uid);
+
+                                    if (isMutual) {
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                        margin: const EdgeInsets.only(right: 6),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF10B981).withOpacity(0.15),
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: const Color(0xFF10B981), width: 0.8),
+                                        ),
+                                        child: const Text('GT 🤝',
+                                            style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
+                                      );
+                                    }
+
+                                    return TextButton(
+                                      onPressed: () => data.toggleFollow(u.uid),
+                                      style: TextButton.styleFrom(
+                                        backgroundColor: iFollow
+                                            ? AppColors.lightGray
+                                            : (followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      child: Text(
+                                        iFollow
+                                            ? 'Takipten Çık'
+                                            : (followsMe ? 'Geri Takip (GT)' : 'Takip Et'),
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  onPressed: () {
+                                    data.addContact(u);
+                                    widget.onOpenChat();
+                                  },
+                                  icon: const Icon(Icons.chat_bubble_rounded, size: 18, color: AppColors.lightNeonPurple),
+                                  tooltip: 'Mesaj',
+                                ),
+                              ],
                             ),
                           );
                         },

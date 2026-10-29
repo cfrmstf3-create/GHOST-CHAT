@@ -516,6 +516,15 @@ class AppDataService extends ChangeNotifier {
   List<GhostPostModel> get posts => List.unmodifiable(_posts);
 
   final Map<String, List<GhostChatMessage>> _chatMessages = {};
+  Map<String, List<GhostChatMessage>> get chatMessages => Map.unmodifiable(_chatMessages);
+
+  int get totalUnreadDirectMessagesCount {
+    int count = 0;
+    _chatMessages.forEach((_, list) {
+      count += list.where((m) => m.senderUid != currentUser.uid && !m.isRead).length;
+    });
+    return count;
+  }
 
   final List<GhostNotificationItem> _notifications = [];
   List<GhostNotificationItem> get notifications =>
@@ -556,10 +565,21 @@ class AppDataService extends ChangeNotifier {
   bool get stealthMode => _stealthMode;
   bool get desktopNotifications => _desktopNotifications;
 
-  // Takipçiler / Arkadaşlar
+  // Takipçiler / Arkadaşlar (GT - Karşılıklı Takip Sistemi)
   final Set<String> _followingUids = {};
   Set<String> get followingUids => Set.unmodifiable(_followingUids);
   bool isFollowing(String uid) => _followingUids.contains(uid);
+
+  final Set<String> _followerUids = {};
+  Set<String> get followerUids => Set.unmodifiable(_followerUids);
+  bool isFollower(String uid) => _followerUids.contains(uid);
+
+  /// Karşılıklı takipleşme (GT) durumu: İki taraf da birbirini takip ediyorsa true
+  bool isMutualFollow(String uid) {
+    if (uid.isEmpty) return false;
+    if (_currentUser != null && uid == _currentUser!.uid) return true;
+    return _followingUids.contains(uid) && _followerUids.contains(uid);
+  }
 
   // Etiketler (Hashtag'ler)
   final List<String> _tags = [
@@ -672,10 +692,14 @@ class AppDataService extends ChangeNotifier {
         });
       }
 
-      // Takip edilenler
+      // Takip edilenler ve Takipçiler
       final followList = prefs.getStringList('following_uids') ?? [];
       _followingUids.clear();
       _followingUids.addAll(followList);
+
+      final followerList = prefs.getStringList('follower_uids') ?? [];
+      _followerUids.clear();
+      _followerUids.addAll(followerList);
 
       // Özel etiketler
       final customTags = prefs.getStringList('custom_tags') ?? [];
@@ -763,8 +787,9 @@ class AppDataService extends ChangeNotifier {
       await prefs.setString(
           'user_channel_messages', jsonEncode(channelMsgsMap));
 
-      // Takip edilenler ve etiketleri kaydet
+      // Takip edilenler, takipçiler ve etiketleri kaydet
       await prefs.setStringList('following_uids', _followingUids.toList());
+      await prefs.setStringList('follower_uids', _followerUids.toList());
       await prefs.setStringList('custom_tags', _tags);
       await prefs.setBool('desktop_notifications', _desktopNotifications);
     } catch (e) {
@@ -1038,13 +1063,73 @@ class AppDataService extends ChangeNotifier {
         list.sort((a, b) => a.timestamp.compareTo(b.timestamp));
       }
 
-      // Yeni kişileri profil bilgileriyle ekle
+      // Yeni kişileri profil bilgileriyle ekle ve Bulut Kişilerini / Takipleşenleri Çek
       final unknown = newChats.keys
           .where((uid) => !_allUsers.any((u) => u.uid == uid))
           .toList();
       final fetchedUsers = unknown.isEmpty
           ? <Map<String, dynamic>>[]
           : await FirestoreService.fetchUsersByIds(unknown);
+
+      // Buluttaki kayıtlı rehberi ve takipçileri senkronize et (Farklı cihazda kaybolmayı önler)
+      List<Map<String, dynamic>> cloudContacts = [];
+      List<Map<String, dynamic>> cloudFollowing = [];
+      List<Map<String, dynamic>> cloudFollowers = [];
+      try {
+        cloudContacts = await FirestoreService.fetchUserContacts(me);
+        cloudFollowing = await FirestoreService.getFollowing(me);
+        cloudFollowers = await FirestoreService.getFollowers(me);
+
+        for (final f in cloudFollowing) {
+          final fUid = '${f['uid'] ?? ''}';
+          if (fUid.isNotEmpty) _followingUids.add(fUid);
+        }
+        for (final f in cloudFollowers) {
+          final fUid = '${f['uid'] ?? ''}';
+          if (fUid.isNotEmpty) _followerUids.add(fUid);
+        }
+      } catch (_) {}
+
+      // Tüm kişileri tek çatı altında toplayıp _allUsers'a ekle
+      final allIncomingUserMaps = [
+        ...fetchedUsers,
+        ...cloudContacts,
+        ...cloudFollowing,
+        ...cloudFollowers
+      ];
+      for (final uMap in allIncomingUserMaps) {
+        final uUid = '${uMap['uid'] ?? ''}';
+        if (uUid.isEmpty || uUid == me) continue;
+        final u = GhostUserModel(
+          uid: uUid,
+          username: '${uMap['username'] ?? 'kullanici'}',
+          fullName: '${uMap['fullName'] ?? uMap['username'] ?? 'Kullanıcı'}',
+          email: '${uMap['email'] ?? ''}',
+          profileImageUrl: uMap['profileImageUrl'] as String?,
+          bio: '${uMap['bio'] ?? ''}',
+          isOnline: uMap['isOnline'] == true,
+          followersCount: _int(uMap['followersCount']),
+          followingCount: _int(uMap['followingCount']),
+        );
+        final existingIdx = _allUsers.indexWhere((x) => x.uid == u.uid);
+        if (existingIdx >= 0) {
+          _allUsers[existingIdx] = u;
+        } else {
+          _allUsers.add(u);
+        }
+      }
+
+      // Eğer hala _allUsers içinde bulunamayan mesaj partneri varsa güvenli placeholder ekle
+      for (final uid in newChats.keys) {
+        if (!_allUsers.any((x) => x.uid == uid)) {
+          _allUsers.add(GhostUserModel(
+            uid: uid,
+            username: 'kullanici_${uid.length > 5 ? uid.substring(0, 5) : uid}',
+            fullName: 'Kullanıcı ($uid)',
+            email: '$uid@ghostchat.im',
+          ));
+        }
+      }
 
       // ── Bildirimler ──
       final cloudNotifs = (r[3] as List).cast<Map<String, dynamic>>();
@@ -1334,17 +1419,20 @@ class AppDataService extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --- INSTAGRAM TARZI ARKADAŞ / TAKİP SİSTEMİ ---
+  // --- INSTAGRAM TARZI ARKADAŞ / TAKİP SİSTEMİ (GT) ---
   void toggleFollow(String targetUid) {
     if (targetUid.isEmpty || targetUid == currentUser.uid) return;
     final isNowFollowing = !_followingUids.contains(targetUid);
     if (isNowFollowing) {
       _followingUids.add(targetUid);
+      FirestoreService.followUser(targetUid, currentUid: currentUser.uid);
+      FirestoreService.saveUserContact(targetUid, currentUid: currentUser.uid);
       _currentUser = _currentUser?.copyWith(
         followingCount: (_currentUser?.followingCount ?? 0) + 1,
       );
     } else {
       _followingUids.remove(targetUid);
+      FirestoreService.unfollowUser(targetUid, currentUid: currentUser.uid);
       final currentFollowing = _currentUser?.followingCount ?? 1;
       _currentUser = _currentUser?.copyWith(
         followingCount: currentFollowing > 0 ? currentFollowing - 1 : 0,
@@ -1542,9 +1630,11 @@ class AppDataService extends ChangeNotifier {
   void addContact(GhostUserModel user) {
     if (!_allUsers.any((u) => u.uid == user.uid)) {
       _allUsers.add(user);
-      _saveToStorage();
-      notifyListeners();
     }
+    // Buluta kaydet (cihazlar arası kaybolmayı önler)
+    FirestoreService.saveUserContact(user.uid, currentUid: currentUser.uid);
+    _saveToStorage();
+    notifyListeners();
   }
 
   /// Kayıt/giriş sonrası kullanıcıyı arama indeksine ekle.

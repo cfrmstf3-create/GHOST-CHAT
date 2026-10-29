@@ -60,6 +60,18 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   Future<void> _sendMessage() async {
     if (_selectedUserUid == null || _selectedUserUid!.isEmpty) return;
+
+    final isMutual = AppDataService.instance.isMutualFollow(_selectedUserUid!);
+    if (!isMutual) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('⚠️ Mesaj gönderebilmek için Instagram tarzı karşılıklı takipleşmeniz (GT) gerekmektedir.'),
+          backgroundColor: AppColors.surfaceColor,
+        ),
+      );
+      return;
+    }
+
     final text = _messageController.text.trim();
     if (text.isEmpty && _selectedChatImage == null) return;
 
@@ -941,6 +953,68 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                 ],
                               ),
                             ),
+
+                          // Instagram Tarzı Karşılıklı Takip (GT) Bannerı
+                          Builder(
+                            builder: (context) {
+                              final isMutual = data.isMutualFollow(selectedContact.uid);
+                              final iFollow = data.isFollowing(selectedContact.uid);
+                              final followsMe = data.isFollower(selectedContact.uid);
+
+                              if (isMutual) {
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(vertical: 3),
+                                  color: const Color(0xFF10B981).withOpacity(0.1),
+                                  child: const Center(
+                                    child: Text(
+                                      '🤝 Karşılıklı Takipleşiyorsunuz (GT) • Uçtan Uca Şifreli',
+                                      style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                );
+                              }
+
+                              return Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                color: const Color(0xFF1E1F22),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      followsMe ? Icons.volunteer_activism_rounded : Icons.lock_outline_rounded,
+                                      color: followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        followsMe
+                                            ? 'Bu kullanıcı seni takip ediyor! Mesajlaşabilmek için sen de geri takip et (GT).'
+                                            : (iFollow
+                                                ? 'Karşı tarafın geri takip etmesi (GT) bekleniyor ⏳'
+                                                : 'Mesajlaşabilmek için karşılıklı takipleşmeniz (GT) gerekir.'),
+                                        style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (!iFollow)
+                                      ElevatedButton(
+                                        onPressed: () => data.toggleFollow(selectedContact.uid),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple,
+                                          foregroundColor: Colors.white,
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        child: Text(followsMe ? 'Geri Takip Et' : 'Takip Et', style: const TextStyle(fontSize: 11)),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
 
                           // Input alanı
                           Container(

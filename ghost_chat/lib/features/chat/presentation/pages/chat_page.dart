@@ -370,68 +370,202 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             ),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceColor,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.1),
-                  blurRadius: 4,
-                  offset: const Offset(0, -2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  onPressed: _pickImage,
-                  tooltip: 'Fotoğraf Ekle',
-                  icon: const Icon(Icons.attach_file,
-                      color: AppColors.lightNeonPurple),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _messageController,
-                    decoration: InputDecoration(
-                      hintText: 'Mesaj yaz...',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(24),
-                        borderSide: BorderSide.none,
+          // ── INSTAGRAM USULÜ KARŞILIKLI TAKİP (GT) BANNERI ──
+          Builder(
+            builder: (context) {
+              final otherUid = widget.otherUser['uid'] as String? ?? '';
+              final data = AppDataService.instance;
+              final isMutual = data.isMutualFollow(otherUid);
+              final iFollow = data.isFollowing(otherUid);
+              final followsMe = data.isFollower(otherUid);
+
+              if (isMutual) {
+                return Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  color: const Color(0xFF10B981).withOpacity(0.12),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.verified_rounded, color: Color(0xFF10B981), size: 14),
+                      SizedBox(width: 6),
+                      Text(
+                        'Karşılıklı Takipleşiyorsunuz (GT) • Uçtan Uca Şifreli',
+                        style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.w600),
                       ),
-                      filled: true,
-                      fillColor: AppColors.lightGray,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
+                    ],
+                  ),
+                );
+              }
+
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E1F22),
+                  border: Border(
+                    top: BorderSide(color: AppColors.primaryNeonPurple.withOpacity(0.3)),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      followsMe ? Icons.volunteer_activism_rounded : Icons.lock_outline_rounded,
+                      color: followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple,
+                      size: 24,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            followsMe
+                                ? 'Bu kullanıcı seni takip ediyor! (GT)'
+                                : (iFollow
+                                    ? 'Geri Takip (GT) Bekleniyor ⏳'
+                                    : 'Mesajlaşmak için takipleşmelisiniz'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            followsMe
+                                ? 'Mesaj gönderebilmek için sen de geri takip et.'
+                                : (iFollow
+                                    ? 'Karşı taraf seni geri takip ettiğinde mesajlaşma açılacaktır.'
+                                    : 'Instagram usulü mesajlaşabilmek için karşılıklı takipleşmeniz (GT) gerekir.'),
+                            style: const TextStyle(
+                              color: AppColors.secondaryText,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    maxLines: null,
-                    textCapitalization: TextCapitalization.sentences,
-                  ),
+                    const SizedBox(width: 8),
+                    if (!iFollow)
+                      ElevatedButton(
+                        onPressed: () {
+                          data.toggleFollow(otherUid);
+                          setState(() {});
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                        child: Text(
+                          followsMe ? 'Geri Takip Et (GT)' : 'Takip Et',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.white12,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Takip Edildi ⏳',
+                          style: TextStyle(color: Colors.white70, fontSize: 11),
+                        ),
+                      ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: AppColors.neonGradient,
-                    shape: BoxShape.circle,
-                  ),
-                  child: IconButton(
-                    onPressed: _isUploading ? null : _sendMessage,
-                    icon: _isUploading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.send, color: Colors.white),
-                  ),
+              );
+            },
+          ),
+
+          // ── MESAJ YAZMA ÇUBUĞU ──
+          Builder(
+            builder: (context) {
+              final otherUid = widget.otherUser['uid'] as String? ?? '';
+              final isMutual = AppDataService.instance.isMutualFollow(otherUid);
+
+              return Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceColor,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.1),
+                      blurRadius: 4,
+                      offset: const Offset(0, -2),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: isMutual ? _pickImage : null,
+                      tooltip: 'Fotoğraf Ekle',
+                      icon: Icon(
+                        Icons.attach_file,
+                        color: isMutual ? AppColors.lightNeonPurple : AppColors.hintText,
+                      ),
+                    ),
+                    Expanded(
+                      child: TextField(
+                        controller: _messageController,
+                        enabled: isMutual,
+                        decoration: InputDecoration(
+                          hintText: isMutual
+                              ? 'Mesaj yaz...'
+                              : 'Mesajlaşmak için karşılıklı takipleşin (GT)...',
+                          hintStyle: TextStyle(
+                            color: isMutual ? AppColors.hintText : AppColors.hintText.withOpacity(0.6),
+                            fontSize: 13,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide.none,
+                          ),
+                          filled: true,
+                          fillColor: AppColors.lightGray,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 10,
+                          ),
+                        ),
+                        maxLines: null,
+                        textCapitalization: TextCapitalization.sentences,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: isMutual ? AppColors.neonGradient : null,
+                        color: isMutual ? null : AppColors.lightGray,
+                        shape: BoxShape.circle,
+                      ),
+                      child: IconButton(
+                        onPressed: (!isMutual || _isUploading) ? null : _sendMessage,
+                        icon: _isUploading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                Icons.send,
+                                color: isMutual ? Colors.white : AppColors.hintText,
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),

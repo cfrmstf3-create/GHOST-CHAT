@@ -9,6 +9,7 @@ import '../../../../core/widgets/ghost_logo.dart';
 import 'feed_view.dart';
 import '../../../chat/presentation/pages/call_screen.dart';
 import '../../../chat/presentation/pages/desktop_chat_view.dart';
+import '../../../chat/presentation/pages/mobile_chat_view.dart';
 import '../../../servers/presentation/pages/servers_view.dart';
 import 'search_view.dart';
 import 'notifications_view.dart';
@@ -101,21 +102,24 @@ class _HomePageState extends State<HomePage> {
         final data = AppDataService.instance;
         final unreadNotifs = data.notifications.where((n) => !n.isRead).length;
 
-        final List<Widget> pages = [
-          FeedView(onOpenChat: () => _navigateToIndex(1)),
-          const DesktopChatView(),
-          const ServersView(),
-          SearchView(onOpenChat: () => _navigateToIndex(1)),
-          const NotificationsView(),
-          const ProfileView(),
-          const SettingsView(),
-        ];
+        // Okunmamış toplam direkt mesaj sayısı
+        final unreadChatCount = data.totalUnreadDirectMessagesCount;
 
         return LayoutBuilder(
           builder: (context, constraints) {
             final isDesktop = constraints.maxWidth >= 750;
 
             if (isDesktop) {
+              final List<Widget> desktopPages = [
+                FeedView(onOpenChat: () => _navigateToIndex(1)),
+                const DesktopChatView(),
+                const ServersView(),
+                SearchView(onOpenChat: () => _navigateToIndex(1)),
+                const NotificationsView(),
+                const ProfileView(),
+                const SettingsView(),
+              ];
+
               return Scaffold(
                 backgroundColor: AppColors.backgroundColor,
                 body: Row(
@@ -125,58 +129,134 @@ class _HomePageState extends State<HomePage> {
 
                     // Main View Content
                     Expanded(
-                      child: pages[_selectedIndex],
+                      child: desktopPages[_selectedIndex.clamp(0, desktopPages.length - 1)],
                     ),
                   ],
                 ),
               );
             }
 
-            // Compact / Resized Window Mode
+            // ── MOBİL ARAYÜZ (Modern 5 Sekmeli Instagram/Discord Stili) ──
+            final List<Widget> mobilePages = [
+              FeedView(onOpenChat: () => _navigateToIndex(2)),
+              SearchView(onOpenChat: () => _navigateToIndex(2)),
+              const MobileChatView(),
+              const ServersView(),
+              const ProfileView(),
+            ];
+
+            final mobileIndex = _selectedIndex.clamp(0, mobilePages.length - 1);
+
             return Scaffold(
               backgroundColor: AppColors.backgroundColor,
-              body: pages[_selectedIndex],
-              bottomNavigationBar: BottomNavigationBar(
-                type: BottomNavigationBarType.fixed,
-                currentIndex: _selectedIndex,
-                onTap: _navigateToIndex,
-                selectedItemColor: AppColors.primaryNeonPurple,
-                unselectedItemColor: AppColors.hintText,
-                backgroundColor: AppColors.surfaceColor,
-                items: [
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.home_rounded),
-                    label: 'Akış',
-                  ),
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.chat_bubble_rounded),
-                    label: 'Sohbet',
-                  ),
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.dns_rounded),
-                    label: 'Sunucular',
-                  ),
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.search_rounded),
-                    label: 'Keşfet',
-                  ),
-                  BottomNavigationBarItem(
-                    icon: Badge(
-                      isLabelVisible: unreadNotifs > 0,
-                      label: Text('$unreadNotifs'),
-                      child: const Icon(Icons.notifications_rounded),
+              appBar: mobileIndex == 2 // Sohbet sayfasının kendi özel başlığı var
+                  ? null
+                  : AppBar(
+                      backgroundColor: AppColors.surfaceColor,
+                      elevation: 0,
+                      title: Row(
+                        children: [
+                          const GhostLogo(size: 26, showText: false),
+                          const SizedBox(width: 8),
+                          ShaderMask(
+                            shaderCallback: (bounds) => AppColors.neonGradient.createShader(bounds),
+                            child: const Text(
+                              'GHOST CHAT',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 1.2,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      actions: [
+                        // Bildirimler
+                        IconButton(
+                          icon: Badge(
+                            isLabelVisible: unreadNotifs > 0,
+                            label: Text('$unreadNotifs'),
+                            backgroundColor: AppColors.primaryNeonPurple,
+                            child: const Icon(Icons.notifications_outlined, color: Colors.white, size: 22),
+                          ),
+                          tooltip: 'Bildirimler',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const NotificationsView()),
+                            );
+                          },
+                        ),
+                        // Ayarlar
+                        IconButton(
+                          icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 22),
+                          tooltip: 'Ayarlar',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const SettingsView()),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                      ],
                     ),
-                    label: 'Bildirim',
+              body: mobilePages[mobileIndex],
+              bottomNavigationBar: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceColor,
+                  border: Border(
+                    top: BorderSide(color: AppColors.lightGray.withOpacity(0.3), width: 0.8),
                   ),
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.person_rounded),
-                    label: 'Profil',
-                  ),
-                  const BottomNavigationBarItem(
-                    icon: Icon(Icons.settings_rounded),
-                    label: 'Ayarlar',
-                  ),
-                ],
+                ),
+                child: BottomNavigationBar(
+                  type: BottomNavigationBarType.fixed,
+                  currentIndex: mobileIndex,
+                  onTap: _navigateToIndex,
+                  selectedItemColor: AppColors.primaryNeonPurple,
+                  unselectedItemColor: AppColors.hintText,
+                  backgroundColor: AppColors.surfaceColor,
+                  selectedFontSize: 11,
+                  unselectedFontSize: 11,
+                  elevation: 0,
+                  items: [
+                    const BottomNavigationBarItem(
+                      icon: Icon(Icons.home_rounded),
+                      activeIcon: Icon(Icons.home_rounded, color: AppColors.primaryNeonPurple),
+                      label: 'Akış',
+                    ),
+                    const BottomNavigationBarItem(
+                      icon: Icon(Icons.search_rounded),
+                      activeIcon: Icon(Icons.search_rounded, color: AppColors.primaryNeonPurple),
+                      label: 'Keşfet',
+                    ),
+                    BottomNavigationBarItem(
+                      icon: Badge(
+                        isLabelVisible: unreadChatCount > 0,
+                        label: Text('$unreadChatCount'),
+                        backgroundColor: AppColors.primaryNeonPurple,
+                        child: const Icon(Icons.chat_bubble_rounded),
+                      ),
+                      activeIcon: Badge(
+                        isLabelVisible: unreadChatCount > 0,
+                        label: Text('$unreadChatCount'),
+                        backgroundColor: AppColors.primaryNeonPurple,
+                        child: const Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
+                      ),
+                      label: 'Sohbet',
+                    ),
+                    const BottomNavigationBarItem(
+                      icon: Icon(Icons.dns_rounded),
+                      activeIcon: Icon(Icons.dns_rounded, color: AppColors.primaryNeonPurple),
+                      label: 'Sunucular',
+                    ),
+                    const BottomNavigationBarItem(
+                      icon: Icon(Icons.person_rounded),
+                      activeIcon: Icon(Icons.person_rounded, color: AppColors.primaryNeonPurple),
+                      label: 'Profil',
+                    ),
+                  ],
+                ),
               ),
             );
           },

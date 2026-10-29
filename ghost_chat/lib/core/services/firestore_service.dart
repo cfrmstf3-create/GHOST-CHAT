@@ -599,47 +599,84 @@ class FirestoreService {
     }
   }
 
+  static const String _contactsCollection = 'user_contacts';
+
   // ========== FOLLOW OPERATIONS ==========
 
-  static Future<void> followUser(String followedUid) async {
+  static Future<void> followUser(String followedUid, {String? currentUid}) async {
+    final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
+    if (uid == null || uid.isEmpty || followedUid.isEmpty) return;
+
+    final followId = '${uid}_$followedUid';
+    if (_rest) {
+      await FirestoreRest.setDoc(_followsCollection, followId, {
+        'followerUid': uid,
+        'followedUid': followedUid,
+        'createdAt': DateTime.now(),
+      });
+      // Karşı tarafa bildirim gönder
+      try {
+        await createNotification(
+          userUid: followedUid,
+          type: 'follow',
+          title: 'Yeni Takipçi 👥',
+          body: 'Seni takip etmeye başladı. Karşılıklı mesajlaşabilmek için sen de geri takip et (GT)!',
+          relatedUserUid: uid,
+        );
+      } catch (_) {}
+      return;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return;
+    if (db == null) return;
 
     try {
-      final followId = '${uid}_$followedUid';
       await db.collection(_followsCollection).doc(followId).set({
         'followerUid': uid,
         'followedUid': followedUid,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      try {
+        await createNotification(
+          userUid: followedUid,
+          type: 'follow',
+          title: 'Yeni Takipçi 👥',
+          body: 'Seni takip etmeye başladı. Karşılıklı mesajlaşabilmek için sen de geri takip et (GT)!',
+          relatedUserUid: uid,
+        );
+      } catch (_) {}
     } catch (_) {}
   }
 
-  static Future<void> unfollowUser(String followedUid) async {
+  static Future<void> unfollowUser(String followedUid, {String? currentUid}) async {
+    final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
+    if (uid == null || uid.isEmpty || followedUid.isEmpty) return;
+
+    final followId = '${uid}_$followedUid';
+    if (_rest) {
+      await FirestoreRest.deleteDoc(_followsCollection, followId);
+      return;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return;
+    if (db == null) return;
 
     try {
-      final followId = '${uid}_$followedUid';
       await db.collection(_followsCollection).doc(followId).delete();
     } catch (_) {}
   }
 
-  static Future<bool> isFollowing(String otherUid) async {
+  static Future<bool> isFollowing(String otherUid, {String? currentUid}) async {
+    final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
+    if (uid == null || uid.isEmpty || otherUid.isEmpty) return false;
+
+    final followId = '${uid}_$otherUid';
+    if (_rest) {
+      final doc = await FirestoreRest.getDoc(_followsCollection, followId);
+      return doc != null;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return false;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return false;
+    if (db == null) return false;
 
     try {
-      final followId = '${uid}_$otherUid';
       final doc = await db.collection(_followsCollection).doc(followId).get();
       return doc.exists;
     } catch (_) {
@@ -647,20 +684,25 @@ class FirestoreService {
     }
   }
 
-  static Future<bool> areMutualFollowers(String otherUid) async {
+  static Future<bool> areMutualFollowers(String otherUid, {String? currentUid}) async {
+    final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
+    if (uid == null || uid.isEmpty || otherUid.isEmpty) return false;
+    if (uid == otherUid) return true; // Kendi kendisiyle konuşabilir
+
+    final followId1 = '${uid}_$otherUid';
+    final followId2 = '${otherUid}_$uid';
+
+    if (_rest) {
+      final doc1 = await FirestoreRest.getDoc(_followsCollection, followId1);
+      final doc2 = await FirestoreRest.getDoc(_followsCollection, followId2);
+      return doc1 != null && doc2 != null;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return false;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return false;
+    if (db == null) return false;
 
     try {
-      final followId1 = '${uid}_$otherUid';
-      final followId2 = '${otherUid}_$uid';
-
       final doc1 = await db.collection(_followsCollection).doc(followId1).get();
       final doc2 = await db.collection(_followsCollection).doc(followId2).get();
-
       return doc1.exists && doc2.exists;
     } catch (_) {
       return false;
@@ -668,6 +710,13 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> getFollowers(String uid) async {
+    if (_rest) {
+      final res = await FirestoreRest.query(_followsCollection, where: [
+        ['followedUid', '==', uid]
+      ]);
+      final uids = res.map((d) => '${d['followerUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
+      return fetchUsersByIds(uids);
+    }
     final db = _db;
     if (db == null) return [];
     try {
@@ -691,6 +740,13 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> getFollowing(String uid) async {
+    if (_rest) {
+      final res = await FirestoreRest.query(_followsCollection, where: [
+        ['followerUid', '==', uid]
+      ]);
+      final uids = res.map((d) => '${d['followedUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
+      return fetchUsersByIds(uids);
+    }
     final db = _db;
     if (db == null) return [];
     try {
@@ -708,6 +764,52 @@ class FirestoreService {
         }
       }
       return following;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // ========== CONTACTS SYNC OPERATIONS ==========
+
+  static Future<void> saveUserContact(String contactUid, {String? currentUid}) async {
+    final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
+    if (uid == null || uid.isEmpty || contactUid.isEmpty || uid == contactUid) return;
+
+    final contactDocId = '${uid}_$contactUid';
+    final data = {
+      'ownerUid': uid,
+      'contactUid': contactUid,
+      'savedAt': DateTime.now(),
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc(_contactsCollection, contactDocId, data);
+      return;
+    }
+    final db = _db;
+    if (db == null) return;
+    try {
+      await db.collection(_contactsCollection).doc(contactDocId).set(data);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchUserContacts(String uid) async {
+    if (uid.isEmpty) return [];
+    if (_rest) {
+      final res = await FirestoreRest.query(_contactsCollection, where: [
+        ['ownerUid', '==', uid]
+      ]);
+      final uids = res.map((c) => '${c['contactUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
+      return fetchUsersByIds(uids);
+    }
+    final db = _db;
+    if (db == null) return [];
+    try {
+      final snapshot = await db
+          .collection(_contactsCollection)
+          .where('ownerUid', isEqualTo: uid)
+          .get();
+      final uids = snapshot.docs.map((d) => '${d.data()['contactUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
+      return fetchUsersByIds(uids);
     } catch (_) {
       return [];
     }
