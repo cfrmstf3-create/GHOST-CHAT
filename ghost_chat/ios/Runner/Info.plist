@@ -26,6 +26,25 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+
+	<!-- WebRTC Kamera ve Mikrofon İzinleri -->
+	<key>NSCameraUsageDescription</key>
+	<string>GHOST CHAT, görüntülü arama yapabilmeniz ve profil fotoğrafı çekebilmeniz için kameranıza erişim ister.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>GHOST CHAT, sesli ve görüntülü arama gerçekleştirebilmeniz için mikrofonunuza erişim ister.</string>
+
+	<!-- Fotoğraf ve Medya İzinleri -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>GHOST CHAT, sohbetlerde fotoğraf ve video gönderebilmeniz için galerinize erişim ister.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>GHOST CHAT, fotoğrafları cihazınıza kaydedebilmek için galeriye yazma izni ister.</string>
+
+	<!-- Arka Plan Ses ve Arama Modları -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>voip</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

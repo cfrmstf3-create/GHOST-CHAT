@@ -302,6 +302,15 @@ class WebRTCService {
     });
   }
 
+  /// Toggle speakerphone (mobil: Android & iOS hoparlör / ahize geçişi)
+  void setSpeakerphoneOn(bool enable) {
+    try {
+      Helper.setSpeakerphoneOn(enable);
+    } catch (e) {
+      debugPrint('Speakerphone ayarlama hatası: $e');
+    }
+  }
+
   /// Switch camera (front/back)
   Future<void> switchCamera() async {
     if (_localStream == null) return;

@@ -220,6 +220,7 @@ class _CallScreenState extends State<CallScreen>
           _localRenderer.srcObject = stream;
           _webrtcInitialized = true;
         });
+        _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
       }
 
       // WebRTC bağlantı durumlarını dinle
@@ -773,7 +774,10 @@ class _CallScreenState extends State<CallScreen>
                   ? AppColors.primaryNeonPurple.withOpacity(0.5)
                   : AppColors.surfaceColor,
               label: _isSpeakerOn ? 'Hoparlör Açık' : 'Hoparlör',
-              onPressed: () => setState(() => _isSpeakerOn = !_isSpeakerOn),
+              onPressed: () {
+                setState(() => _isSpeakerOn = !_isSpeakerOn);
+                _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
+              },
             ),
           ],
         ),

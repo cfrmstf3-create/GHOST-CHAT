@@ -29,7 +29,7 @@ class GhostChatApp extends StatelessWidget {
       animation: AppDataService.instance,
       builder: (context, _) {
         return MaterialApp(
-          title: 'GHOST CHAT - Desktop GUI (Linux & Windows)',
+          title: 'GHOST CHAT',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.darkTheme,
           home: const SplashPage(),
