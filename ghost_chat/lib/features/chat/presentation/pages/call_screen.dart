@@ -93,30 +93,7 @@ class _CallScreenState extends State<CallScreen>
   Future<void> _startOutgoingCall() async {
     final currentUser = AppDataService.instance.currentUser;
 
-    // 1. Firestore'da çağrı dokümanı oluştur (status: ringing)
-    await FirestoreService.initiateCall(
-      callId: _callId,
-      callerUid: currentUser.uid,
-      callerName: currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username,
-      callerAvatar: currentUser.profileImageUrl,
-      receiverUid: widget.remoteUser.uid,
-      callType: widget.callType == CallType.video ? 'video' : 'voice',
-    );
-
-    // 2. 45 saniyelik çalma zaman aşımı (açmazsa kapat)
-    _ringingTimeoutTimer = Timer(const Duration(seconds: 45), () {
-      if (mounted && !_remoteAccepted && _callState == CallState.ringing) {
-        setState(() {
-          _customStatusMessage = 'Cevap Verilmedi';
-        });
-        _endCall(remoteTriggered: true);
-      }
-    });
-
-    // 3. WebRTC donanımını başlat ve Offer SDP'si üret
-    await _initWebRTC(isCaller: true);
-
-    // 4. Firestore'daki çağrı durumunu dinle (Karşı taraf açtı mı / reddetti mi?)
+    // 1. Sinyal ve Durum Dinleyicilerini HEMEN en başta başlat (hiçbir olayı kaçırma)
     _callSub = FirestoreService.listenToCallUpdates(_callId).listen((callData) {
       if (!mounted) return;
       final status = callData['status']?.toString();
@@ -127,16 +104,27 @@ class _CallScreenState extends State<CallScreen>
           _customStatusMessage = 'Çağrı Reddedildi';
         });
         _endCall(remoteTriggered: true);
-      } else if (status == 'ended') {
+      } else if (status == 'ended' || status == 'cancelled') {
         _ringingTimeoutTimer?.cancel();
         setState(() {
           _customStatusMessage = 'Arama Sona Erdi';
         });
         _endCall(remoteTriggered: true);
-      } else if (status == 'inCall' && !_remoteAccepted) {
+      } else if ((status == 'inCall' || status == 'accepted') && !_remoteAccepted) {
         // KARŞI TARAF TELEFONU AÇTI!
         _remoteAccepted = true;
         _ringingTimeoutTimer?.cancel();
+
+        // Karşı taraf açtıysa en fazla 2.5 sn içinde inCall ekranına ve süre sayacına geç
+        Timer(const Duration(milliseconds: 2500), () {
+          if (mounted && _callState != CallState.inCall && _callState != CallState.ended) {
+            setState(() {
+              _callState = CallState.inCall;
+              _customStatusMessage = '';
+            });
+            _startCallTimer();
+          }
+        });
 
         // Answer SDP varsa al ve hemen inCall durumuna geç
         if (callData.containsKey('answer') && !_answerProcessed) {
@@ -151,14 +139,16 @@ class _CallScreenState extends State<CallScreen>
             _startCallTimer();
           }
         } else {
-          setState(() {
-            _callState = CallState.connecting;
-            _customStatusMessage = 'Karşı taraf açtı, ses bağlanıyor...';
-          });
+          if (mounted) {
+            setState(() {
+              _callState = CallState.connecting;
+              _customStatusMessage = 'Karşı taraf açtı, ses bağlanıyor...';
+            });
+          }
         }
       }
 
-      // Ayrıca answer sonradan yazıldıysa hemen işle
+      // Answer sonradan geldiyse hemen işle
       if (_remoteAccepted && callData.containsKey('answer') && !_answerProcessed) {
         _answerProcessed = true;
         final answer = Map<String, dynamic>.from(callData['answer'] as Map);
@@ -173,10 +163,31 @@ class _CallScreenState extends State<CallScreen>
       }
     });
 
-    // Answer sinyalini dinle (RTDB veya REST)
     _listenForAnswer();
-    // Karşı tarafın ICE adaylarını dinle
     _listenForAnswererIceCandidates();
+
+    // 2. 45 saniyelik çalma zaman aşımı
+    _ringingTimeoutTimer = Timer(const Duration(seconds: 45), () {
+      if (mounted && !_remoteAccepted && _callState == CallState.ringing) {
+        setState(() {
+          _customStatusMessage = 'Cevap Verilmedi';
+        });
+        _endCall(remoteTriggered: true);
+      }
+    });
+
+    // 3. Firestore'da çağrı dokümanı oluştur (status: ringing)
+    await FirestoreService.initiateCall(
+      callId: _callId,
+      callerUid: currentUser.uid,
+      callerName: currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username,
+      callerAvatar: currentUser.profileImageUrl,
+      receiverUid: widget.remoteUser.uid,
+      callType: widget.callType == CallType.video ? 'video' : 'voice',
+    );
+
+    // 4. WebRTC donanımını başlat ve Offer SDP'si üret
+    await _initWebRTC(isCaller: true);
   }
 
   // ==================== GELEN ARAMA (INCOMING) ====================
@@ -201,17 +212,26 @@ class _CallScreenState extends State<CallScreen>
       _customStatusMessage = 'Bağlantı kuruluyor...';
     });
 
-    // 1. Firestore'da çağrı durumunu 'inCall' yap (arayan taraf hemen bilsin)
+    // 1. Dinleyicileri hemen aç
+    _listenForOfferAndAnswer();
+    _listenForCallerIceCandidates();
+
+    // 2. Firestore'da çağrı durumunu 'inCall' yap (arayan taraf hemen anlasın)
     await FirestoreService.acceptCall(_callId);
 
-    // 2. WebRTC başlat (Receiver olarak)
+    // 3. Karşı tarafla el sıkışılırken kullanıcının ekranı beklemesin, 2 saniyede inCall'a geç
+    Timer(const Duration(milliseconds: 2000), () {
+      if (mounted && _callState != CallState.inCall && _callState != CallState.ended) {
+        setState(() {
+          _callState = CallState.inCall;
+          _customStatusMessage = '';
+        });
+        _startCallTimer();
+      }
+    });
+
+    // 4. WebRTC başlat (Receiver olarak)
     await _initWebRTC(isCaller: false);
-
-    // 3. Arayanın offer'ını dinle ve answer üret
-    _listenForOfferAndAnswer();
-
-    // 4. Arayanın ICE adaylarını dinle
-    _listenForCallerIceCandidates();
   }
 
   // ==================== WEBRTC BAŞLATMA & SİNYALLEŞME ====================

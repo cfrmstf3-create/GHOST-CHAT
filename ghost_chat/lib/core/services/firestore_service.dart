@@ -1424,6 +1424,36 @@ class FirestoreService {
 
   // ========== CALL & SIGNALING OPERATIONS ==========
 
+  /// Eski / askıda kalmış 'ringing' çağrıları temizle
+  static Future<void> cancelOldRingingCalls({
+    required String callerUid,
+    required String receiverUid,
+  }) async {
+    final db = _db;
+    if (db != null) {
+      try {
+        final snap1 = await db
+            .collection(_callsCollection)
+            .where('callerUid', isEqualTo: callerUid)
+            .where('status', isEqualTo: 'ringing')
+            .get();
+        for (final doc in snap1.docs) {
+          await doc.reference.set({'status': 'cancelled'}, SetOptions(merge: true));
+        }
+      } catch (_) {}
+      try {
+        final snap2 = await db
+            .collection(_callsCollection)
+            .where('receiverUid', isEqualTo: receiverUid)
+            .where('status', isEqualTo: 'ringing')
+            .get();
+        for (final doc in snap2.docs) {
+          await doc.reference.set({'status': 'cancelled'}, SetOptions(merge: true));
+        }
+      } catch (_) {}
+    }
+  }
+
   static Future<String> initiateCall({
     required String callId,
     required String callerUid,
@@ -1432,36 +1462,38 @@ class FirestoreService {
     required String receiverUid,
     required String callType, // 'voice' or 'video'
   }) async {
-    if (_rest) {
-      await FirestoreRest.setDoc(_callsCollection, callId, {
-        'callId': callId,
-        'callerUid': callerUid,
-        'callerName': callerName,
-        'callerAvatar': callerAvatar,
-        'receiverUid': receiverUid,
-        'callType': callType,
-        'status': 'ringing',
-        'createdAt': DateTime.now(),
-      });
-      return callId;
-    }
+    // 1. Önceki askıda kalan çağrıları iptal et
+    await cancelOldRingingCalls(callerUid: callerUid, receiverUid: receiverUid);
+
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final callData = {
+      'callId': callId,
+      'callerUid': callerUid,
+      'callerName': callerName,
+      'callerAvatar': callerAvatar,
+      'receiverUid': receiverUid,
+      'callType': callType,
+      'status': 'ringing',
+      'timestamp': nowMs,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+
     final db = _db;
-    if (db == null) return callId;
-    try {
-      await db.collection(_callsCollection).doc(callId).set({
-        'callId': callId,
-        'callerUid': callerUid,
-        'callerName': callerName,
-        'callerAvatar': callerAvatar,
-        'receiverUid': receiverUid,
-        'callType': callType,
-        'status': 'ringing', // 'ringing', 'inCall', 'rejected', 'ended'
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      return callId;
-    } catch (_) {
-      return callId;
+    if (db != null) {
+      try {
+        await db.collection(_callsCollection).doc(callId).set({
+          ...callData,
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('initiateCall db error: $e');
+      }
     }
+    try {
+      await FirestoreRest.setDoc(_callsCollection, callId, callData, merge: true);
+    } catch (_) {}
+
+    return callId;
   }
 
   /// Evrensel Arama Güncelleme Dinleyicisi (Native Firestore veya REST Polling)
@@ -1487,9 +1519,9 @@ class FirestoreService {
       } catch (_) {}
     }
 
-    // REST veya Native yedeği: 500ms aralıklarla çağrı durumunu kontrol eder
+    // REST veya Native yedeği: 400ms aralıklarla çağrı durumunu kontrol eder
     String lastStatus = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
+    pollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
       if (controller.isClosed) {
         pollTimer?.cancel();
         return;
@@ -1499,7 +1531,7 @@ class FirestoreService {
         if (controller.isClosed) return;
         if (doc != null) {
           final status = doc['status']?.toString() ?? '';
-          if (status != lastStatus || doc.containsKey('answer')) {
+          if (status != lastStatus || doc.containsKey('answer') || doc.containsKey('acceptedAt')) {
             lastStatus = status;
             controller.add(doc);
           }
@@ -1532,20 +1564,39 @@ class FirestoreService {
             .listen((snap) {
           if (controller.isClosed) return;
           if (snap.docs.isNotEmpty) {
-            final firstDoc = snap.docs.first;
-            final data = Map<String, dynamic>.from(firstDoc.data() as Map);
-            data['callId'] ??= firstDoc.id;
-            controller.add(data);
-          } else {
-            controller.add(null);
+            final now = DateTime.now().millisecondsSinceEpoch;
+            // 60 saniyeden eski çağrıları filtrele
+            final validDocs = snap.docs.where((d) {
+              final data = d.data();
+              final ts = data['timestamp'] as num? ??
+                  (data['createdAt'] is Timestamp
+                      ? (data['createdAt'] as Timestamp).millisecondsSinceEpoch
+                      : 0);
+              return ts == 0 || (now - ts) < 60000;
+            }).toList();
+
+            if (validDocs.isNotEmpty) {
+              // En yenisini al (son gelen çağrı)
+              validDocs.sort((a, b) {
+                final ta = (a.data())['timestamp'] as num? ?? 0;
+                final tb = (b.data())['timestamp'] as num? ?? 0;
+                return tb.compareTo(ta);
+              });
+              final newestDoc = validDocs.first;
+              final data = Map<String, dynamic>.from(newestDoc.data());
+              data['callId'] = newestDoc.id;
+              controller.add(data);
+              return;
+            }
           }
+          controller.add(null);
         }, onError: (_) {});
       } catch (_) {}
     }
 
-    // REST Polling: 800ms aralıklarla aranan kişiye gelen 'ringing' çağrıları sorgular
+    // REST Polling: 600ms aralıklarla aranan kişiye gelen 'ringing' çağrıları sorgular
     String lastRingingCallId = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 800), (_) async {
+    pollTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
       if (controller.isClosed) {
         pollTimer?.cancel();
         return;
@@ -1557,18 +1608,31 @@ class FirestoreService {
         ]);
         if (controller.isClosed) return;
         if (docs.isNotEmpty) {
-          final first = Map<String, dynamic>.from(docs.first);
-          final cid = first['callId']?.toString() ?? first['_docId']?.toString() ?? '';
-          first['callId'] = cid;
-          if (cid != lastRingingCallId) {
-            lastRingingCallId = cid;
-            controller.add(first);
+          final now = DateTime.now().millisecondsSinceEpoch;
+          final validDocs = docs.where((d) {
+            final ts = d['timestamp'] as num? ?? 0;
+            return ts == 0 || (now - ts) < 60000;
+          }).toList();
+
+          if (validDocs.isNotEmpty) {
+            validDocs.sort((a, b) {
+              final ta = a['timestamp'] as num? ?? 0;
+              final tb = b['timestamp'] as num? ?? 0;
+              return tb.compareTo(ta);
+            });
+            final first = Map<String, dynamic>.from(validDocs.first);
+            final cid = first['callId']?.toString() ?? first['_docId']?.toString() ?? '';
+            first['callId'] = cid;
+            if (cid != lastRingingCallId) {
+              lastRingingCallId = cid;
+              controller.add(first);
+            }
+            return;
           }
-        } else {
-          if (lastRingingCallId.isNotEmpty) {
-            lastRingingCallId = '';
-            controller.add(null);
-          }
+        }
+        if (lastRingingCallId.isNotEmpty) {
+          lastRingingCallId = '';
+          controller.add(null);
         }
       } catch (_) {}
     });
@@ -1606,22 +1670,32 @@ class FirestoreService {
   }
 
   static Future<void> _setCallStatus(String callId, String status) async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final Map<String, dynamic> updateData = {
+      'status': status,
+    };
+    if (status == 'inCall' || status == 'accepted') {
+      updateData['acceptedAt'] = nowMs;
+    } else if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
+      updateData['endedAt'] = nowMs;
+    }
+
     final db = _db;
     if (db != null) {
       try {
-        await db.collection(_callsCollection).doc(callId).set({
-          'status': status,
-          'endedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        final nativeData = Map<String, dynamic>.from(updateData);
+        if (status == 'inCall' || status == 'accepted') {
+          nativeData['acceptedAt'] = FieldValue.serverTimestamp();
+        } else if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
+          nativeData['endedAt'] = FieldValue.serverTimestamp();
+        }
+        await db.collection(_callsCollection).doc(callId).set(nativeData, SetOptions(merge: true));
       } catch (e) {
         debugPrint('setCallStatus db error: $e');
       }
     }
     try {
-      await FirestoreRest.setDoc(_callsCollection, callId, {
-        'status': status,
-        'endedAt': DateTime.now(),
-      }, merge: true);
+      await FirestoreRest.setDoc(_callsCollection, callId, updateData, merge: true);
     } catch (_) {}
   }
 

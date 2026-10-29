@@ -15,18 +15,8 @@ class FeedView extends StatefulWidget {
 
 class _FeedViewState extends State<FeedView> {
   final _postController = TextEditingController();
-  String _selectedTag = '#genel';
   File? _selectedImage;
   bool _isUploadingImage = false;
-
-  final List<String> _tags = [
-    '#genel',
-    '#sohbet',
-    '#linux',
-    '#windows',
-    '#yazilim',
-    '#cyberpunk',
-  ];
 
   @override
   void dispose() {
@@ -58,7 +48,6 @@ class _FeedViewState extends State<FeedView> {
 
     AppDataService.instance.addPost(
       text,
-      tag: _selectedTag,
       mediaUrl: uploadedUrl,
     );
     _postController.clear();
@@ -70,6 +59,7 @@ class _FeedViewState extends State<FeedView> {
           content: Text('✨ Gönderin yayınlandı!'),
           backgroundColor: AppColors.primaryNeonPurple,
           duration: Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
         ),
       );
     }
@@ -83,299 +73,340 @@ class _FeedViewState extends State<FeedView> {
         final data = AppDataService.instance;
         final posts = data.posts;
         final currentUser = data.currentUser;
+        final unreadChatCount = data.totalUnreadDirectMessagesCount;
 
         return Scaffold(
           backgroundColor: AppColors.backgroundColor,
-          body: CustomScrollView(
-            slivers: [
-              // Header
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ShaderMask(
-                              shaderCallback: (bounds) =>
-                                  AppColors.neonGradient.createShader(bounds),
-                              child: const Text(
-                                'GHOST CHAT',
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 1.2,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Hoş geldin, ${currentUser.fullName} (@${currentUser.username})',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppColors.secondaryText,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed: widget.onOpenChat,
-                        icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                        label: const Text('Sohbetler'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryNeonPurple,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Post Composer Box
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceColor,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                          color: AppColors.primaryNeonPurple
-                              .withOpacity(0.25)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            CircleAvatar(
-                              radius: 20,
-                              backgroundColor: AppColors.primaryNeonPurple,
-                              child: Text(
-                                currentUser.fullName.isNotEmpty
-                                    ? currentUser.fullName.substring(0, 1)
-                                    : 'G',
-                                style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: _postController,
-                                maxLines: null,
-                                minLines: 2,
-                                style:
-                                    const TextStyle(color: AppColors.primaryText),
-                                decoration: const InputDecoration(
-                                  hintText:
-                                      'Aklından ne geçiyor? 👻 Bir şeyler yaz ve toplulukla paylaş...',
-                                  hintStyle:
-                                      TextStyle(color: AppColors.hintText),
-                                  border: InputBorder.none,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (_selectedImage != null) ...[
-                          const SizedBox(height: 12),
-                          Stack(
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 620),
+              child: CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  // Modern Instagram / Threads Header
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
                             children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(10),
-                                child: Image.file(
-                                  _selectedImage!,
-                                  height: 140,
-                                  width: double.infinity,
-                                  fit: BoxFit.cover,
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: AppColors.neonGradient,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: AppColors.primaryNeonPurple.withOpacity(0.4),
+                                      blurRadius: 8,
+                                    ),
+                                  ],
+                                ),
+                                child: const Center(
+                                  child: Icon(Icons.flash_on_rounded, color: Colors.white, size: 20),
                                 ),
                               ),
-                              Positioned(
-                                top: 6,
-                                right: 6,
-                                child: InkWell(
-                                  onTap: _removeSelectedImage,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.black87,
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: const Icon(Icons.close,
-                                        size: 16, color: Colors.white),
+                              const SizedBox(width: 10),
+                              ShaderMask(
+                                shaderCallback: (bounds) =>
+                                    AppColors.neonGradient.createShader(bounds),
+                                child: const Text(
+                                  'GHOST',
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 1.5,
+                                    color: Colors.white,
                                   ),
                                 ),
                               ),
                             ],
                           ),
-                        ],
-                        const SizedBox(height: 12),
-                        const Divider(color: AppColors.lightGray, height: 1),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            // Fotoğraf Ekle Butonu
-                            IconButton(
-                              onPressed: _pickImage,
-                              tooltip: 'Fotoğraf Ekle',
-                              icon: const Icon(
-                                Icons.image_outlined,
-                                color: AppColors.lightNeonPurple,
-                                size: 22,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            // Tag Selector
-                            Wrap(
-                              spacing: 8,
-                              children: _tags.map((tag) {
-                                final isSel = _selectedTag == tag;
-                                return ChoiceChip(
-                                  label: Text(
-                                    tag,
-                                    style: TextStyle(
-                                      color: isSel
-                                          ? Colors.white
-                                          : AppColors.secondaryText,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  selected: isSel,
-                                  selectedColor: AppColors.primaryNeonPurple,
-                                  backgroundColor: AppColors.darkGray,
-                                  onSelected: (val) {
-                                    if (val) {
-                                      setState(() => _selectedTag = tag);
-                                    }
-                                  },
-                                );
-                              }).toList(),
-                            ),
-                            const Spacer(),
-                            ElevatedButton.icon(
-                              onPressed: _isUploadingImage ? null : _submitPost,
-                              icon: _isUploadingImage
-                                  ? const SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.send_rounded, size: 16),
-                              label: Text(
-                                  _isUploadingImage ? 'Yükleniyor...' : 'Paylaş'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.lightNeonPurple,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
+                          // Direkt Mesaj Butonu & Rozet
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              IconButton(
+                                onPressed: widget.onOpenChat,
+                                tooltip: 'Sohbetler',
+                                icon: const Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                  color: Colors.white,
+                                  size: 24,
                                 ),
                               ),
+                              if (unreadChatCount > 0)
+                                Positioned(
+                                  right: 6,
+                                  top: 6,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Colors.redAccent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 18,
+                                      minHeight: 18,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '$unreadChatCount',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // Sadeleştirilmiş Modern Gönderi Paylaşım Kutusu
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.08),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.2),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
                             ),
                           ],
                         ),
-                      ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                CircleAvatar(
+                                  radius: 19,
+                                  backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.25),
+                                  child: Text(
+                                    currentUser.fullName.isNotEmpty
+                                        ? currentUser.fullName.substring(0, 1).toUpperCase()
+                                        : 'G',
+                                    style: const TextStyle(
+                                      color: AppColors.lightNeonPurple,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _postController,
+                                    maxLines: null,
+                                    minLines: 2,
+                                    style: const TextStyle(
+                                      color: AppColors.primaryText,
+                                      fontSize: 15,
+                                    ),
+                                    decoration: const InputDecoration(
+                                      hintText: 'Aklından ne geçiyor? Bir şeyler yaz... 👻',
+                                      hintStyle: TextStyle(
+                                        color: AppColors.hintText,
+                                        fontSize: 14,
+                                      ),
+                                      border: InputBorder.none,
+                                      isDense: true,
+                                      contentPadding: EdgeInsets.symmetric(vertical: 4),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_selectedImage != null) ...[
+                              const SizedBox(height: 12),
+                              Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: Image.file(
+                                      _selectedImage!,
+                                      height: 180,
+                                      width: double.infinity,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top: 8,
+                                    right: 8,
+                                    child: InkWell(
+                                      onTap: _removeSelectedImage,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(5),
+                                        decoration: const BoxDecoration(
+                                          color: Colors.black87,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(Icons.close, size: 16, color: Colors.white),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            const Divider(color: Colors.white10, height: 1),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                InkWell(
+                                  onTap: _pickImage,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.05),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.photo_library_outlined,
+                                          color: AppColors.lightNeonPurple,
+                                          size: 18,
+                                        ),
+                                        SizedBox(width: 6),
+                                        Text(
+                                          'Fotoğraf',
+                                          style: TextStyle(
+                                            color: AppColors.secondaryText,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const Spacer(),
+                                ElevatedButton(
+                                  onPressed: _isUploadingImage ? null : _submitPost,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primaryNeonPurple,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                  ),
+                                  child: _isUploadingImage
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : const Text(
+                                          'Paylaş',
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
+
+                  // Gönderiler veya Boş Durum
+                  if (posts.isEmpty)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 40),
+                        child: Container(
+                          padding: const EdgeInsets.all(32),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceColor,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.white.withOpacity(0.06)),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 64,
+                                height: 64,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AppColors.primaryNeonPurple.withOpacity(0.12),
+                                ),
+                                child: const Icon(
+                                  Icons.chat_bubble_outline_rounded,
+                                  size: 32,
+                                  color: AppColors.lightNeonPurple,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              const Text(
+                                'Henüz Gönderi Yok',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Aklındakileri yukarıdan yazarak ilk gönderiyi hemen paylaşabilirsin!',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.secondaryText,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            final post = posts[index];
+                            return _buildPostCard(post, data);
+                          },
+                          childCount: posts.length,
+                        ),
+                      ),
+                    ),
+
+                  const SliverToBoxAdapter(child: SizedBox(height: 80)),
+                ],
               ),
-
-              // Feed Stream Section or Empty State
-              if (posts.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 30),
-                    child: Container(
-                      padding: const EdgeInsets.all(40),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceColor,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                            color: AppColors.lightGray.withOpacity(0.5)),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Container(
-                            width: 72,
-                            height: 72,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: AppColors.primaryNeonPurple
-                                  .withOpacity(0.15),
-                            ),
-                            child: const Icon(Icons.feed_outlined,
-                                size: 36, color: AppColors.lightNeonPurple),
-                          ),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'Henüz hiç gönderi paylaşılmadı',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Yukarıdaki alana bir şeyler yazıp "Paylaş" butonuna basarak ilk gönderini hemen oluşturabilirsin!',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: AppColors.secondaryText,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final post = posts[index];
-                        return _buildPostCard(post, data);
-                      },
-                      childCount: posts.length,
-                    ),
-                  ),
-                ),
-
-              const SliverToBoxAdapter(child: SizedBox(height: 50)),
-            ],
+            ),
           ),
         );
       },
@@ -386,63 +417,80 @@ class _FeedViewState extends State<FeedView> {
     final isMyPost = post.authorUid == data.currentUser.uid;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(18),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surfaceColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.lightGray.withOpacity(0.6)),
+        border: Border.all(color: Colors.white.withOpacity(0.07)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.18),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Author Header
+          // Yazar Başlığı (Instagram / Threads Stili)
           Row(
             children: [
               CircleAvatar(
-                radius: 20,
-                backgroundColor: AppColors.primaryNeonPurple,
+                radius: 19,
+                backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.2),
                 child: Text(
                   post.authorName.isNotEmpty
-                      ? post.authorName.substring(0, 1)
+                      ? post.authorName.substring(0, 1).toUpperCase()
                       : 'G',
                   style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold),
+                    color: AppColors.lightNeonPurple,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        Text(
-                          post.authorName,
-                          style: const TextStyle(
-                            color: AppColors.primaryText,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
+                        Flexible(
+                          child: Text(
+                            post.authorName,
+                            style: const TextStyle(
+                              color: AppColors.primaryText,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14.5,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                        const SizedBox(width: 4),
+                        const Icon(
+                          Icons.verified,
+                          color: AppColors.lightNeonPurple,
+                          size: 14,
+                        ),
                         const SizedBox(width: 6),
-                        const Icon(Icons.verified,
-                            color: AppColors.lightNeonPurple, size: 16),
-                        const SizedBox(width: 8),
                         Text(
-                          '@${post.authorUsername}',
+                          '•  ${_formatDate(post.createdAt)}',
                           style: const TextStyle(
                             color: AppColors.hintText,
-                            fontSize: 13,
+                            fontSize: 12,
                           ),
                         ),
                       ],
                     ),
                     Text(
-                      _formatDate(post.createdAt),
+                      '@${post.authorUsername}',
                       style: const TextStyle(
                         color: AppColors.hintText,
-                        fontSize: 11,
+                        fontSize: 12,
                       ),
                     ),
                   ],
@@ -450,138 +498,104 @@ class _FeedViewState extends State<FeedView> {
               ),
               if (isMyPost)
                 IconButton(
-                  icon: const Icon(Icons.delete_outline,
-                      color: Colors.redAccent, size: 20),
+                  icon: const Icon(Icons.delete_outline, color: Colors.white38, size: 20),
                   tooltip: 'Gönderiyi Sil',
                   onPressed: () {
                     data.deletePost(post.id);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Gönderi silindi.')),
+                      const SnackBar(
+                        content: Text('Gönderi silindi.'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
                     );
                   },
                 ),
             ],
           ),
-          const SizedBox(height: 12),
 
-          // Content
-          if (post.content.isNotEmpty)
+          // Gönderi Metni
+          if (post.content.isNotEmpty) ...[
+            const SizedBox(height: 12),
             Text(
               post.content,
               style: const TextStyle(
                 color: AppColors.primaryText,
                 fontSize: 14.5,
-                height: 1.45,
+                height: 1.4,
               ),
             ),
+          ],
 
+          // Gönderi Medyası
           if (post.imageUrl != null && post.imageUrl!.isNotEmpty) ...[
             const SizedBox(height: 12),
-            GhostMediaView(
-              imageSource: post.imageUrl!,
-              width: double.infinity,
-              height: 280,
-            ),
-          ],
-
-          if (post.tag != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              post.tag!,
-              style: const TextStyle(
-                color: AppColors.lightNeonPurple,
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: GhostMediaView(
+                imageSource: post.imageUrl!,
+                width: double.infinity,
+                height: 260,
               ),
             ),
           ],
 
-          const SizedBox(height: 16),
-          const Divider(color: AppColors.lightGray, height: 1),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          const Divider(color: Colors.white10, height: 1),
+          const SizedBox(height: 10),
 
-          // Action Bar
+          // Sadeleştirilmiş Etkileşim Çubuğu (Sadece Beğeni & Yorum)
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              // Like
+              // Beğen (Like)
               InkWell(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(20),
                 onTap: () => data.toggleLikePost(post.id),
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   child: Row(
                     children: [
                       Icon(
-                        post.isLiked
-                            ? Icons.favorite
-                            : Icons.favorite_border_rounded,
-                        color: post.isLiked
-                            ? Colors.redAccent
-                            : AppColors.hintText,
-                        size: 20,
+                        post.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                        color: post.isLiked ? Colors.redAccent : AppColors.secondaryText,
+                        size: 21,
                       ),
                       const SizedBox(width: 6),
                       Text(
                         '${post.likesCount}',
                         style: TextStyle(
-                          color: post.isLiked
-                              ? Colors.redAccent
-                              : AppColors.secondaryText,
+                          color: post.isLiked ? Colors.redAccent : AppColors.secondaryText,
                           fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
+              const SizedBox(width: 14),
 
-              // Comment
+              // Yorum (Comment)
               InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => _showCommentDialog(post, data),
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => _showCommentBottomSheet(post, data),
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   child: Row(
                     children: [
-                      const Icon(Icons.chat_bubble_outline_rounded,
-                          color: AppColors.hintText, size: 20),
+                      const Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        color: AppColors.secondaryText,
+                        size: 20,
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         '${post.commentsCount}',
                         style: const TextStyle(
-                            color: AppColors.secondaryText,
-                            fontWeight: FontWeight.w600),
+                          color: AppColors.secondaryText,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Share
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('🔗 Gönderi bağlantısı kopyalandı!'),
-                      duration: Duration(seconds: 1),
-                    ),
-                  );
-                },
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Row(
-                    children: [
-                      Icon(Icons.share_outlined,
-                          color: AppColors.hintText, size: 20),
-                      SizedBox(width: 6),
-                      Text('Paylaş',
-                          style: TextStyle(
-                              color: AppColors.secondaryText,
-                              fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -589,29 +603,57 @@ class _FeedViewState extends State<FeedView> {
             ],
           ),
 
-          // Comments List
+          // Yorum Önizleme Listesi
           if (post.comments.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(12),
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: AppColors.darkGray,
+                color: Colors.white.withOpacity(0.03),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: post.comments.map((comment) {
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text(
-                      '💬 $comment',
-                      style: const TextStyle(
-                        color: AppColors.secondaryText,
-                        fontSize: 12.5,
+                children: [
+                  ...post.comments.take(2).map((comment) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: RichText(
+                        text: TextSpan(
+                          children: [
+                            const TextSpan(
+                              text: '💬  ',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            TextSpan(
+                              text: comment,
+                              style: const TextStyle(
+                                color: AppColors.secondaryText,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }),
+                  if (post.comments.length > 2)
+                    GestureDetector(
+                      onTap: () => _showCommentBottomSheet(post, data),
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Tüm yorumları gör (${post.comments.length})...',
+                          style: const TextStyle(
+                            color: AppColors.lightNeonPurple,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
-                  );
-                }).toList(),
+                ],
               ),
             ),
           ],
@@ -620,57 +662,165 @@ class _FeedViewState extends State<FeedView> {
     );
   }
 
-  void _showCommentDialog(GhostPostModel post, AppDataService data) {
+  // Instagram Usulü Modern Yorum Alt Sayfası (Bottom Sheet)
+  void _showCommentBottomSheet(GhostPostModel post, AppDataService data) {
     final commentCtrl = TextEditingController();
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceColor,
-        title: const Text('Yorum Ekle', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: commentCtrl,
-          autofocus: true,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'Fikrini yaz...',
-            hintStyle: TextStyle(color: AppColors.hintText),
-            enabledBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: AppColors.primaryNeonPurple),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('İptal',
-                style: TextStyle(color: AppColors.hintText)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              if (commentCtrl.text.trim().isNotEmpty) {
-                data.addCommentToPost(post.id, commentCtrl.text.trim());
-                Navigator.pop(ctx);
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryNeonPurple,
-            ),
-            child:
-                const Text('Gönder', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.65,
+                ),
+                decoration: const BoxDecoration(
+                  color: AppColors.surfaceColor,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Tutamaç
+                    Container(
+                      margin: const EdgeInsets.symmetric(vertical: 10),
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: Text(
+                        'Yorumlar',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const Divider(color: Colors.white12, height: 16),
+                    // Yorum Listesi
+                    Expanded(
+                      child: post.comments.isEmpty
+                          ? const Center(
+                              child: Text(
+                                'Henüz yorum yapılmadı.\nİlk yorumu sen yaz!',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.secondaryText,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              itemCount: post.comments.length,
+                              itemBuilder: (ctx, i) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 6),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 14,
+                                        backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.3),
+                                        child: const Icon(Icons.person, size: 16, color: Colors.white70),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withOpacity(0.04),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            post.comments[i],
+                                            style: const TextStyle(
+                                              color: AppColors.primaryText,
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    // Yorum Yazma Çubuğu
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                      decoration: const BoxDecoration(
+                        color: AppColors.backgroundColor,
+                        border: Border(top: BorderSide(color: Colors.white10)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: commentCtrl,
+                              style: const TextStyle(color: Colors.white, fontSize: 14),
+                              decoration: const InputDecoration(
+                                hintText: 'Bir yorum yaz...',
+                                hintStyle: TextStyle(color: AppColors.hintText, fontSize: 13.5),
+                                border: InputBorder.none,
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.send_rounded,
+                              color: AppColors.lightNeonPurple,
+                              size: 22,
+                            ),
+                            onPressed: () {
+                              final text = commentCtrl.text.trim();
+                              if (text.isNotEmpty) {
+                                data.addCommentToPost(post.id, text);
+                                commentCtrl.clear();
+                                setModalState(() {});
+                                setState(() {});
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
   String _formatDate(DateTime dt) {
     final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 60) {
-      return '${diff.inMinutes} dk önce';
+    if (diff.inMinutes < 1) {
+      return 'Şimdi';
+    } else if (diff.inMinutes < 60) {
+      return '${diff.inMinutes} dk';
     } else if (diff.inHours < 24) {
-      return '${diff.inHours} saat önce';
+      return '${diff.inHours} sa';
+    } else if (diff.inDays < 7) {
+      return '${diff.inDays} g';
     } else {
-      return '${diff.inDays} gün önce';
+      return '${dt.day}.${dt.month}.${dt.year}';
     }
   }
 }
