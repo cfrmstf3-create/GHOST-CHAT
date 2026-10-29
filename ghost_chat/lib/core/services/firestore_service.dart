@@ -260,37 +260,68 @@ class FirestoreService {
     if (db == null || query.trim().isEmpty) return [];
     try {
       final q = query.trim().toLowerCase();
-      
-      // username_lower ile arama (prefix match)
-      final usernameSnap = await db
-          .collection(_usersCollection)
-          .where('username_lower', isGreaterThanOrEqualTo: q)
-          .where('username_lower', isLessThan: '$q\uf8ff')
-          .limit(20)
-          .get();
-      
-      // fullName_lower ile arama (prefix match)
-      final nameSnap = await db
-          .collection(_usersCollection)
-          .where('fullName_lower', isGreaterThanOrEqualTo: q)
-          .where('fullName_lower', isLessThan: '$q\uf8ff')
-          .limit(20)
-          .get();
-      
-      // Tekrar eden kullanıcıları filtrele
       final Set<String> seenUids = {};
       final List<Map<String, dynamic>> results = [];
-      
-      for (final doc in [...usernameSnap.docs, ...nameSnap.docs]) {
-        final data = doc.data();
-        final uid = data['uid'] as String? ?? doc.id;
-        if (!seenUids.contains(uid)) {
-          seenUids.add(uid);
-          data['uid'] = uid; // uid'yi garantile
-          results.add(data);
+
+      // 1. Prefix query ile ara (username_lower ve fullName_lower)
+      try {
+        final usernameSnap = await db
+            .collection(_usersCollection)
+            .where('username_lower', isGreaterThanOrEqualTo: q)
+            .where('username_lower', isLessThan: '$q\uf8ff')
+            .limit(20)
+            .get();
+        for (final doc in usernameSnap.docs) {
+          final data = doc.data();
+          final uid = data['uid'] as String? ?? doc.id;
+          if (!seenUids.contains(uid)) {
+            seenUids.add(uid);
+            data['uid'] = uid;
+            results.add(data);
+          }
         }
+      } catch (_) {}
+
+      try {
+        final nameSnap = await db
+            .collection(_usersCollection)
+            .where('fullName_lower', isGreaterThanOrEqualTo: q)
+            .where('fullName_lower', isLessThan: '$q\uf8ff')
+            .limit(20)
+            .get();
+        for (final doc in nameSnap.docs) {
+          final data = doc.data();
+          final uid = data['uid'] as String? ?? doc.id;
+          if (!seenUids.contains(uid)) {
+            seenUids.add(uid);
+            data['uid'] = uid;
+            results.add(data);
+          }
+        }
+      } catch (_) {}
+
+      // 2. Geniş tarama (Tüm kullanıcılarda kelime içi/alt dize eşleşmesi)
+      if (results.length < 25) {
+        try {
+          final broadSnap = await db.collection(_usersCollection).limit(100).get();
+          for (final doc in broadSnap.docs) {
+            final data = doc.data();
+            final uid = data['uid'] as String? ?? doc.id;
+            if (seenUids.contains(uid)) continue;
+
+            final un = '${data['username'] ?? ''}'.toLowerCase();
+            final fn = '${data['fullName'] ?? data['displayName'] ?? ''}'.toLowerCase();
+            final em = '${data['email'] ?? ''}'.toLowerCase();
+
+            if (un.contains(q) || fn.contains(q) || em.contains(q)) {
+              seenUids.add(uid);
+              data['uid'] = uid;
+              results.add(data);
+            }
+          }
+        } catch (_) {}
       }
-      
+
       return results;
     } catch (e) {
       debugPrint('Firestore searchUsers error: $e');
@@ -1007,6 +1038,7 @@ class FirestoreService {
     required String title,
     String? body,
     String? relatedUserUid,
+    String? relatedEntityId,
   }) async {
     if (_rest) {
       await FirestoreRest.addDoc(_notificationsCollection, {
@@ -1015,6 +1047,7 @@ class FirestoreService {
         'title': title,
         'body': body,
         'relatedUserUid': relatedUserUid,
+        if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
         'isRead': false,
         'createdAt': DateTime.now(),
       });
@@ -1029,6 +1062,7 @@ class FirestoreService {
         'title': title,
         'body': body,
         'relatedUserUid': relatedUserUid,
+        if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
         'isRead': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
@@ -1572,13 +1606,23 @@ class FirestoreService {
   }
 
   static Future<void> _setCallStatus(String callId, String status) async {
-    await FirestoreRest.setDoc(_callsCollection, callId, {'status': status}, merge: true);
     final db = _db;
     if (db != null) {
       try {
-        await db.collection(_callsCollection).doc(callId).update({'status': status});
-      } catch (_) {}
+        await db.collection(_callsCollection).doc(callId).set({
+          'status': status,
+          'endedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('setCallStatus db error: $e');
+      }
     }
+    try {
+      await FirestoreRest.setDoc(_callsCollection, callId, {
+        'status': status,
+        'endedAt': DateTime.now(),
+      }, merge: true);
+    } catch (_) {}
   }
 
   static Future<void> acceptCall(String callId) async {
@@ -1624,10 +1668,48 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> fetchNotifications(String uid) =>
-      FirestoreRest.query(_notificationsCollection, where: [
-        ['userUid', '==', uid]
-      ]);
+  static Future<List<Map<String, dynamic>>> fetchNotifications(String uid) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db
+            .collection(_notificationsCollection)
+            .where('userUid', isEqualTo: uid)
+            .limit(50)
+            .get();
+        return snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['_docId'] = d.id;
+          return m;
+        }).toList();
+      } catch (e) {
+        debugPrint('fetchNotifications native error: $e');
+      }
+    }
+    return FirestoreRest.query(_notificationsCollection, where: [
+      ['userUid', '==', uid]
+    ]);
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchRecentUsers({int limit = 50}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db.collection(_usersCollection).limit(limit).get();
+        return snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['uid'] ??= d.id;
+          m['_docId'] = d.id;
+          return m;
+        }).toList();
+      } catch (_) {}
+    }
+    final all = await FirestoreRest.query(_usersCollection, limit: limit);
+    return all.map((u) {
+      u['uid'] ??= u['_docId'];
+      return u;
+    }).toList();
+  }
 
   static Future<List<Map<String, dynamic>>> fetchServers() =>
       FirestoreRest.query(_serversCollection, limit: 200);

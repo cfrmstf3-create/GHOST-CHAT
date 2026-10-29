@@ -182,11 +182,11 @@ class _CallScreenState extends State<CallScreen>
   // ==================== GELEN ARAMA (INCOMING) ====================
 
   void _setupIncomingCallListener() {
-    // Arayan kişi vazgeçerse çağrı kapanır
+    // Arayan kişi vazgeçerse çağrı anında kapanır
     _callSub = FirestoreService.listenToCallUpdates(_callId).listen((callData) {
       if (!mounted) return;
       final status = callData['status']?.toString();
-      if (status == 'ended') {
+      if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
         setState(() {
           _customStatusMessage = 'Arayan Kapattı';
         });

@@ -51,15 +51,36 @@ class _LoginPageState extends State<LoginPage>
   }
 
   // ---------------------------------------------------------------
-  // E-POSTA İLE GİRİŞ
+  // E-POSTA VEYA KULLANICI ADI İLE GİRİŞ
   // ---------------------------------------------------------------
   Future<void> _signInWithEmail() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isLoading = true);
 
     try {
+      final rawInput = _emailController.text.trim();
+      String effectiveEmail = rawInput;
+
+      // Eğer kullanıcı adı girildiyse e-postayı otomatik bul
+      if (!rawInput.contains('@')) {
+        try {
+          final users = await FirestoreService.searchUsers(rawInput);
+          final matched = users.firstWhere(
+            (u) => '${u['username']}'.toLowerCase() == rawInput.toLowerCase(),
+            orElse: () => {},
+          );
+          if (matched.isNotEmpty && matched['email'] != null && '${matched['email']}'.contains('@')) {
+            effectiveEmail = matched['email'];
+          } else {
+            effectiveEmail = '$rawInput@ghostchat.im';
+          }
+        } catch (_) {
+          effectiveEmail = '$rawInput@ghostchat.im';
+        }
+      }
+
       final user = await FirebaseAuthRestService.signInWithEmail(
-        email: _emailController.text.trim(),
+        email: effectiveEmail,
         password: _passwordController.text,
       );
 
@@ -255,8 +276,10 @@ class _LoginPageState extends State<LoginPage>
       await FirebaseAuth.instance.verifyPhoneNumber(
         phoneNumber: formattedPhone,
         verificationCompleted: (PhoneAuthCredential credential) async {
-          await FirebaseAuth.instance.signInWithCredential(credential);
-          _goToHome();
+          final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+          if (userCred.user != null) {
+            await _onPhoneUserSuccess(userCred.user!);
+          }
         },
         verificationFailed: (FirebaseAuthException e) {
           _showErrorSnackBar(_authErrorToTurkish(e.code));
@@ -297,18 +320,7 @@ class _LoginPageState extends State<LoginPage>
       final userCred =
           await FirebaseAuth.instance.signInWithCredential(credential);
       if (userCred.user != null) {
-        final fbUser = userCred.user!;
-        final existing = await FirestoreService.getUserByUid(fbUser.uid);
-        if (existing == null) {
-          await FirestoreService.createUser(
-            uid: fbUser.uid,
-            username: 'ghost_${fbUser.uid.substring(0, 6)}',
-            email: fbUser.email ?? '',
-            profileImageUrl: fbUser.photoURL,
-          );
-        }
-        _showSuccessSnackBar('Telefon doğrulaması başarılı! 📱');
-        _goToHome();
+        await _onPhoneUserSuccess(userCred.user!);
       }
     } on FirebaseAuthException catch (e) {
       _showErrorSnackBar(_authErrorToTurkish(e.code));
@@ -317,6 +329,38 @@ class _LoginPageState extends State<LoginPage>
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _onPhoneUserSuccess(User fbUser) async {
+    final existing = await FirestoreService.getUserByUid(fbUser.uid);
+    final username = existing?['username'] ?? 'ghost_${fbUser.uid.substring(0, 6)}';
+    final fullName = existing?['fullName'] ?? 'Telefon Kullanıcısı';
+    final email = existing?['email'] ?? fbUser.email ?? '${fbUser.phoneNumber ?? fbUser.uid}@ghostchat.im';
+    final profileImageUrl = existing?['profileImageUrl'] ?? fbUser.photoURL;
+
+    if (existing == null) {
+      await FirestoreService.createUser(
+        uid: fbUser.uid,
+        username: username,
+        email: email,
+        fullName: fullName,
+        profileImageUrl: profileImageUrl,
+      );
+    }
+
+    final model = GhostUserModel(
+      uid: fbUser.uid,
+      username: username,
+      fullName: fullName,
+      email: email,
+      profileImageUrl: profileImageUrl,
+      isOnline: true,
+    );
+
+    AppDataService.instance.setCurrentUser(model);
+    await FirestoreService.updateOnlineStatus(true);
+    _showSuccessSnackBar('Telefon doğrulaması başarılı! 📱 Hoş geldin 👻');
+    _goToHome();
   }
 
 
@@ -661,12 +705,12 @@ class _LoginPageState extends State<LoginPage>
             keyboardType: TextInputType.emailAddress,
             style: const TextStyle(color: AppColors.primaryText),
             decoration: const InputDecoration(
-              labelText: 'E-posta Adresi',
-              prefixIcon: Icon(Icons.email_outlined),
+              labelText: 'Kullanıcı Adı veya E-posta',
+              prefixIcon: Icon(Icons.person_outline_rounded),
             ),
             validator: (val) {
-              if (val == null || val.isEmpty) return 'E-posta gerekli';
-              if (!val.contains('@')) return 'Geçerli bir e-posta girin';
+              if (val == null || val.trim().isEmpty) return 'Kullanıcı adı veya e-posta girin';
+              if (val.trim().length < 3) return 'En az 3 karakter girin';
               return null;
             },
           ),

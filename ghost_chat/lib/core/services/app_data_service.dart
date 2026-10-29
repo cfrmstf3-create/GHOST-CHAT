@@ -244,6 +244,8 @@ class GhostNotificationItem {
   final String type;
   final DateTime timestamp;
   final bool isRead;
+  final String? relatedUserUid;
+  final String? relatedEntityId;
 
   const GhostNotificationItem({
     required this.id,
@@ -252,6 +254,8 @@ class GhostNotificationItem {
     required this.type,
     required this.timestamp,
     this.isRead = false,
+    this.relatedUserUid,
+    this.relatedEntityId,
   });
 
   GhostNotificationItem copyWith({bool? isRead}) {
@@ -262,6 +266,8 @@ class GhostNotificationItem {
       type: type,
       timestamp: timestamp,
       isRead: isRead ?? this.isRead,
+      relatedUserUid: relatedUserUid,
+      relatedEntityId: relatedEntityId,
     );
   }
 
@@ -272,6 +278,8 @@ class GhostNotificationItem {
         'type': type,
         'timestamp': timestamp.toIso8601String(),
         'isRead': isRead,
+        if (relatedUserUid != null) 'relatedUserUid': relatedUserUid,
+        if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
       };
 
   factory GhostNotificationItem.fromJson(Map<String, dynamic> json) =>
@@ -284,6 +292,8 @@ class GhostNotificationItem {
             ? DateTime.tryParse(json['timestamp']) ?? DateTime.now()
             : DateTime.now(),
         isRead: json['isRead'] ?? false,
+        relatedUserUid: json['relatedUserUid'] as String?,
+        relatedEntityId: json['relatedEntityId'] as String?,
       );
 }
 
@@ -1131,6 +1141,26 @@ class AppDataService extends ChangeNotifier {
         }
       }
 
+      // Platformdaki diğer kullanıcıları da getir (Keşfet ve aramada görünmesi için)
+      try {
+        final recentPlatformUsers = await FirestoreService.fetchRecentUsers(limit: 50);
+        for (final uMap in recentPlatformUsers) {
+          final uUid = '${uMap['uid'] ?? ''}';
+          if (uUid.isEmpty || uUid == me) continue;
+          if (!_allUsers.any((x) => x.uid == uUid)) {
+            _allUsers.add(GhostUserModel(
+              uid: uUid,
+              username: '${uMap['username'] ?? 'kullanici'}',
+              fullName: '${uMap['fullName'] ?? uMap['username'] ?? 'Kullanıcı'}',
+              email: '${uMap['email'] ?? ''}',
+              profileImageUrl: uMap['profileImageUrl'] as String?,
+              bio: '${uMap['bio'] ?? ''}',
+              isOnline: uMap['isOnline'] == true,
+            ));
+          }
+        }
+      } catch (_) {}
+
       // ── Bildirimler ──
       final cloudNotifs = (r[3] as List).cast<Map<String, dynamic>>();
       final newNotifIds = <String>{};
@@ -1146,6 +1176,8 @@ class AppDataService extends ChangeNotifier {
             type: '${n['type'] ?? 'system'}',
             timestamp: _dt(n['createdAt']),
             isRead: n['isRead'] == true,
+            relatedUserUid: n['relatedUserUid'] as String?,
+            relatedEntityId: n['relatedEntityId'] as String?,
           );
         }),
       ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
@@ -1540,6 +1572,17 @@ class AppDataService extends ChangeNotifier {
       try {
         if (newLiked) {
           FirestoreService.likePost(postId);
+          // Gönderi sahibine bildirim gönder (kendi gönderisi değilse)
+          if (post.authorUid.isNotEmpty && post.authorUid != currentUser.uid) {
+            FirestoreService.createNotification(
+              userUid: post.authorUid,
+              type: 'like',
+              title: 'Yeni Beğeni ❤️',
+              body: '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username} gönderini beğendi.',
+              relatedUserUid: currentUser.uid,
+              relatedEntityId: postId,
+            );
+          }
         } else {
           FirestoreService.unlikePost(postId);
         }
@@ -1566,6 +1609,17 @@ class AppDataService extends ChangeNotifier {
           text: commentText.trim(),
           username: currentUser.username,
         );
+        // Gönderi sahibine yorum bildirimi gönder
+        if (post.authorUid.isNotEmpty && post.authorUid != currentUser.uid) {
+          FirestoreService.createNotification(
+            userUid: post.authorUid,
+            type: 'comment',
+            title: 'Yeni Yorum 💬',
+            body: '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username}: "$commentText"',
+            relatedUserUid: currentUser.uid,
+            relatedEntityId: postId,
+          );
+        }
       } catch (_) {}
       _saveToStorage();
       notifyListeners();
@@ -1656,10 +1710,21 @@ class AppDataService extends ChangeNotifier {
     try {
       final firestoreResults = await FirestoreService.searchUsers(query);
       if (firestoreResults.isNotEmpty) {
-        return firestoreResults
+        final results = firestoreResults
             .map(userFromMap)
             .where((u) => u.uid.isNotEmpty && u.uid != currentUser.uid)
             .toList();
+
+        // Yeni bulunan kullanıcıları _allUsers listesine ekle
+        for (final u in results) {
+          final idx = _allUsers.indexWhere((x) => x.uid == u.uid);
+          if (idx >= 0) {
+            _allUsers[idx] = u;
+          } else {
+            _allUsers.add(u);
+          }
+        }
+        return results;
       }
     } catch (e) {
       debugPrint('Firestore search failed, falling back to local: $e');
@@ -1670,10 +1735,12 @@ class AppDataService extends ChangeNotifier {
     final seen = <String>{};
     final results = <GhostUserModel>[];
     for (final u in [..._registeredUsers, ..._allUsers]) {
+      if (u.uid == currentUser.uid) continue;
       if (seen.contains(u.uid)) continue;
       seen.add(u.uid);
       if (u.username.toLowerCase().contains(q) ||
-          u.fullName.toLowerCase().contains(q)) {
+          u.fullName.toLowerCase().contains(q) ||
+          u.email.toLowerCase().contains(q)) {
         results.add(u);
       }
     }

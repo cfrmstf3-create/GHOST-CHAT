@@ -12,166 +12,304 @@ class NotificationsView extends StatelessWidget {
       builder: (context, _) {
         final data = AppDataService.instance;
         final notifications = data.notifications;
+        final unreadCount = notifications.where((n) => !n.isRead).length;
 
         return Scaffold(
           backgroundColor: AppColors.backgroundColor,
-          body: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          appBar: AppBar(
+            backgroundColor: AppColors.surfaceColor,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            title: Row(
+              children: [
+                ShaderMask(
+                  shaderCallback: (bounds) => AppColors.neonGradient.createShader(bounds),
+                  child: const Text(
+                    'Bildirimler',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 0.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                if (unreadCount > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryNeonPurple,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$unreadCount',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              if (unreadCount > 0)
+                TextButton.icon(
+                  onPressed: () => data.markAllNotificationsAsRead(),
+                  icon: const Icon(Icons.done_all_rounded, color: AppColors.lightNeonPurple, size: 16),
+                  label: const Text(
+                    'Tümünü Oku',
+                    style: TextStyle(color: AppColors.lightNeonPurple, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: notifications.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 84,
+                        height: 84,
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.3), width: 1.5),
+                        ),
+                        child: const Icon(Icons.notifications_none_rounded, size: 44, color: AppColors.hintText),
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Henüz hiç bildirimin yok! 👻',
+                        style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Biri seni takip ettiğinde veya gönderini beğendiğinde burada görünecek.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  itemCount: notifications.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final item = notifications[index];
+                    return _buildNotificationCard(context, item, data);
+                  },
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildNotificationCard(
+    BuildContext context,
+    GhostNotificationItem item,
+    AppDataService data,
+  ) {
+    final relatedUid = item.relatedUserUid;
+    final isFollowNotif = item.type == 'follow';
+    final hasRelatedUser = relatedUid != null && relatedUid.isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: item.isRead ? AppColors.surfaceColor : const Color(0xFF1B0B2E),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: item.isRead
+              ? AppColors.lightGray.withOpacity(0.3)
+              : AppColors.primaryNeonPurple.withOpacity(0.8),
+          width: item.isRead ? 0.8 : 1.2,
+        ),
+        boxShadow: item.isRead
+            ? []
+            : [
+                BoxShadow(
+                  color: AppColors.primaryNeonPurple.withOpacity(0.12),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Sol İkon Rozeti
+          _buildTypeAvatar(item.type),
+          const SizedBox(width: 14),
+
+          // İçerik (Başlık + Metin + Zaman)
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Bildirimler',
-                          style: TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primaryText,
-                          ),
+                    Expanded(
+                      child: Text(
+                        item.title,
+                        style: TextStyle(
+                          color: item.isRead ? Colors.white : AppColors.lightNeonPurple,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${notifications.where((n) => !n.isRead).length} okunmamış bildirim',
-                          style: const TextStyle(
-                              color: AppColors.secondaryText, fontSize: 13),
-                        ),
-                      ],
-                    ),
-                    TextButton.icon(
-                      onPressed: () => data.markAllNotificationsAsRead(),
-                      icon: const Icon(Icons.done_all,
-                          color: AppColors.lightNeonPurple, size: 18),
-                      label: const Text(
-                        'Tümünü Okundu İşaretle',
-                        style: TextStyle(color: AppColors.lightNeonPurple),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _formatTimeAgo(item.timestamp),
+                      style: const TextStyle(color: AppColors.hintText, fontSize: 11),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
-                Expanded(
-                  child: notifications.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'Henüz hiç bildirimin yok! 👻',
-                            style: TextStyle(color: AppColors.hintText),
-                          ),
-                        )
-                      : ListView.builder(
-                          itemCount: notifications.length,
-                          itemBuilder: (context, index) {
-                            final item = notifications[index];
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 12),
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                color: item.isRead
-                                    ? AppColors.surfaceColor
-                                    : AppColors.primaryNeonPurple
-                                        .withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: item.isRead
-                                      ? AppColors.lightGray
-                                      : AppColors.primaryNeonPurple,
-                                  width: item.isRead ? 1 : 1.5,
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  _buildIconForType(item.type),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              item.title,
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 15,
-                                              ),
-                                            ),
-                                            Text(
-                                              _formatTimeAgo(item.timestamp),
-                                              style: const TextStyle(
-                                                  color: AppColors.hintText,
-                                                  fontSize: 11),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          item.body,
-                                          style: const TextStyle(
-                                            color: AppColors.secondaryText,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                const SizedBox(height: 4),
+                Text(
+                  item.body,
+                  style: const TextStyle(
+                    color: AppColors.secondaryText,
+                    fontSize: 13,
+                    height: 1.3,
+                  ),
                 ),
               ],
             ),
           ),
-        );
-      },
+
+          // Sağ Taraf Eylemi (Instagram Usulü GT / Geri Takip Butonu)
+          if (hasRelatedUser && (isFollowNotif || data.isFollower(relatedUid))) ...[
+            const SizedBox(width: 10),
+            _buildFollowActionButton(data, relatedUid),
+          ],
+        ],
+      ),
     );
   }
 
-  Widget _buildIconForType(String type) {
+  Widget _buildFollowActionButton(AppDataService data, String otherUid) {
+    final isMutual = data.isMutualFollow(otherUid);
+    final iFollow = data.isFollowing(otherUid);
+
+    if (isMutual) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFF10B981).withOpacity(0.15),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFF10B981), width: 1),
+        ),
+        child: const Text(
+          'GT 🤝',
+          style: TextStyle(
+            color: Color(0xFF10B981),
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      );
+    }
+
+    if (iFollow) {
+      return OutlinedButton(
+        onPressed: () => data.toggleFollow(otherUid),
+        style: OutlinedButton.styleFrom(
+          side: const BorderSide(color: AppColors.lightGray, width: 0.8),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(0, 32),
+        ),
+        child: const Text(
+          'Takipte',
+          style: TextStyle(color: AppColors.hintText, fontSize: 11),
+        ),
+      );
+    }
+
+    // Karşı taraf takip ediyor, biz etmiyoruz -> Instagram "Geri Takip Et" butonu
+    return ElevatedButton(
+      onPressed: () => data.toggleFollow(otherUid),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: AppColors.primaryNeonPurple,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        minimumSize: const Size(0, 32),
+        elevation: 2,
+      ),
+      child: const Text(
+        'Geri Takip',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTypeAvatar(String type) {
     IconData icon;
     Color color;
+    Color bgColor;
 
     switch (type) {
       case 'like':
         icon = Icons.favorite_rounded;
-        color = Colors.redAccent;
-        break;
-      case 'message':
-        icon = Icons.chat_bubble_rounded;
-        color = AppColors.lightNeonPurple;
+        color = const Color(0xFFFF2A6D);
+        bgColor = const Color(0xFFFF2A6D).withOpacity(0.18);
         break;
       case 'comment':
-        icon = Icons.comment_rounded;
-        color = Colors.amber;
+        icon = Icons.chat_bubble_rounded;
+        color = const Color(0xFF00F0FF);
+        bgColor = const Color(0xFF00F0FF).withOpacity(0.18);
+        break;
+      case 'follow':
+        icon = Icons.person_add_alt_1_rounded;
+        color = const Color(0xFF9D4EDD);
+        bgColor = const Color(0xFF9D4EDD).withOpacity(0.2);
+        break;
+      case 'message':
+        icon = Icons.send_rounded;
+        color = const Color(0xFF05D9E8);
+        bgColor = const Color(0xFF05D9E8).withOpacity(0.18);
         break;
       default:
         icon = Icons.notifications_active_rounded;
-        color = Colors.cyanAccent;
+        color = Colors.amberAccent;
+        bgColor = Colors.amberAccent.withOpacity(0.18);
     }
 
     return Container(
-      padding: const EdgeInsets.all(10),
+      width: 44,
+      height: 44,
       decoration: BoxDecoration(
-        color: color.withOpacity(0.2),
+        color: bgColor,
         shape: BoxShape.circle,
+        border: Border.all(color: color.withOpacity(0.4), width: 1),
       ),
-      child: Icon(icon, color: color, size: 20),
+      child: Icon(icon, color: color, size: 22),
     );
   }
 
   String _formatTimeAgo(DateTime dt) {
     final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 60) return '${diff.inMinutes} dk önce';
-    if (diff.inHours < 24) return '${diff.inHours} sa önce';
-    return '${diff.inDays} gün önce';
+    if (diff.inSeconds < 60) return 'Az önce';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} dk';
+    if (diff.inHours < 24) return '${diff.inHours} sa';
+    if (diff.inDays == 1) return 'Dün';
+    return '${diff.inDays} g';
   }
 }

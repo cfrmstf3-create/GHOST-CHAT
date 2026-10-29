@@ -46,11 +46,20 @@ class _HomePageState extends State<HomePage> {
 
     final stream = FirestoreService.listenToIncomingCallsStream(user.uid);
     _incomingCallSub = stream.listen((callData) {
-      if (!mounted || callData == null) return;
+      if (!mounted) return;
+      if (callData == null) {
+        _activeIncomingCallId = null;
+        return;
+      }
       final status = callData['status'] as String?;
       final callId = callData['callId']?.toString() ?? callData['_docId']?.toString() ?? '';
 
-      if (status == 'ringing' && _activeIncomingCallId != callId && callId.isNotEmpty) {
+      if (status != 'ringing') {
+        _activeIncomingCallId = null;
+        return;
+      }
+
+      if (_activeIncomingCallId != callId && callId.isNotEmpty) {
         _activeIncomingCallId = callId;
         final callerUid = callData['callerUid'] as String? ?? '';
         final callerName = callData['callerName'] as String? ?? 'Bilinmeyen Kullanıcı';

@@ -447,18 +447,34 @@ class _MobileChatViewState extends State<MobileChatView> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.chat_bubble_outline_rounded, size: 56, color: AppColors.hintText.withOpacity(0.5)),
+                            Icon(
+                              query.isNotEmpty ? Icons.search_off_rounded : Icons.chat_bubble_outline_rounded,
+                              size: 56,
+                              color: AppColors.hintText.withOpacity(0.5),
+                            ),
                             const SizedBox(height: 12),
-                            const Text(
-                              'Henüz sohbet bulunmuyor',
-                              style: TextStyle(color: AppColors.secondaryText, fontSize: 16, fontWeight: FontWeight.w600),
+                            Text(
+                              query.isNotEmpty ? '"$query" sohbetlerde bulunamadı' : 'Henüz sohbet bulunmuyor',
+                              style: const TextStyle(color: AppColors.secondaryText, fontSize: 16, fontWeight: FontWeight.w600),
                             ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'Yeni bir sohbet başlatmak için sağ üstteki (+) butonuna dokun.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: AppColors.hintText, fontSize: 13),
-                            ),
+                            const SizedBox(height: 8),
+                            if (query.isNotEmpty)
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primaryNeonPurple,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                ),
+                                icon: const Icon(Icons.person_search_rounded, size: 18),
+                                label: const Text('Yeni Kişi Ara ve Sohbet Et'),
+                                onPressed: () => _showNewChatModal(context, data),
+                              )
+                            else
+                              const Text(
+                                'Yeni bir sohbet başlatmak için sağ üstteki (+) butonuna dokun.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: AppColors.hintText, fontSize: 13),
+                              ),
                           ],
                         ),
                       )
