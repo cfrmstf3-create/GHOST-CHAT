@@ -50,6 +50,8 @@ class _CallScreenState extends State<CallScreen>
   late String _callId;
   bool _remoteAccepted = false; // Karşı taraf açtı mı?
   bool _answerProcessed = false;
+  bool _offerProcessed = false;
+  Timer? _disconnectGraceTimer;
 
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
@@ -136,24 +138,38 @@ class _CallScreenState extends State<CallScreen>
         _remoteAccepted = true;
         _ringingTimeoutTimer?.cancel();
 
-        setState(() {
-          _callState = CallState.connecting;
-          _customStatusMessage = '';
-        });
-
-        // Answer SDP varsa al
+        // Answer SDP varsa al ve hemen inCall durumuna geç
         if (callData.containsKey('answer') && !_answerProcessed) {
           _answerProcessed = true;
           final answer = Map<String, dynamic>.from(callData['answer'] as Map);
           _webrtcService.setRemoteDescription(answer);
+          if (mounted) {
+            setState(() {
+              _callState = CallState.inCall;
+              _customStatusMessage = '';
+            });
+            _startCallTimer();
+          }
+        } else {
+          setState(() {
+            _callState = CallState.connecting;
+            _customStatusMessage = 'Karşı taraf açtı, ses bağlanıyor...';
+          });
         }
       }
 
-      // Ayrıca answer sonradan yazıldıysa işle
+      // Ayrıca answer sonradan yazıldıysa hemen işle
       if (_remoteAccepted && callData.containsKey('answer') && !_answerProcessed) {
         _answerProcessed = true;
         final answer = Map<String, dynamic>.from(callData['answer'] as Map);
         _webrtcService.setRemoteDescription(answer);
+        if (mounted) {
+          setState(() {
+            _callState = CallState.inCall;
+            _customStatusMessage = '';
+          });
+          _startCallTimer();
+        }
       }
     });
 
@@ -182,7 +198,7 @@ class _CallScreenState extends State<CallScreen>
   Future<void> _acceptCall() async {
     setState(() {
       _callState = CallState.connecting;
-      _customStatusMessage = '';
+      _customStatusMessage = 'Bağlantı kuruluyor...';
     });
 
     // 1. Firestore'da çağrı durumunu 'inCall' yap (arayan taraf hemen bilsin)
@@ -199,6 +215,34 @@ class _CallScreenState extends State<CallScreen>
   }
 
   // ==================== WEBRTC BAŞLATMA & SİNYALLEŞME ====================
+
+  void _handleDisconnectedState() {
+    if (_disconnectGraceTimer != null && _disconnectGraceTimer!.isActive) return;
+    if (mounted) {
+      setState(() {
+        _customStatusMessage = 'Ağ zayıf, yeniden bağlanılıyor...';
+      });
+    }
+    // Ani ağ kopmalarında hemen kapatma, 12 saniye süre tanı
+    _disconnectGraceTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted && (_callState == CallState.inCall || _callState == CallState.connecting)) {
+        setState(() {
+          _customStatusMessage = 'Bağlantı Koptu';
+        });
+        _endCall(remoteTriggered: true);
+      }
+    });
+  }
+
+  void _cancelDisconnectGraceTimer() {
+    _disconnectGraceTimer?.cancel();
+    _disconnectGraceTimer = null;
+    if (mounted && _customStatusMessage.contains('yeniden bağlanılıyor')) {
+      setState(() {
+        _customStatusMessage = '';
+      });
+    }
+  }
 
   Future<void> _initWebRTC({required bool isCaller}) async {
     try {
@@ -227,7 +271,7 @@ class _CallScreenState extends State<CallScreen>
       _webrtcService.onConnectionStateChanged = (state) {
         debugPrint('WebRTC onConnectionStateChanged: $state');
         if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
-          // YALNIZCA arama kabul edilmişse veya gelen taraf kabul etmişse inCall yapılır!
+          _cancelDisconnectGraceTimer();
           if (mounted && (_remoteAccepted || widget.isIncoming)) {
             setState(() {
               _callState = CallState.inCall;
@@ -237,9 +281,7 @@ class _CallScreenState extends State<CallScreen>
           }
         } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
             state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-          if (mounted && _callState == CallState.inCall) {
-            _endCall(remoteTriggered: true);
-          }
+          _handleDisconnectedState();
         }
       };
 
@@ -247,6 +289,7 @@ class _CallScreenState extends State<CallScreen>
         debugPrint('WebRTC onIceConnectionStateChanged: $state');
         if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
             state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+          _cancelDisconnectGraceTimer();
           if (mounted && (_remoteAccepted || widget.isIncoming)) {
             setState(() {
               _callState = CallState.inCall;
@@ -254,21 +297,28 @@ class _CallScreenState extends State<CallScreen>
             });
             _startCallTimer();
           }
+        } else if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
+            state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+          _handleDisconnectedState();
         }
       };
 
       // Remote stream geldiğinde
       _remoteStreamSub = _webrtcService.remoteStreamUpdates.listen((remoteStream) {
+        _cancelDisconnectGraceTimer();
         if (mounted) {
           setState(() {
             _remoteRenderer.srcObject = remoteStream;
-            // Remote video/ses akışı geldiğinde çağrı kesinlikle başlamıştır
-            if (_remoteAccepted || widget.isIncoming) {
-              _callState = CallState.inCall;
-            }
+            _callState = CallState.inCall;
+            _customStatusMessage = '';
           });
           _startCallTimer();
         }
+        // Uzak ses akışını etkinleştir ve hoparlöre aktar
+        for (final track in remoteStream.getAudioTracks()) {
+          track.enabled = true;
+        }
+        _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
       });
 
       // Peer connection oluştur
@@ -283,7 +333,7 @@ class _CallScreenState extends State<CallScreen>
 
       if (isCaller) {
         // Arayan taraf: Offer üret ve Firestore'a yaz
-        await _webrtcService.createOffer(_callId);
+        await _webrtcService.createOffer(_callId, isVideo: widget.callType == CallType.video);
       }
     } catch (e) {
       debugPrint('WebRTC başlatma hatası: $e');
@@ -298,9 +348,21 @@ class _CallScreenState extends State<CallScreen>
 
   void _listenForOfferAndAnswer() {
     _offerSub = FirestoreService.listenToCallSignal(_callId, 'offer').listen((offerData) async {
-      if (offerData.isNotEmpty) {
+      if (offerData.isNotEmpty && !_offerProcessed) {
+        _offerProcessed = true;
         debugPrint('WebRTC: Offer alındı, Answer oluşturuluyor...');
-        await _webrtcService.createAnswer(_callId, offerData);
+        await _webrtcService.createAnswer(
+          _callId,
+          offerData,
+          isVideo: widget.callType == CallType.video,
+        );
+        if (mounted) {
+          setState(() {
+            _callState = CallState.inCall;
+            _customStatusMessage = '';
+          });
+          _startCallTimer();
+        }
       }
     });
   }
@@ -310,9 +372,11 @@ class _CallScreenState extends State<CallScreen>
       if (answerData.isNotEmpty && !_answerProcessed) {
         _answerProcessed = true;
         _remoteAccepted = true;
+        _ringingTimeoutTimer?.cancel();
+        _cancelDisconnectGraceTimer();
         debugPrint('WebRTC: Answer alındı, setRemoteDescription yapılıyor...');
         _webrtcService.setRemoteDescription(answerData);
-        if (mounted && _callState != CallState.inCall) {
+        if (mounted) {
           setState(() {
             _callState = CallState.inCall;
             _customStatusMessage = '';
@@ -352,6 +416,7 @@ class _CallScreenState extends State<CallScreen>
 
   void _endCall({bool remoteTriggered = false}) {
     _ringingTimeoutTimer?.cancel();
+    _disconnectGraceTimer?.cancel();
     _callTimer?.cancel();
     _callSub?.cancel();
     _offerSub?.cancel();
@@ -386,6 +451,7 @@ class _CallScreenState extends State<CallScreen>
   @override
   void dispose() {
     _ringingTimeoutTimer?.cancel();
+    _disconnectGraceTimer?.cancel();
     _callTimer?.cancel();
     _callSub?.cancel();
     _offerSub?.cancel();

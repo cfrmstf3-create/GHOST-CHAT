@@ -1439,11 +1439,14 @@ class FirestoreService {
     final db = _db;
     if (!_rest && db != null) {
       try {
+        bool hadExisted = false;
         nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
           if (controller.isClosed) return;
           if (snap.exists && snap.data() != null) {
+            hadExisted = true;
             controller.add(Map<String, dynamic>.from(snap.data()!));
-          } else {
+          } else if (hadExisted) {
+            // Sadece daha önce var olup daha sonra silindiyse sonlandı bildir
             controller.add({'status': 'ended'});
           }
         }, onError: (_) {});
@@ -1654,15 +1657,34 @@ class FirestoreService {
         ['status', '==', 'ringing'],
       ]);
 
-  // ========== REALTIME DATABASE SIGNALING F  // ========== UNIVERSAL WEBRTC SIGNALING (RTDB & FIRESTORE REST) ==========
+  // ========== REALTIME DATABASE SIGNALING F  // ========== UNIVERSAL WEBRTC SIGNALING (FIRESTORE NATIVE & REST FALLBACK) ==========
 
-  /// Write call signaling data (supports both native RTDB and Firestore REST for Linux)
+  /// Write call signaling data (supports both native Firestore SDK for Mobile and REST for Linux)
   static Future<void> writeCallSignal(
     String callId,
     String path,
     dynamic data,
   ) async {
-    // 1. RTDB varsa yaz
+    // 1. Native Cloud Firestore SDK (Android & iOS için gerçek zamanlı anında yazım)
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        if (path.contains('IceCandidates')) {
+          await db.collection(_callsCollection).doc(callId).set({
+            path: FieldValue.arrayUnion([data]),
+          }, SetOptions(merge: true));
+        } else {
+          await db.collection(_callsCollection).doc(callId).set({
+            path: data,
+          }, SetOptions(merge: true));
+        }
+        debugPrint('WebRTC Native: Sinyal kaydedildi ($callId -> $path)');
+      } catch (e) {
+        debugPrint('Firestore native writeCallSignal error: $e');
+      }
+    }
+
+    // 2. Realtime Database (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
@@ -1672,12 +1694,10 @@ class FirestoreService {
         } else {
           await ref.set(data);
         }
-      } catch (e) {
-        debugPrint('RTDB writeCallSignal error: $e');
-      }
+      } catch (_) {}
     }
 
-    // 2. Firestore REST fallback (Linux ve masaüstü için garantili çalışır)
+    // 3. Firestore REST fallback (Linux ve masaüstü)
     try {
       if (path.contains('IceCandidates')) {
         final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
@@ -1697,33 +1717,49 @@ class FirestoreService {
           merge: true,
         );
       }
-      debugPrint('Signaling written to calls/$callId/$path');
-    } catch (e) {
-      debugPrint('FirestoreRest writeCallSignal error: $e');
-    }
+    } catch (_) {}
   }
 
   /// Listen to call signaling data (offer/answer)
   static Stream<Map<String, dynamic>> listenToCallSignal(String callId, String path) {
     final controller = StreamController<Map<String, dynamic>>.broadcast();
+    StreamSubscription? nativeSub;
     Timer? pollTimer;
 
-    // 1. RTDB varsa dinle
+    // 1. Native Cloud Firestore SDK (Android & iOS anlık dinleme)
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
+          if (controller.isClosed) return;
+          if (snap.exists && snap.data() != null) {
+            final data = snap.data()!;
+            if (data.containsKey(path) && data[path] != null) {
+              final val = Map<String, dynamic>.from(data[path] as Map);
+              controller.add(val);
+            }
+          }
+        }, onError: (e) {
+          debugPrint('Native listenToCallSignal error: $e');
+        });
+      } catch (_) {}
+    }
+
+    // 2. RTDB (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
         rtdb.ref('calls/$callId/$path').onValue.listen((event) {
-          if (event.snapshot.value != null) {
-            final val = Map<String, dynamic>.from(event.snapshot.value as Map);
-            if (!controller.isClosed) controller.add(val);
+          if (event.snapshot.value != null && !controller.isClosed) {
+            controller.add(Map<String, dynamic>.from(event.snapshot.value as Map));
           }
         });
       } catch (_) {}
     }
 
-    // 2. Periyodik Firestore REST polling (Linux / masaüstü fallback)
+    // 3. Periyodik Firestore REST polling (Linux / masaüstü)
     String lastSignalSig = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+    pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       if (controller.isClosed) {
         pollTimer?.cancel();
         return;
@@ -1742,6 +1778,7 @@ class FirestoreService {
     });
 
     controller.onCancel = () {
+      nativeSub?.cancel();
       pollTimer?.cancel();
     };
 
@@ -1751,10 +1788,39 @@ class FirestoreService {
   /// Listen to ICE candidates (callerIceCandidates / answererIceCandidates)
   static Stream<Map<String, dynamic>> listenToIceCandidates(String callId, String path) {
     final controller = StreamController<Map<String, dynamic>>.broadcast();
+    StreamSubscription? nativeSub;
     Timer? pollTimer;
     final seenCandidates = <String>{};
 
-    // 1. RTDB varsa dinle
+    // 1. Native Cloud Firestore SDK (Android & iOS anlık ICE adayları dinleme)
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
+          if (controller.isClosed) return;
+          if (snap.exists && snap.data() != null) {
+            final data = snap.data()!;
+            if (data.containsKey(path) && data[path] is List) {
+              final list = data[path] as List;
+              for (final item in list) {
+                if (item is Map) {
+                  final val = Map<String, dynamic>.from(item);
+                  final key = '${val['candidate']}_${val['sdpMLineIndex']}';
+                  if (!seenCandidates.contains(key)) {
+                    seenCandidates.add(key);
+                    controller.add(val);
+                  }
+                }
+              }
+            }
+          }
+        }, onError: (e) {
+          debugPrint('Native listenToIceCandidates error: $e');
+        });
+      } catch (_) {}
+    }
+
+    // 2. RTDB (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
@@ -1771,8 +1837,8 @@ class FirestoreService {
       } catch (_) {}
     }
 
-    // 2. Periyodik Firestore REST polling (Linux / masaüstü fallback)
-    pollTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+    // 3. Periyodik Firestore REST polling (Linux / masaüstü)
+    pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       if (controller.isClosed) {
         pollTimer?.cancel();
         return;
@@ -1796,6 +1862,7 @@ class FirestoreService {
     });
 
     controller.onCancel = () {
+      nativeSub?.cancel();
       pollTimer?.cancel();
     };
 
@@ -1804,6 +1871,13 @@ class FirestoreService {
 
   /// Clean up call signaling data
   static Future<void> cleanupCallSignaling(String callId) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection(_callsCollection).doc(callId).delete();
+      } catch (_) {}
+    }
+
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {

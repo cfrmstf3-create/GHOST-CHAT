@@ -28,7 +28,6 @@ class _LoginPageState extends State<LoginPage>
 
   bool _isLoading = false;
   bool _isPasswordVisible = false;
-  bool _showPhoneTab = false;
   bool _smsSent = false;
   String? _verificationId;
 

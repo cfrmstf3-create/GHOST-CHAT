@@ -17,12 +17,26 @@ class WebRTCService {
   Function(RTCPeerConnectionState)? onConnectionStateChanged;
   Function(RTCIceConnectionState)? onIceConnectionStateChanged;
 
-  // STUN/TURN servers configuration
+  // STUN/TURN sunucuları (4G/5G Hücresel Veri ve Simetrik NAT aşımı için OpenRelay TURN)
   final Map<String, dynamic> _configuration = {
     'iceServers': [
       {'urls': 'stun:stun.l.google.com:19302'},
       {'urls': 'stun:stun1.l.google.com:19302'},
       {'urls': 'stun:stun2.l.google.com:19302'},
+      {'urls': 'stun:stun3.l.google.com:19302'},
+      {'urls': 'stun:stun4.l.google.com:19302'},
+      {'urls': 'stun:stun.cloudflare.com:3478'},
+      {'urls': 'stun:global.stun.twilio.com:3478'},
+      {
+        'urls': [
+          'turn:openrelay.metered.ca:80',
+          'turn:openrelay.metered.ca:443',
+          'turn:openrelay.metered.ca:443?transport=tcp',
+          'turns:openrelay.metered.ca:443?transport=tcp',
+        ],
+        'username': 'openrelayproject',
+        'credential': 'openrelayproject',
+      },
     ],
     'sdpSemantics': 'unified-plan',
   };
@@ -41,14 +55,16 @@ class WebRTCService {
   }) async {
     try {
       final Map<String, dynamic> mediaConstraints = {
-        'audio': audio,
+        'audio': audio
+            ? {
+                'echoCancellation': true,
+                'noiseSuppression': true,
+                'autoGainControl': true,
+                'highpassFilter': true,
+              }
+            : false,
         'video': video
             ? {
-                'mandatory': {
-                  'minWidth': '640',
-                  'minHeight': '480',
-                  'minFrameRate': '30',
-                },
                 'facingMode': 'user',
                 'optional': [],
               }
@@ -74,22 +90,37 @@ class WebRTCService {
       // Add local stream tracks to peer connection
       if (_localStream != null) {
         _localStream!.getTracks().forEach((track) {
+          track.enabled = true;
           _peerConnection!.addTrack(track, _localStream!);
         });
       }
 
-      // Listen for remote stream
+      // Listen for remote stream tracks (Unified Plan)
       _peerConnection!.onTrack = (RTCTrackEvent event) {
-        debugPrint('WebRTC: onTrack called');
+        debugPrint('WebRTC: onTrack called (kind: ${event.track.kind})');
+        event.track.enabled = true;
         if (event.streams.isNotEmpty) {
           _remoteStream = event.streams[0];
+          _remoteStreamController.add(_remoteStream!);
+        } else if (_remoteStream != null) {
+          _remoteStream!.addTrack(event.track);
           _remoteStreamController.add(_remoteStream!);
         }
       };
 
+      // Legacy/Plan-B fallback listener
+      _peerConnection!.onAddStream = (MediaStream stream) {
+        debugPrint('WebRTC: onAddStream called');
+        for (var track in stream.getTracks()) {
+          track.enabled = true;
+        }
+        _remoteStream = stream;
+        _remoteStreamController.add(stream);
+      };
+
       // Listen for ICE candidates
       _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
-        debugPrint('WebRTC: ICE candidate generated');
+        debugPrint('WebRTC: ICE candidate generated: ${candidate.candidate}');
         _handleIceCandidate(callId, candidate, isOffer);
       };
 
@@ -112,7 +143,7 @@ class WebRTCService {
   }
 
   /// Create offer (caller side)
-  Future<RTCSessionDescription?> createOffer(String callId) async {
+  Future<RTCSessionDescription?> createOffer(String callId, {bool isVideo = true}) async {
     if (_peerConnection == null) {
       debugPrint('Error: Peer connection not initialized');
       return null;
@@ -121,7 +152,7 @@ class WebRTCService {
     try {
       RTCSessionDescription offer = await _peerConnection!.createOffer({
         'offerToReceiveAudio': true,
-        'offerToReceiveVideo': true,
+        'offerToReceiveVideo': isVideo,
       });
 
       await _peerConnection!.setLocalDescription(offer);
@@ -147,8 +178,9 @@ class WebRTCService {
   /// Create answer (receiver side)
   Future<RTCSessionDescription?> createAnswer(
     String callId,
-    Map<String, dynamic> offerData,
-  ) async {
+    Map<String, dynamic> offerData, {
+    bool isVideo = true,
+  }) async {
     if (_peerConnection == null) {
       debugPrint('Error: Peer connection not initialized');
       return null;
@@ -156,8 +188,8 @@ class WebRTCService {
 
     try {
       RTCSessionDescription offer = RTCSessionDescription(
-        offerData['sdp'],
-        offerData['type'],
+        offerData['sdp']?.toString(),
+        offerData['type']?.toString(),
       );
 
       await _peerConnection!.setRemoteDescription(offer);
@@ -168,7 +200,7 @@ class WebRTCService {
 
       RTCSessionDescription answer = await _peerConnection!.createAnswer({
         'offerToReceiveAudio': true,
-        'offerToReceiveVideo': true,
+        'offerToReceiveVideo': isVideo,
       });
 
       await _peerConnection!.setLocalDescription(answer);
@@ -200,8 +232,8 @@ class WebRTCService {
 
     try {
       RTCSessionDescription answer = RTCSessionDescription(
-        answerData['sdp'],
-        answerData['type'],
+        answerData['sdp']?.toString(),
+        answerData['type']?.toString(),
       );
 
       await _peerConnection!.setRemoteDescription(answer);
@@ -224,10 +256,16 @@ class WebRTCService {
     }
 
     try {
+      final sdpMLineIndex = candidateData['sdpMLineIndex'] is num
+          ? (candidateData['sdpMLineIndex'] as num).toInt()
+          : (candidateData['sdpMLineIndex'] != null
+              ? int.tryParse(candidateData['sdpMLineIndex'].toString())
+              : null);
+
       RTCIceCandidate candidate = RTCIceCandidate(
-        candidateData['candidate'],
-        candidateData['sdpMid'],
-        candidateData['sdpMLineIndex'],
+        candidateData['candidate']?.toString(),
+        candidateData['sdpMid']?.toString(),
+        sdpMLineIndex,
       );
 
       if (_isRemoteDescriptionSet) {
