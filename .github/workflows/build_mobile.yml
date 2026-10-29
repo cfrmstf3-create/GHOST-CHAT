@@ -1,0 +1,91 @@
+name: Mobil Derleme (iOS & Android)
+
+on:
+  workflow_dispatch: # GitHub web panelinden 'Run workflow' ile manuel tetikleme
+  push:
+    branches: [ main ]
+    paths:
+      - 'ghost_chat/**'
+      - '.github/workflows/build_mobile.yml'
+
+jobs:
+  build-android:
+    name: Android APK Derle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu Klonla
+        uses: actions/checkout@v4
+
+      - name: Java JDK 21 Kurulumu
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Flutter Kurulumu
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Bağımlılıkları Yükle
+        run: |
+          cd ghost_chat
+          flutter pub get
+
+      - name: Android Release APK Derle
+        run: |
+          cd ghost_chat
+          flutter build apk --release
+
+      - name: APK Çıktısını Artifact Olarak Yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: GHOST_CHAT_Android_APK
+          path: ghost_chat/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 14
+
+  build-ios:
+    name: iOS IPA Derle (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Repoyu Klonla
+        uses: actions/checkout@v4
+
+      - name: Flutter Kurulumu
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Bağımlılıkları Yükle
+        run: |
+          cd ghost_chat
+          flutter pub get
+
+      - name: CocoaPods Kurulumu
+        run: |
+          cd ghost_chat/ios
+          pod install --repo-update
+
+      - name: iOS Uygulamasını Derle (Release / No-Codesign)
+        run: |
+          cd ghost_chat
+          flutter build ios --release --no-codesign
+
+      - name: IPA Paketini Oluştur (Payload / Sideload Uyumlu)
+        run: |
+          cd ghost_chat/build/ios/iphoneos
+          mkdir -p Payload
+          cp -r Runner.app Payload/
+          zip -r GHOST_CHAT_iOS.ipa Payload
+          mv GHOST_CHAT_iOS.ipa ../../../..
+
+      - name: IPA Çıktısını Artifact Olarak Yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: GHOST_CHAT_iOS_IPA
+          path: GHOST_CHAT_iOS.ipa
+          retention-days: 14
