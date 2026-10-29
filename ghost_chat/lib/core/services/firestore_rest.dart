@@ -1,0 +1,272 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:http/http.dart' as http;
+import '../security/auth_token_manager.dart';
+import '../security/pinned_http_client.dart';
+
+/// Saf Dart Firestore REST istemcisi.
+///
+/// `cloud_firestore` eklentisinin yerel desteği olmayan platformlarda (Linux)
+/// Firestore'a doğrudan HTTPS üzerinden erişir. Sertifika sabitleme ve JWT
+/// kimlik doğrulama başlığı içerir.
+class FirestoreRest {
+  static const String apiKey = 'AIzaSyCck-ZZg8qWRthly8gs4JSQbF9M8_AYkIQ';
+  static const String projectId = 'ghost-chat-ae9f9';
+  static const String _root =
+      'projects/$projectId/databases/(default)/documents';
+  static const String _base = 'https://firestore.googleapis.com/v1/$_root';
+
+  static http.Client get _client => SecureHttp.client;
+  static const _timeout = Duration(seconds: 15);
+
+  static Future<Map<String, String>> _headers() async {
+    final token = await AuthTokenManager.instance.getValidIdToken();
+    return SecureHttp.jsonHeaders(token);
+  }
+
+  // ───────────────────────── Değer dönüştürme ─────────────────────────
+
+  static Map<String, dynamic> encodeValue(dynamic v) {
+    if (v == null) return {'nullValue': null};
+    if (v is bool) return {'booleanValue': v};
+    if (v is int) return {'integerValue': v.toString()};
+    if (v is double) return {'doubleValue': v};
+    if (v is DateTime) {
+      return {'timestampValue': v.toUtc().toIso8601String()};
+    }
+    if (v is String) return {'stringValue': v};
+    if (v is List) {
+      return {
+        'arrayValue': {'values': v.map(encodeValue).toList()}
+      };
+    }
+    if (v is Map) {
+      return {
+        'mapValue': {'fields': encodeFields(Map<String, dynamic>.from(v))}
+      };
+    }
+    return {'stringValue': v.toString()};
+  }
+
+  static Map<String, dynamic> encodeFields(Map<String, dynamic> data) =>
+      data.map((k, v) => MapEntry(k, encodeValue(v)));
+
+  static dynamic decodeValue(Map<String, dynamic> v) {
+    if (v.containsKey('stringValue')) return v['stringValue'];
+    if (v.containsKey('integerValue')) {
+      return int.tryParse('${v['integerValue']}') ?? 0;
+    }
+    if (v.containsKey('doubleValue')) return (v['doubleValue'] as num).toDouble();
+    if (v.containsKey('booleanValue')) return v['booleanValue'] == true;
+    if (v.containsKey('timestampValue')) {
+      return DateTime.tryParse(v['timestampValue'] as String)?.toLocal();
+    }
+    if (v.containsKey('nullValue')) return null;
+    if (v.containsKey('arrayValue')) {
+      final vals = (v['arrayValue']['values'] as List?) ?? const [];
+      return vals.map((e) => decodeValue(Map<String, dynamic>.from(e))).toList();
+    }
+    if (v.containsKey('mapValue')) {
+      final f = (v['mapValue']['fields'] as Map?) ?? const {};
+      return decodeFields(Map<String, dynamic>.from(f));
+    }
+    if (v.containsKey('referenceValue')) return v['referenceValue'];
+    return null;
+  }
+
+  static Map<String, dynamic> decodeFields(Map<String, dynamic> fields) =>
+      fields.map((k, v) => MapEntry(k, decodeValue(Map<String, dynamic>.from(v))));
+
+  static Map<String, dynamic> _decodeDoc(Map<String, dynamic> doc) {
+    final name = doc['name'] as String? ?? '';
+    final data = decodeFields(Map<String, dynamic>.from(doc['fields'] ?? {}));
+    data['id'] ??= name.split('/').last;
+    data['_docId'] = name.split('/').last;
+    return data;
+  }
+
+  // ───────────────────────── CRUD ─────────────────────────
+
+  static Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
+    try {
+      final headers = await _headers();
+      final res = await _client
+          .get(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
+          .timeout(_timeout);
+      if (res.statusCode != 200) return null;
+      return _decodeDoc(jsonDecode(res.body));
+    } catch (e) {
+      debugPrint('FirestoreRest.getDoc $collection/$id: $e');
+      return null;
+    }
+  }
+
+  /// Dokümanı yazar. [merge] true ise yalnızca verilen alanlar güncellenir.
+  static Future<bool> setDoc(String collection, String id,
+      Map<String, dynamic> data, {bool merge = false}) async {
+    try {
+      var url = '$_base/$collection/$id?key=$apiKey';
+      if (merge) {
+        url += data.keys
+            .map((k) => '&updateMask.fieldPaths=${Uri.encodeQueryComponent(k)}')
+            .join();
+      }
+      final headers = await _headers();
+      final res = await _client
+          .patch(Uri.parse(url),
+              headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
+          .timeout(_timeout);
+      if (res.statusCode != 200) {
+        debugPrint('FirestoreRest.setDoc ${res.statusCode}: ${res.body}');
+      }
+      return res.statusCode == 200;
+    } catch (e) {
+      debugPrint('FirestoreRest.setDoc $collection/$id: $e');
+      return false;
+    }
+  }
+
+  /// Otomatik ID ile doküman ekler, yeni ID'yi döndürür.
+  static Future<String?> addDoc(String collection, Map<String, dynamic> data) async {
+    try {
+      final headers = await _headers();
+      final res = await _client
+          .post(Uri.parse('$_base/$collection?key=$apiKey'),
+              headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
+          .timeout(_timeout);
+      if (res.statusCode != 200) return null;
+      return (jsonDecode(res.body)['name'] as String).split('/').last;
+    } catch (e) {
+      debugPrint('FirestoreRest.addDoc $collection: $e');
+      return null;
+    }
+  }
+
+  static Future<void> deleteDoc(String collection, String id) async {
+    try {
+      final headers = await _headers();
+      await _client
+          .delete(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
+          .timeout(_timeout);
+    } catch (e) {
+      debugPrint('FirestoreRest.deleteDoc $collection/$id: $e');
+    }
+  }
+
+  /// Sayısal alanı atomik olarak artırır/azaltır.
+  static Future<void> increment(
+      String collection, String id, String field, int by) async {
+    try {
+      final headers = await _headers();
+      await _client
+          .post(
+            Uri.parse('$_base:commit?key=$apiKey'),
+            headers: headers,
+            body: jsonEncode({
+              'writes': [
+                {
+                  'transform': {
+                    'document': '$_root/$collection/$id',
+                    'fieldTransforms': [
+                      {
+                        'fieldPath': field,
+                        'increment': {'integerValue': by.toString()}
+                      }
+                    ]
+                  }
+                }
+              ]
+            }),
+          )
+          .timeout(_timeout);
+    } catch (e) {
+      debugPrint('FirestoreRest.increment: $e');
+    }
+  }
+
+  // ───────────────────────── Sorgu ─────────────────────────
+
+  /// Basit yapılandırılmış sorgu.
+  ///
+  /// [where]: `[alan, operatör, değer]` listesi. Operatörler:
+  /// `==`, `<`, `<=`, `>`, `>=`, `array-contains`, `in`.
+  /// Kompozit index gerektirmemek için sıralama istemci tarafında yapılmalı.
+  static Future<List<Map<String, dynamic>>> query(
+    String collection, {
+    List<List<dynamic>> where = const [],
+    String? orderBy,
+    bool descending = false,
+    int? limit,
+  }) async {
+    const ops = {
+      '==': 'EQUAL',
+      '<': 'LESS_THAN',
+      '<=': 'LESS_THAN_OR_EQUAL',
+      '>': 'GREATER_THAN',
+      '>=': 'GREATER_THAN_OR_EQUAL',
+      'array-contains': 'ARRAY_CONTAINS',
+      'in': 'IN',
+    };
+    final filters = where
+        .map((w) => {
+              'fieldFilter': {
+                'field': {'fieldPath': w[0]},
+                'op': ops[w[1]],
+                'value': encodeValue(w[2]),
+              }
+            })
+        .toList();
+
+    final sq = <String, dynamic>{
+      'from': [
+        {'collectionId': collection}
+      ],
+      if (filters.length == 1) 'where': filters.first,
+      if (filters.length > 1)
+        'where': {
+          'compositeFilter': {'op': 'AND', 'filters': filters}
+        },
+      if (orderBy != null)
+        'orderBy': [
+          {
+            'field': {'fieldPath': orderBy},
+            'direction': descending ? 'DESCENDING' : 'ASCENDING'
+          }
+        ],
+      if (limit != null) 'limit': limit,
+    };
+
+    try {
+      final headers = await _headers();
+      final res = await _client
+          .post(Uri.parse('$_base:runQuery?key=$apiKey'),
+              headers: headers, body: jsonEncode({'structuredQuery': sq}))
+          .timeout(_timeout);
+      if (res.statusCode != 200) {
+        debugPrint('FirestoreRest.query $collection ${res.statusCode}: ${res.body}');
+        return [];
+      }
+      final list = jsonDecode(res.body) as List;
+      return list
+          .where((e) => e is Map && e['document'] != null)
+          .map((e) => _decodeDoc(Map<String, dynamic>.from(e['document'])))
+          .toList();
+    } catch (e) {
+      debugPrint('FirestoreRest.query $collection: $e');
+      return [];
+    }
+  }
+
+  /// `in` sorgusunu 30'arlık parçalara bölerek çalıştırır.
+  static Future<List<Map<String, dynamic>>> queryIn(
+      String collection, String field, List<String> values) async {
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < values.length; i += 30) {
+      final chunk = values.sublist(i, i + 30 > values.length ? values.length : i + 30);
+      out.addAll(await query(collection, where: [
+        [field, 'in', chunk]
+      ]));
+    }
+    return out;
+  }
+}

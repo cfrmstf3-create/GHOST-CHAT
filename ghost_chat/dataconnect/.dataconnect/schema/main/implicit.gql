@@ -1,0 +1,62 @@
+extend type Block {
+  """
+  ✨ Implicit foreign key field based on `Block`.`blocker`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  blockerUid: String! @fdc_generated(from: "Block.blocker", purpose: IMPLICIT_REF_FIELD)
+  """
+  ✨ Implicit foreign key field based on `Block`.`blocked`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  blockedUid: String! @fdc_generated(from: "Block.blocked", purpose: IMPLICIT_REF_FIELD)
+}
+extend type ChatMessage {
+  """
+  ✨ Implicit foreign key field based on `ChatMessage`.`receiver`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  receiverUid: String! @fdc_generated(from: "ChatMessage.receiver", purpose: IMPLICIT_REF_FIELD)
+  """
+  ✨ Implicit foreign key field based on `ChatMessage`.`sender`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  senderUid: String! @fdc_generated(from: "ChatMessage.sender", purpose: IMPLICIT_REF_FIELD)
+}
+extend type Comment {
+  """
+  ✨ Implicit foreign key field based on `Comment`.`post`. It must match the value of `Post`.`id`. See `@ref` for how to customize it.
+  """
+  postId: UUID! @fdc_generated(from: "Comment.post", purpose: IMPLICIT_REF_FIELD)
+  """
+  ✨ Implicit foreign key field based on `Comment`.`user`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  userUid: String! @fdc_generated(from: "Comment.user", purpose: IMPLICIT_REF_FIELD)
+}
+extend type Follow {
+  """
+  ✨ Implicit foreign key field based on `Follow`.`follower`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  followerUid: String! @fdc_generated(from: "Follow.follower", purpose: IMPLICIT_REF_FIELD)
+  """
+  ✨ Implicit foreign key field based on `Follow`.`followed`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  followedUid: String! @fdc_generated(from: "Follow.followed", purpose: IMPLICIT_REF_FIELD)
+}
+extend type Like {
+  """
+  ✨ Implicit foreign key field based on `Like`.`user`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  userUid: String! @fdc_generated(from: "Like.user", purpose: IMPLICIT_REF_FIELD)
+  """
+  ✨ Implicit foreign key field based on `Like`.`post`. It must match the value of `Post`.`id`. See `@ref` for how to customize it.
+  """
+  postId: UUID! @fdc_generated(from: "Like.post", purpose: IMPLICIT_REF_FIELD)
+}
+extend type Notification {
+  """
+  ✨ Implicit foreign key field based on `Notification`.`user`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  userUid: String! @fdc_generated(from: "Notification.user", purpose: IMPLICIT_REF_FIELD)
+}
+extend type Post {
+  """
+  ✨ Implicit foreign key field based on `Post`.`author`. It must match the value of `User`.`uid`. See `@ref` for how to customize it.
+  """
+  authorUid: String! @fdc_generated(from: "Post.author", purpose: IMPLICIT_REF_FIELD)
+}

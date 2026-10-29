@@ -1,0 +1,140 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Kimlik doğrulaması yapılmış kullanıcı mı?
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    // İstek sahibi dokümanın sahibi mi?
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // ── KULLANICILAR (users) ──
+    // Herkes kullanıcıları arayabilir/görüntüleyebilir.
+    // Yalnızca kendi profilini güncelleyebilir.
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow update: if isOwner(userId);
+      allow delete: if isOwner(userId);
+    }
+
+    // ── GÖNDERİLER (posts) ──
+    // Herkes gönderileri okuyabilir.
+    // Yalnızca kimliği doğrulanmış kullanıcılar gönderi yazabilir ve sadece kendi gönderilerini silebilir.
+    match /posts/{postId} {
+      allow read: if true;
+      allow create: if isAuthenticated()
+                    && request.resource.data.authorUid == request.auth.uid
+                    && request.resource.data.content.size() <= 4000;
+      allow update, delete: if isAuthenticated()
+                            && resource.data.authorUid == request.auth.uid;
+    }
+
+    // ── BİREBİR MESAJLAR (messages) ──
+    // Zero-Trust: Yalnızca mesajın katılımcıları (gönderen veya alıcı) okuyabilir.
+    // Mesaj boyutu max 8000 karakter (E2EE base64 paketi için yeterli).
+    match /messages/{messageId} {
+      allow read: if isAuthenticated()
+                  && (resource.data.senderUid == request.auth.uid
+                      || resource.data.receiverUid == request.auth.uid
+                      || (resource.data.participants != null && request.auth.uid in resource.data.participants));
+      allow create: if isAuthenticated()
+                    && request.resource.data.senderUid == request.auth.uid
+                    && request.resource.data.messageText.size() <= 8000;
+      allow update: if isAuthenticated()
+                    && (resource.data.receiverUid == request.auth.uid
+                        || resource.data.senderUid == request.auth.uid);
+      allow delete: if isAuthenticated()
+                    && resource.data.senderUid == request.auth.uid;
+    }
+
+    // ── SOHBETLER (chats) ──
+    match /chats/{chatId} {
+      allow read, write: if isAuthenticated();
+    }
+
+    // ── BİLDİRİMLER (notifications) ──
+    // Yalnızca bildirimin hedefi olan kullanıcı kendi bildirimlerini görebilir ve silebilir.
+    match /notifications/{notifId} {
+      allow read, delete, update: if isAuthenticated()
+                                  && resource.data.userUid == request.auth.uid;
+      allow create: if isAuthenticated();
+    }
+
+    // ── BEĞENİLER & YORUMLAR (likes & comments) ──
+    match /likes/{likeId} {
+      allow read: if true;
+      allow create, delete: if isAuthenticated()
+                            && (request.resource.data.userUid == request.auth.uid
+                                || resource.data.userUid == request.auth.uid);
+    }
+
+    match /comments/{commentId} {
+      allow read: if true;
+      allow create: if isAuthenticated()
+                    && request.resource.data.authorUid == request.auth.uid
+                    && request.resource.data.content.size() <= 1000;
+      allow delete: if isAuthenticated()
+                    && resource.data.authorUid == request.auth.uid;
+    }
+
+    // ── SUNUCULAR & KANALLAR (servers & channels) ──
+    match /servers/{serverId} {
+      allow read: if true;
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated()
+                            && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /channels/{channelId} {
+      allow read: if true;
+      allow create, update, delete: if isAuthenticated();
+    }
+
+    match /channel_messages/{msgId} {
+      allow read: if true;
+      allow create: if isAuthenticated()
+                    && request.resource.data.senderUid == request.auth.uid
+                    && request.resource.data.content.size() <= 4000;
+      allow update, delete: if isAuthenticated()
+                            && resource.data.senderUid == request.auth.uid;
+    }
+
+    match /server_members/{memberId} {
+      allow read: if true;
+      allow write: if isAuthenticated();
+    }
+
+    // ── ÇAĞRILAR (calls - WebRTC signaling) ──
+    // Yalnızca arayan veya aranan kullanıcı çağrı sinyallerine erişebilir.
+    match /calls/{callId} {
+      allow read, write: if isAuthenticated()
+                         && (resource == null
+                             || resource.data.callerUid == request.auth.uid
+                             || resource.data.receiverUid == request.auth.uid
+                             || request.resource.data.callerUid == request.auth.uid
+                             || request.resource.data.receiverUid == request.auth.uid);
+    }
+
+    // ── TAKİP & ENGELLEME (follows & blocks) ──
+    match /follows/{followId} {
+      allow read: if true;
+      allow create, delete: if isAuthenticated()
+                            && (request.resource.data.followerUid == request.auth.uid
+                                || resource.data.followerUid == request.auth.uid);
+    }
+
+    match /blocks/{blockId} {
+      allow read: if isAuthenticated()
+                  && resource.data.blockerUid == request.auth.uid;
+      allow create, delete: if isAuthenticated()
+                            && (request.resource.data.blockerUid == request.auth.uid
+                                || resource.data.blockerUid == request.auth.uid);
+    }
+  }
+}

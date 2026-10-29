@@ -12,6 +12,13 @@
 .swiftpm/
 migrate_working_dir/
 
+# Workflow / agent task metadata
+.agents/
+
+# Firebase platform config (kept local; not needed for Linux/Windows build)
+/android/app/google-services.json
+/ios/Runner/GoogleService-Info.plist
+
 # IntelliJ related
 *.iml
 *.ipr

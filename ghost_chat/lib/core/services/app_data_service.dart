@@ -1,0 +1,1883 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../security/auth_token_manager.dart';
+import '../security/e2ee_service.dart';
+import '../security/input_sanitizer.dart';
+import 'desktop_notification_service.dart';
+import 'firestore_service.dart';
+
+class GhostUserModel {
+  final String uid;
+  final String username;
+  final String fullName;
+  final String email;
+  final String? profileImageUrl;
+  final String bio;
+  final bool isOnline;
+  final int followersCount;
+  final int followingCount;
+  final int postsCount;
+  final bool isVerified;
+  final String badge;
+  final String bannerFlag;
+
+  const GhostUserModel({
+    required this.uid,
+    required this.username,
+    required this.fullName,
+    required this.email,
+    this.profileImageUrl,
+    this.bio = '',
+    this.isOnline = true,
+    this.followersCount = 0,
+    this.followingCount = 0,
+    this.postsCount = 0,
+    this.isVerified = false,
+    this.badge = '',
+    this.bannerFlag = '',
+  });
+
+  GhostUserModel copyWith({
+    String? username,
+    String? fullName,
+    String? email,
+    String? bio,
+    String? profileImageUrl,
+    bool? isOnline,
+    int? followersCount,
+    int? followingCount,
+    int? postsCount,
+    String? badge,
+    String? bannerFlag,
+  }) {
+    return GhostUserModel(
+      uid: uid,
+      username: username ?? this.username,
+      fullName: fullName ?? this.fullName,
+      email: email ?? this.email,
+      profileImageUrl: profileImageUrl ?? this.profileImageUrl,
+      bio: bio ?? this.bio,
+      isOnline: isOnline ?? this.isOnline,
+      followersCount: followersCount ?? this.followersCount,
+      followingCount: followingCount ?? this.followingCount,
+      postsCount: postsCount ?? this.postsCount,
+      isVerified: isVerified,
+      badge: badge ?? this.badge,
+      bannerFlag: bannerFlag ?? this.bannerFlag,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'uid': uid,
+        'username': username,
+        'fullName': fullName,
+        'email': email,
+        'profileImageUrl': profileImageUrl,
+        'bio': bio,
+        'isOnline': isOnline,
+        'followersCount': followersCount,
+        'followingCount': followingCount,
+        'postsCount': postsCount,
+        'isVerified': isVerified,
+        'badge': badge,
+        'bannerFlag': bannerFlag,
+      };
+
+  factory GhostUserModel.fromJson(Map<String, dynamic> json) => GhostUserModel(
+        uid: json['uid'] ?? '',
+        username: json['username'] ?? 'hayalet',
+        fullName: json['fullName'] ?? 'Hayalet',
+        email: json['email'] ?? '',
+        profileImageUrl: json['profileImageUrl'],
+        bio: json['bio'] ?? '',
+        isOnline: json['isOnline'] ?? true,
+        followersCount: json['followersCount'] ?? 0,
+        followingCount: json['followingCount'] ?? 0,
+        postsCount: json['postsCount'] ?? 0,
+        isVerified: json['isVerified'] ?? false,
+        badge: json['badge'] ?? '',
+        bannerFlag: json['bannerFlag'] ?? '',
+      );
+}
+
+class GhostPostModel {
+  final String id;
+  final String authorUid;
+  final String authorUsername;
+  final String authorName;
+  final String? authorAvatar;
+  final String content;
+  final String? tag;
+  final String? imageUrl;
+  final DateTime createdAt;
+  final int likesCount;
+  final int commentsCount;
+  final bool isLiked;
+  final List<String> comments;
+
+  GhostPostModel({
+    required this.id,
+    required this.authorUid,
+    required this.authorUsername,
+    required this.authorName,
+    this.authorAvatar,
+    required this.content,
+    this.tag,
+    this.imageUrl,
+    required this.createdAt,
+    this.likesCount = 0,
+    this.commentsCount = 0,
+    this.isLiked = false,
+    this.comments = const [],
+  });
+
+  GhostPostModel copyWith({
+    int? likesCount,
+    int? commentsCount,
+    bool? isLiked,
+    List<String>? comments,
+    String? imageUrl,
+  }) {
+    return GhostPostModel(
+      id: id,
+      authorUid: authorUid,
+      authorUsername: authorUsername,
+      authorName: authorName,
+      authorAvatar: authorAvatar,
+      content: content,
+      tag: tag,
+      imageUrl: imageUrl ?? this.imageUrl,
+      createdAt: createdAt,
+      likesCount: likesCount ?? this.likesCount,
+      commentsCount: commentsCount ?? this.commentsCount,
+      isLiked: isLiked ?? this.isLiked,
+      comments: comments ?? this.comments,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'authorUid': authorUid,
+        'authorUsername': authorUsername,
+        'authorName': authorName,
+        'authorAvatar': authorAvatar,
+        'content': content,
+        'tag': tag,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        'createdAt': createdAt.toIso8601String(),
+        'likesCount': likesCount,
+        'commentsCount': commentsCount,
+        'isLiked': isLiked,
+        'comments': comments,
+      };
+
+  factory GhostPostModel.fromJson(Map<String, dynamic> json) => GhostPostModel(
+        id: json['id'] ?? '',
+        authorUid: json['authorUid'] ?? '',
+        authorUsername: json['authorUsername'] ?? '',
+        authorName: json['authorName'] ?? '',
+        authorAvatar: json['authorAvatar'],
+        content: json['content'] ?? '',
+        tag: json['tag'],
+        imageUrl: json['imageUrl'],
+        createdAt: json['createdAt'] != null
+            ? DateTime.tryParse(json['createdAt']) ?? DateTime.now()
+            : DateTime.now(),
+        likesCount: json['likesCount'] ?? 0,
+        commentsCount: json['commentsCount'] ?? 0,
+        isLiked: json['isLiked'] ?? false,
+        comments: List<String>.from(json['comments'] ?? []),
+      );
+}
+
+class GhostChatMessage {
+  final String id;
+  final String senderUid;
+  final String receiverUid;
+  final String text;
+  final String? imageUrl;
+  final DateTime timestamp;
+  final bool isRead;
+
+  const GhostChatMessage({
+    required this.id,
+    required this.senderUid,
+    required this.receiverUid,
+    required this.text,
+    this.imageUrl,
+    required this.timestamp,
+    this.isRead = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'senderUid': senderUid,
+        'receiverUid': receiverUid,
+        'text': text,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        'timestamp': timestamp.toIso8601String(),
+        'isRead': isRead,
+      };
+
+  factory GhostChatMessage.fromJson(Map<String, dynamic> json) =>
+      GhostChatMessage(
+        id: json['id'] ?? '',
+        senderUid: json['senderUid'] ?? '',
+        receiverUid: json['receiverUid'] ?? '',
+        text: json['text'] ?? '',
+        imageUrl: json['imageUrl'],
+        timestamp: json['timestamp'] != null
+            ? DateTime.tryParse(json['timestamp']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: json['isRead'] ?? true,
+      );
+}
+
+class GhostNotificationItem {
+  final String id;
+  final String title;
+  final String body;
+  final String type;
+  final DateTime timestamp;
+  final bool isRead;
+
+  const GhostNotificationItem({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.type,
+    required this.timestamp,
+    this.isRead = false,
+  });
+
+  GhostNotificationItem copyWith({bool? isRead}) {
+    return GhostNotificationItem(
+      id: id,
+      title: title,
+      body: body,
+      type: type,
+      timestamp: timestamp,
+      isRead: isRead ?? this.isRead,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'body': body,
+        'type': type,
+        'timestamp': timestamp.toIso8601String(),
+        'isRead': isRead,
+      };
+
+  factory GhostNotificationItem.fromJson(Map<String, dynamic> json) =>
+      GhostNotificationItem(
+        id: json['id'] ?? '',
+        title: json['title'] ?? '',
+        body: json['body'] ?? '',
+        type: json['type'] ?? 'system',
+        timestamp: json['timestamp'] != null
+            ? DateTime.tryParse(json['timestamp']) ?? DateTime.now()
+            : DateTime.now(),
+        isRead: json['isRead'] ?? false,
+      );
+}
+
+// ─── Sunucu / Kanal Modelleri ────────────────────────────────────────────────
+
+class GhostServer {
+  final String id;
+  final String name;
+  final String iconEmoji;
+  final String ownerId;
+  final String description;
+  final DateTime createdAt;
+
+  const GhostServer({
+    required this.id,
+    required this.name,
+    required this.iconEmoji,
+    required this.ownerId,
+    required this.description,
+    required this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'iconEmoji': iconEmoji,
+        'ownerId': ownerId,
+        'description': description,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory GhostServer.fromJson(Map<String, dynamic> json) => GhostServer(
+        id: json['id'] ?? '',
+        name: json['name'] ?? 'Sunucu',
+        iconEmoji: json['iconEmoji'] ?? '👾',
+        ownerId: json['ownerId'] ?? '',
+        description: json['description'] ?? '',
+        createdAt: json['createdAt'] != null
+            ? DateTime.tryParse(json['createdAt']) ?? DateTime.now()
+            : DateTime.now(),
+      );
+}
+
+class GhostChannel {
+  final String id;
+  final String serverId;
+  final String name;
+  final String type; // 'text' | 'voice'
+  final int position;
+
+  const GhostChannel({
+    required this.id,
+    required this.serverId,
+    required this.name,
+    required this.type,
+    required this.position,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'serverId': serverId,
+        'name': name,
+        'type': type,
+        'position': position,
+      };
+
+  factory GhostChannel.fromJson(Map<String, dynamic> json) => GhostChannel(
+        id: json['id'] ?? '',
+        serverId: json['serverId'] ?? '',
+        name: json['name'] ?? 'kanal',
+        type: json['type'] ?? 'text',
+        position: json['position'] ?? 0,
+      );
+}
+
+class GhostRole {
+  final String id;
+  final String serverId;
+  final String name;
+  final String colorHex;
+  final bool canManageChannels;
+  final bool canManageMembers;
+  final bool canManageRoles;
+
+  const GhostRole({
+    required this.id,
+    required this.serverId,
+    required this.name,
+    required this.colorHex,
+    required this.canManageChannels,
+    required this.canManageMembers,
+    required this.canManageRoles,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'serverId': serverId,
+        'name': name,
+        'colorHex': colorHex,
+        'canManageChannels': canManageChannels,
+        'canManageMembers': canManageMembers,
+        'canManageRoles': canManageRoles,
+      };
+
+  factory GhostRole.fromJson(Map<String, dynamic> json) => GhostRole(
+        id: json['id'] ?? '',
+        serverId: json['serverId'] ?? '',
+        name: json['name'] ?? 'Üye',
+        colorHex: json['colorHex'] ?? '#8A2BE2',
+        canManageChannels: json['canManageChannels'] ?? false,
+        canManageMembers: json['canManageMembers'] ?? false,
+        canManageRoles: json['canManageRoles'] ?? false,
+      );
+}
+
+class GhostMember {
+  final String userId;
+  final String serverId;
+  final String nickname;
+  final List<String> roleIds;
+  final DateTime joinedAt;
+
+  const GhostMember({
+    required this.userId,
+    required this.serverId,
+    required this.nickname,
+    required this.roleIds,
+    required this.joinedAt,
+  });
+
+  GhostMember copyWith({String? nickname, List<String>? roleIds}) {
+    return GhostMember(
+      userId: userId,
+      serverId: serverId,
+      nickname: nickname ?? this.nickname,
+      roleIds: roleIds ?? this.roleIds,
+      joinedAt: joinedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'userId': userId,
+        'serverId': serverId,
+        'nickname': nickname,
+        'roleIds': roleIds,
+        'joinedAt': joinedAt.toIso8601String(),
+      };
+
+  factory GhostMember.fromJson(Map<String, dynamic> json) => GhostMember(
+        userId: json['userId'] ?? '',
+        serverId: json['serverId'] ?? '',
+        nickname: json['nickname'] ?? '',
+        roleIds: List<String>.from(json['roleIds'] ?? []),
+        joinedAt: json['joinedAt'] != null
+            ? DateTime.tryParse(json['joinedAt']) ?? DateTime.now()
+            : DateTime.now(),
+      );
+}
+
+class GhostChannelMessage {
+  final String id;
+  final String channelId;
+  final String senderUid;
+  final String senderUsername;
+  final String text;
+  final DateTime timestamp;
+
+  const GhostChannelMessage({
+    required this.id,
+    required this.channelId,
+    required this.senderUid,
+    required this.senderUsername,
+    required this.text,
+    required this.timestamp,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'channelId': channelId,
+        'senderUid': senderUid,
+        'senderUsername': senderUsername,
+        'text': text,
+        'timestamp': timestamp.toIso8601String(),
+      };
+
+  factory GhostChannelMessage.fromJson(Map<String, dynamic> json) =>
+      GhostChannelMessage(
+        id: json['id'] ?? '',
+        channelId: json['channelId'] ?? '',
+        senderUid: json['senderUid'] ?? '',
+        senderUsername: json['senderUsername'] ?? '',
+        text: json['text'] ?? '',
+        timestamp: json['timestamp'] != null
+            ? DateTime.tryParse(json['timestamp']) ?? DateTime.now()
+            : DateTime.now(),
+      );
+}
+
+/// Gerçek verilerle çalışan merkezi servis
+class AppDataService extends ChangeNotifier {
+  static final AppDataService _instance = AppDataService._internal();
+  factory AppDataService() => _instance;
+  static AppDataService get instance => _instance;
+
+  final Completer<void> _readyCompleter = Completer<void>();
+  Future<void> get ready => _readyCompleter.future;
+
+  AppDataService._internal() {
+    _loadFromStorage();
+  }
+
+  GhostUserModel? _currentUser;
+  GhostUserModel get currentUser =>
+      _currentUser ??
+      const GhostUserModel(
+        uid: '',
+        username: '',
+        fullName: '',
+        email: '',
+        bio: '',
+        isOnline: false,
+      );
+
+  bool get isAuthenticated => _currentUser != null && _currentUser!.uid.isNotEmpty;
+
+  final List<GhostUserModel> _allUsers = [];
+  List<GhostUserModel> get allUsers => List.unmodifiable(_allUsers);
+
+  final List<GhostPostModel> _posts = [];
+  List<GhostPostModel> get posts => List.unmodifiable(_posts);
+
+  final Map<String, List<GhostChatMessage>> _chatMessages = {};
+
+  final List<GhostNotificationItem> _notifications = [];
+  List<GhostNotificationItem> get notifications =>
+      List.unmodifiable(_notifications);
+
+  // Kayıtlı hesaplar (Hesap değiştir özelliği için)
+  final List<GhostUserModel> _savedAccounts = [];
+  List<GhostUserModel> get savedAccounts =>
+      List.unmodifiable(_savedAccounts);
+
+  // Kayıtlı / bilinen kullanıcılar (arama için)
+  final List<GhostUserModel> _registeredUsers = [];
+  List<GhostUserModel> get registeredUsers =>
+      List.unmodifiable(_registeredUsers);
+
+  // ── Sunucu verileri ────────────────────────────────────────────
+  final List<GhostServer> _servers = [];
+  final List<GhostChannel> _channels = [];
+  final List<GhostMember> _members = [];
+  final List<GhostRole> _roles = [];
+  final Map<String, List<GhostChannelMessage>> _channelMessages = {};
+
+  List<GhostServer> getServers() => List.unmodifiable(_servers);
+
+  List<GhostChannel> getChannels(String serverId) =>
+      _channels.where((c) => c.serverId == serverId).toList()
+        ..sort((a, b) => a.position.compareTo(b.position));
+
+  List<GhostMember> getMembers(String serverId) =>
+      _members.where((m) => m.serverId == serverId).toList();
+
+  // Ayarlar
+  String _selectedTheme = 'Neon Mor';
+  bool _stealthMode = false;
+  bool _desktopNotifications = true;
+
+  String get selectedTheme => _selectedTheme;
+  bool get stealthMode => _stealthMode;
+  bool get desktopNotifications => _desktopNotifications;
+
+  // Takipçiler / Arkadaşlar
+  final Set<String> _followingUids = {};
+  Set<String> get followingUids => Set.unmodifiable(_followingUids);
+  bool isFollowing(String uid) => _followingUids.contains(uid);
+
+  // Etiketler (Hashtag'ler)
+  final List<String> _tags = [
+    '#genel',
+    '#sohbet',
+    '#yazilim',
+    '#cyberpunk',
+    '#linux',
+    '#windows',
+    '#discord',
+    '#oyun',
+  ];
+  List<String> get tags => List.unmodifiable(_tags);
+
+  // --- STORAGE & PERSISTENCE ---
+  Future<void> _loadFromStorage() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      // Aktif kullanıcıyı yükle
+      final userJson = prefs.getString('current_user');
+      if (userJson != null) {
+        _currentUser = GhostUserModel.fromJson(jsonDecode(userJson));
+      }
+
+      // Kayıtlı hesapları yükle
+      final accountsJson = prefs.getStringList('saved_accounts') ?? [];
+      _savedAccounts.clear();
+      for (final a in accountsJson) {
+        _savedAccounts.add(GhostUserModel.fromJson(jsonDecode(a)));
+      }
+
+      // Gönderileri yükle
+      final postsJson = prefs.getStringList('user_posts') ?? [];
+      _posts.clear();
+      for (final p in postsJson) {
+        _posts.add(GhostPostModel.fromJson(jsonDecode(p)));
+      }
+
+      // Bildirimleri yükle
+      final notifsJson = prefs.getStringList('user_notifications') ?? [];
+      _notifications.clear();
+      for (final n in notifsJson) {
+        _notifications.add(GhostNotificationItem.fromJson(jsonDecode(n)));
+      }
+
+      // Sohbet mesajlarını yükle
+      final chatsRaw = prefs.getString('user_chats');
+      if (chatsRaw != null) {
+        final Map<String, dynamic> decoded = jsonDecode(chatsRaw);
+        _chatMessages.clear();
+        decoded.forEach((key, val) {
+          _chatMessages[key] = (val as List)
+              .map((item) => GhostChatMessage.fromJson(item))
+              .toList();
+        });
+      }
+
+      // DM kişi listesini yükle
+      final contactsJson = prefs.getStringList('user_contacts') ?? [];
+      _allUsers.clear();
+      for (final c in contactsJson) {
+        _allUsers.add(GhostUserModel.fromJson(jsonDecode(c)));
+      }
+
+      // Kayıtlı kullanıcıları yükle (arama için)
+      final registeredJson = prefs.getStringList('registered_users') ?? [];
+      _registeredUsers.clear();
+      for (final r in registeredJson) {
+        _registeredUsers.add(GhostUserModel.fromJson(jsonDecode(r)));
+      }
+
+      // Sunucuları yükle
+      final serversJson = prefs.getStringList('user_servers') ?? [];
+      _servers.clear();
+      for (final s in serversJson) {
+        _servers.add(GhostServer.fromJson(jsonDecode(s)));
+      }
+
+      // Kanalları yükle
+      final channelsJson = prefs.getStringList('user_channels') ?? [];
+      _channels.clear();
+      for (final c in channelsJson) {
+        _channels.add(GhostChannel.fromJson(jsonDecode(c)));
+      }
+
+      // Üyeleri yükle
+      final membersJson = prefs.getStringList('user_members') ?? [];
+      _members.clear();
+      for (final m in membersJson) {
+        _members.add(GhostMember.fromJson(jsonDecode(m)));
+      }
+
+      // Rolleri yükle
+      final rolesJson = prefs.getStringList('user_roles') ?? [];
+      _roles.clear();
+      for (final r in rolesJson) {
+        _roles.add(GhostRole.fromJson(jsonDecode(r)));
+      }
+
+      // Kanal mesajlarını yükle
+      final channelMsgsRaw = prefs.getString('user_channel_messages');
+      if (channelMsgsRaw != null) {
+        final Map<String, dynamic> decoded = jsonDecode(channelMsgsRaw);
+        _channelMessages.clear();
+        decoded.forEach((key, val) {
+          _channelMessages[key] = (val as List)
+              .map((item) => GhostChannelMessage.fromJson(item))
+              .toList();
+        });
+      }
+
+      // Takip edilenler
+      final followList = prefs.getStringList('following_uids') ?? [];
+      _followingUids.clear();
+      _followingUids.addAll(followList);
+
+      // Özel etiketler
+      final customTags = prefs.getStringList('custom_tags') ?? [];
+      for (final t in customTags) {
+        if (!_tags.contains(t)) _tags.add(t);
+      }
+
+      // Masaüstü bildirim ayarı
+      _desktopNotifications = prefs.getBool('desktop_notifications') ?? true;
+
+      notifyListeners();
+      if (isAuthenticated) _onUserActive();
+    } catch (e) {
+      debugPrint('Storage yükleme hatası: $e');
+    } finally {
+      if (!_readyCompleter.isCompleted) _readyCompleter.complete();
+    }
+  }
+
+  Future<void> _saveToStorage() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_currentUser != null) {
+        await prefs.setString('current_user', jsonEncode(_currentUser!.toJson()));
+      } else {
+        await prefs.remove('current_user');
+      }
+
+      await prefs.setStringList(
+        'saved_accounts',
+        _savedAccounts.map((a) => jsonEncode(a.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'user_posts',
+        _posts.map((p) => jsonEncode(p.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'user_notifications',
+        _notifications.map((n) => jsonEncode(n.toJson())).toList(),
+      );
+
+      final Map<String, dynamic> chatsMap = {};
+      _chatMessages.forEach((key, val) {
+        chatsMap[key] = val.map((msg) => msg.toJson()).toList();
+      });
+      await prefs.setString('user_chats', jsonEncode(chatsMap));
+
+      await prefs.setStringList(
+        'user_contacts',
+        _allUsers.map((u) => jsonEncode(u.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'registered_users',
+        _registeredUsers.map((u) => jsonEncode(u.toJson())).toList(),
+      );
+
+      // Sunucu verilerini kaydet
+      await prefs.setStringList(
+        'user_servers',
+        _servers.map((s) => jsonEncode(s.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'user_channels',
+        _channels.map((c) => jsonEncode(c.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'user_members',
+        _members.map((m) => jsonEncode(m.toJson())).toList(),
+      );
+
+      await prefs.setStringList(
+        'user_roles',
+        _roles.map((r) => jsonEncode(r.toJson())).toList(),
+      );
+
+      final Map<String, dynamic> channelMsgsMap = {};
+      _channelMessages.forEach((key, val) {
+        channelMsgsMap[key] = val.map((msg) => msg.toJson()).toList();
+      });
+      await prefs.setString(
+          'user_channel_messages', jsonEncode(channelMsgsMap));
+
+      // Takip edilenler ve etiketleri kaydet
+      await prefs.setStringList('following_uids', _followingUids.toList());
+      await prefs.setStringList('custom_tags', _tags);
+      await prefs.setBool('desktop_notifications', _desktopNotifications);
+    } catch (e) {
+      debugPrint('Storage kaydetme hatası: $e');
+    }
+  }
+
+  // --- HESAP VE PROFİL İŞLEMLERİ ---
+  void setCurrentUser(GhostUserModel user) {
+    _currentUser = user;
+    // Kayıtlı hesaplara ekle veya güncelle
+    final index = _savedAccounts.indexWhere((a) => a.uid == user.uid);
+    if (index >= 0) {
+      _savedAccounts[index] = user;
+    } else {
+      _savedAccounts.add(user);
+    }
+    // Arama indeksine de ekle
+    registerUser(user);
+    _saveToStorage();
+    notifyListeners();
+    _onUserActive();
+  }
+
+  // ── BULUT SENKRONIZASYONU ───────────────────────────────────────
+  static const Duration _syncInterval = Duration(seconds: 4);
+  static const Duration _pendingGrace = Duration(minutes: 2);
+  Timer? _syncTimer;
+  bool _syncing = false;
+  String _lastSyncSig = '';
+  final Set<String> _cloudMsgIds = {};
+  final Set<String> _cloudNotifIds = {};
+
+  void _onUserActive() {
+    final uid = _currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    FirestoreService.restUid = uid;
+    FirestoreService.updateOnlineStatus(true);
+    E2EEService.instance.init(uid);
+    _syncTimer?.cancel();
+    _lastSyncSig = '';
+    () async {
+      await _migrateLocalOnlyData(uid);
+      await syncNow();
+    }();
+    _syncTimer = Timer.periodic(_syncInterval, (_) => syncNow());
+  }
+
+  void _stopSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    FirestoreService.restUid = null;
+  }
+
+  static DateTime _dt(dynamic v) {
+    if (v is DateTime) return v;
+    if (v is String) return DateTime.tryParse(v) ?? DateTime.now();
+    try {
+      // cloud_firestore Timestamp (mobil SDK) — toDate() üzerinden
+      return (v as dynamic).toDate() as DateTime;
+    } catch (_) {
+      return DateTime.now();
+    }
+  }
+
+  static int _int(dynamic v) => v is int ? v : int.tryParse('$v') ?? 0;
+
+  static GhostUserModel userFromMap(Map<String, dynamic> m) {
+    final email = '${m['email'] ?? ''}';
+    final username = (m['username'] as String?)?.isNotEmpty == true
+        ? m['username'] as String
+        : (email.contains('@') ? email.split('@')[0] : 'hayalet');
+    final fullName = (m['fullName'] as String?)?.isNotEmpty == true
+        ? m['fullName'] as String
+        : ((m['displayName'] as String?)?.isNotEmpty == true
+            ? m['displayName'] as String
+            : username);
+    return GhostUserModel(
+      uid: '${m['uid'] ?? m['_docId'] ?? ''}',
+      username: username,
+      fullName: fullName,
+      email: email,
+      profileImageUrl: m['profileImageUrl'] as String?,
+      bio: '${m['bio'] ?? ''}',
+      isOnline: m['isOnline'] == true,
+      followersCount: _int(m['followersCount']),
+      followingCount: _int(m['followingCount']),
+      postsCount: _int(m['postsCount']),
+      badge: '${m['badge'] ?? ''}',
+      bannerFlag: '${m['bannerFlag'] ?? ''}',
+    );
+  }
+
+  /// Bulut öncesi dönemde yalnızca yerelde kalan verileri bir kerelik yükler.
+  Future<void> _migrateLocalOnlyData(String uid) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'cloud_migrated_v1_$uid';
+      if (prefs.getBool(key) == true) return;
+      final me = currentUser;
+
+      for (final p in _posts.where((p) => p.authorUid == uid).toList()) {
+        await FirestoreService.createPost(
+          id: p.id,
+          contentText: p.content,
+          tag: p.tag,
+          authorName: me.fullName,
+          authorUsername: me.username,
+          authorAvatar: me.profileImageUrl,
+        );
+      }
+      for (final entry in _chatMessages.entries) {
+        for (final m in entry.value.where((m) => m.senderUid == uid)) {
+          await FirestoreService.sendMessage(
+            id: m.id,
+            receiverUid: m.receiverUid,
+            messageText: m.text,
+            senderUid: uid,
+            senderUsername: me.username,
+          );
+        }
+      }
+      for (final s in _servers.where((s) => s.ownerId == uid).toList()) {
+        await FirestoreService.createServer(
+          id: s.id,
+          name: s.name,
+          iconEmoji: s.iconEmoji,
+          description: s.description,
+          ownerId: uid,
+        );
+        for (final c in _channels.where((c) => c.serverId == s.id)) {
+          await FirestoreService.createChannel(
+            channelId: c.id,
+            serverId: s.id,
+            name: c.name,
+            type: c.type,
+            position: c.position,
+          );
+          for (final m in _channelMessages[c.id] ?? <GhostChannelMessage>[]) {
+            await FirestoreService.sendChannelMessage(
+              id: m.id,
+              channelId: c.id,
+              text: m.text,
+              senderUid: m.senderUid,
+              senderUsername: m.senderUsername,
+            );
+          }
+        }
+      }
+      await prefs.setBool(key, true);
+    } catch (e) {
+      debugPrint('Yerel veri taşıma hatası: $e');
+    }
+  }
+
+  /// Buluttan tüm verileri çeker ve yerel durumla birleştirir.
+  Future<void> syncNow() async {
+    if (_syncing || !isAuthenticated) return;
+    _syncing = true;
+    try {
+      final me = _currentUser!.uid;
+      final now = DateTime.now();
+      final r = await Future.wait<dynamic>([
+        FirestoreService.fetchFeedPosts(),
+        FirestoreService.fetchLikedPostIds(me),
+        FirestoreService.fetchUserMessages(me),
+        FirestoreService.fetchNotifications(me),
+        FirestoreService.fetchServers(),
+      ]);
+      if (!isAuthenticated || _currentUser!.uid != me) return;
+
+      // ── Gönderiler ──
+      final cloudPosts = (r[0] as List).cast<Map<String, dynamic>>();
+      final liked = r[1] as Set<String>;
+      final postIds = cloudPosts.map((p) => '${p['_docId']}').toList();
+      final comments = postIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await FirestoreService.fetchCommentsForPosts(postIds);
+      comments.sort((a, b) => _dt(a['createdAt']).compareTo(_dt(b['createdAt'])));
+      final commentsByPost = <String, List<String>>{};
+      for (final c in comments) {
+        commentsByPost
+            .putIfAbsent('${c['postId']}', () => [])
+            .add('${c['username'] ?? 'hayalet'}: ${c['text'] ?? ''}');
+      }
+      final newPosts = cloudPosts.map((p) {
+        final id = '${p['_docId']}';
+        final cs = commentsByPost[id] ?? const <String>[];
+        return GhostPostModel(
+          id: id,
+          authorUid: '${p['authorUid'] ?? ''}',
+          authorUsername: '${p['authorUsername'] ?? 'hayalet'}',
+          authorName: '${p['authorName'] ?? 'Hayalet'}',
+          authorAvatar: p['authorAvatar'] as String?,
+          content: '${p['contentText'] ?? p['content'] ?? ''}',
+          tag: p['tag'] as String?,
+          imageUrl: p['mediaUrl'] as String? ?? p['imageUrl'] as String?,
+          createdAt: _dt(p['createdAt']),
+          likesCount: math.max(0, _int(p['likesCount'])),
+          commentsCount: math.max(_int(p['commentsCount']), cs.length),
+          isLiked: liked.contains(id),
+          comments: cs,
+        );
+      }).toList();
+      final cloudPostIds = postIds.toSet();
+      final pendingPosts = _posts.where((p) =>
+          !cloudPostIds.contains(p.id) &&
+          now.difference(p.createdAt) < _pendingGrace);
+      final mergedPosts = [...pendingPosts, ...newPosts]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+      // ── Direkt mesajlar ──
+      final cloudMsgs = (r[2] as List).cast<Map<String, dynamic>>();
+      final newChats = <String, List<GhostChatMessage>>{};
+      final newMsgIds = <String>{};
+      for (final m in cloudMsgs) {
+        final sender = '${m['senderUid'] ?? ''}';
+        final receiver = '${m['receiverUid'] ?? ''}';
+        final other = sender == me ? receiver : sender;
+        if (other.isEmpty) continue;
+        final id = '${m['_docId']}';
+        final rawMsgText = '${m['messageText'] ?? m['text'] ?? ''}';
+        final String msgText;
+        if (E2EEService.isEncrypted(rawMsgText)) {
+          msgText = await E2EEService.instance.decrypt(
+            rawMsgText,
+            senderUid: sender,
+            receiverUid: receiver,
+          );
+        } else {
+          msgText = rawMsgText;
+        }
+        final imgUrl = m['mediaUrl'] as String? ?? m['imageUrl'] as String?;
+        final isRead = m['isRead'] == true;
+
+        // Karşıdan gelen yepyeni okunmamış mesaj için masaüstü bildirimi tetikle
+        if (sender != me && !isRead) {
+          final isAlreadyKnown = _chatMessages[other]?.any((x) => x.id == id) ?? false;
+          if (!isAlreadyKnown) {
+            final senderName = '${m['senderUsername'] ?? 'Bir Hayalet'}';
+            final notifBody = msgText.isNotEmpty
+                ? msgText
+                : (imgUrl != null ? '📷 Bir fotoğraf gönderdi' : 'Yeni bir mesajın var');
+            DesktopNotificationService.showNotification(
+              title: '💬 $senderName',
+              body: notifBody,
+            );
+          }
+        }
+
+        newMsgIds.add(id);
+        newChats.putIfAbsent(other, () => []).add(GhostChatMessage(
+              id: id,
+              senderUid: sender,
+              receiverUid: receiver,
+              text: msgText,
+              imageUrl: imgUrl,
+              timestamp: _dt(m['createdAt']),
+              isRead: isRead,
+            ));
+      }
+      _chatMessages.forEach((other, list) {
+        for (final m in list) {
+          if (!newMsgIds.contains(m.id) &&
+              now.difference(m.timestamp) < _pendingGrace) {
+            newChats.putIfAbsent(other, () => []).add(m);
+          }
+        }
+      });
+      for (final list in newChats.values) {
+        list.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      }
+
+      // Yeni kişileri profil bilgileriyle ekle
+      final unknown = newChats.keys
+          .where((uid) => !_allUsers.any((u) => u.uid == uid))
+          .toList();
+      final fetchedUsers = unknown.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await FirestoreService.fetchUsersByIds(unknown);
+
+      // ── Bildirimler ──
+      final cloudNotifs = (r[3] as List).cast<Map<String, dynamic>>();
+      final newNotifIds = <String>{};
+      final mergedNotifs = <GhostNotificationItem>[
+        ..._notifications.where((n) => n.id.startsWith('notif_')),
+        ...cloudNotifs.map((n) {
+          final id = '${n['_docId']}';
+          newNotifIds.add(id);
+          return GhostNotificationItem(
+            id: id,
+            title: '${n['title'] ?? ''}',
+            body: '${n['body'] ?? ''}',
+            type: '${n['type'] ?? 'system'}',
+            timestamp: _dt(n['createdAt']),
+            isRead: n['isRead'] == true,
+          );
+        }),
+      ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+      // ── Sunucular / kanallar / üyeler / kanal mesajları ──
+      final cloudServers = (r[4] as List).cast<Map<String, dynamic>>();
+      final serverIds = cloudServers.map((s) => '${s['_docId']}').toList();
+      final channelsRaw = serverIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await FirestoreService.fetchChannels(serverIds);
+      final membersRaw = serverIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await FirestoreService.fetchMembers(serverIds);
+      final myServerIds = membersRaw
+          .where((m) => m['userId'] == me)
+          .map((m) => '${m['serverId']}')
+          .toSet();
+      final myTextChannelIds = channelsRaw
+          .where((c) => myServerIds.contains(c['serverId']) && c['type'] != 'voice')
+          .map((c) => '${c['_docId']}')
+          .toList();
+      final chMsgsRaw = myTextChannelIds.isEmpty
+          ? <Map<String, dynamic>>[]
+          : await FirestoreService.fetchChannelMessages(myTextChannelIds);
+
+      final newServers = cloudServers
+          .map((s) => GhostServer(
+                id: '${s['_docId']}',
+                name: '${s['name'] ?? 'Sunucu'}',
+                iconEmoji: '${s['iconEmoji'] ?? '👾'}',
+                ownerId: '${s['ownerId'] ?? ''}',
+                description: '${s['description'] ?? ''}',
+                createdAt: _dt(s['createdAt']),
+              ))
+          .toList();
+      final serverIdSet = serverIds.toSet();
+      newServers.addAll(_servers.where((s) =>
+          !serverIdSet.contains(s.id) && now.difference(s.createdAt) < _pendingGrace));
+
+      final newChannels = channelsRaw
+          .map((c) => GhostChannel(
+                id: '${c['_docId']}',
+                serverId: '${c['serverId'] ?? ''}',
+                name: '${c['name'] ?? 'kanal'}',
+                type: '${c['type'] ?? 'text'}',
+                position: _int(c['position']),
+              ))
+          .toList();
+      final chIdSet = newChannels.map((c) => c.id).toSet();
+      // Yeni oluşturulmuş ama henüz yüklenmemiş sunucuların kanallarını koru
+      final pendingServerIds = newServers
+          .where((s) => !serverIdSet.contains(s.id))
+          .map((s) => s.id)
+          .toSet();
+      newChannels.addAll(_channels.where((c) =>
+          !chIdSet.contains(c.id) && pendingServerIds.contains(c.serverId)));
+
+      final newMembers = membersRaw
+          .map((m) => GhostMember(
+                userId: '${m['userId'] ?? ''}',
+                serverId: '${m['serverId'] ?? ''}',
+                nickname: '${m['nickname'] ?? ''}',
+                roleIds: ((m['roleIds'] as List?) ?? const [])
+                    .map((e) => '$e')
+                    .toList(),
+                joinedAt: _dt(m['joinedAt']),
+              ))
+          .toList();
+      newMembers.addAll(_members.where((m) =>
+          pendingServerIds.contains(m.serverId) ||
+          (m.userId == me &&
+              !newMembers.any((x) => x.serverId == m.serverId && x.userId == me) &&
+              now.difference(m.joinedAt) < _pendingGrace)));
+
+      final newChMsgs = <String, List<GhostChannelMessage>>{};
+      final chMsgIds = <String>{};
+      for (final m in chMsgsRaw) {
+        final id = '${m['_docId']}';
+        chMsgIds.add(id);
+        newChMsgs.putIfAbsent('${m['channelId']}', () => []).add(GhostChannelMessage(
+              id: id,
+              channelId: '${m['channelId']}',
+              senderUid: '${m['senderUid'] ?? ''}',
+              senderUsername: '${m['senderUsername'] ?? 'hayalet'}',
+              text: '${m['text'] ?? ''}',
+              timestamp: _dt(m['createdAt']),
+            ));
+      }
+      _channelMessages.forEach((chId, list) {
+        for (final m in list) {
+          if (!chMsgIds.contains(m.id) &&
+              now.difference(m.timestamp) < _pendingGrace) {
+            newChMsgs.putIfAbsent(chId, () => []).add(m);
+          }
+        }
+      });
+      for (final list in newChMsgs.values) {
+        list.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+      }
+
+      // ── Değişiklik varsa uygula ──
+      final sig = jsonEncode([
+        mergedPosts.map((p) => p.toJson()).toList(),
+        newChats.map((k, v) => MapEntry(k, v.map((m) => m.toJson()).toList())),
+        fetchedUsers.map((u) => u['_docId']).toList(),
+        mergedNotifs.map((n) => n.toJson()).toList(),
+        newServers.map((s) => s.toJson()).toList(),
+        newChannels.map((c) => c.toJson()).toList(),
+        newMembers.map((m) => m.toJson()).toList(),
+        newChMsgs.map((k, v) => MapEntry(k, v.map((m) => m.toJson()).toList())),
+      ]);
+      if (sig == _lastSyncSig) return;
+      _lastSyncSig = sig;
+
+      _posts
+        ..clear()
+        ..addAll(mergedPosts);
+      _chatMessages
+        ..clear()
+        ..addAll(newChats);
+      _cloudMsgIds
+        ..clear()
+        ..addAll(newMsgIds);
+      for (final u in fetchedUsers) {
+        final model = userFromMap(u);
+        if (model.uid.isNotEmpty && !_allUsers.any((x) => x.uid == model.uid)) {
+          _allUsers.add(model);
+        }
+      }
+      _notifications
+        ..clear()
+        ..addAll(mergedNotifs);
+      _cloudNotifIds
+        ..clear()
+        ..addAll(newNotifIds);
+      _servers
+        ..clear()
+        ..addAll(newServers);
+      _channels
+        ..clear()
+        ..addAll(newChannels);
+      _members
+        ..clear()
+        ..addAll(newMembers);
+      _channelMessages
+        ..clear()
+        ..addAll(newChMsgs);
+
+      if (_currentUser != null) {
+        _currentUser = _currentUser!.copyWith(
+          postsCount: _posts.where((p) => p.authorUid == me).length,
+        );
+      }
+      _saveToStorage();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Bulut senkronizasyon hatası: $e');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void updateProfile({
+    String? fullName,
+    String? bio,
+    String? username,
+    String? profileImageUrl,
+    String? badge,
+    String? bannerFlag,
+  }) {
+    if (_currentUser == null) return;
+
+    _currentUser = _currentUser!.copyWith(
+      fullName: fullName,
+      bio: bio,
+      username: username,
+      profileImageUrl: profileImageUrl,
+      badge: badge,
+      bannerFlag: bannerFlag,
+    );
+
+    // Kayıtlı hesap listesini güncelle
+    final index = _savedAccounts.indexWhere((a) => a.uid == _currentUser!.uid);
+    if (index >= 0) {
+      _savedAccounts[index] = _currentUser!;
+    }
+
+    // Gönderilerdeki author bilgilerini de güncelle
+    for (int i = 0; i < _posts.length; i++) {
+      if (_posts[i].authorUid == _currentUser!.uid) {
+        _posts[i] = _posts[i].copyWith();
+      }
+    }
+
+    // Firestore'a da gönder
+    try {
+      FirestoreService.updateUserProfile(
+        fullName: fullName,
+        username: username,
+        bio: bio,
+        profileImageUrl: profileImageUrl,
+        badge: badge,
+      );
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  // Hesap değiştir
+  void switchAccount(GhostUserModel account) {
+    _currentUser = account;
+    _saveToStorage();
+    notifyListeners();
+    _onUserActive();
+  }
+
+  // Oturumu kapat
+  void logout() {
+    FirestoreService.updateOnlineStatus(false);
+    _stopSync();
+    _currentUser = null;
+    E2EEService.instance.reset();
+    AuthTokenManager.instance.clear();
+    try {
+      FirebaseAuth.instance.signOut();
+    } catch (_) {}
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Tüm yerel depolanan verileri sıfırlar ve temizler.
+  Future<void> clearAllData() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.clear();
+      _currentUser = null;
+      _savedAccounts.clear();
+      _posts.clear();
+      _notifications.clear();
+      _chatMessages.clear();
+      _allUsers.clear();
+      _registeredUsers.clear();
+      _servers.clear();
+      _channels.clear();
+      _members.clear();
+      _roles.clear();
+      _channelMessages.clear();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('clearAllData error: $e');
+    }
+  }
+
+  void updateTheme(String theme) {
+    _selectedTheme = theme;
+    notifyListeners();
+  }
+
+  void toggleStealthMode(bool val) {
+    _stealthMode = val;
+    if (_currentUser != null) {
+      _currentUser = _currentUser!.copyWith(isOnline: !val);
+    }
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void toggleNotifications(bool val) {
+    _desktopNotifications = val;
+    notifyListeners();
+  }
+
+  // --- INSTAGRAM TARZI ARKADAŞ / TAKİP SİSTEMİ ---
+  void toggleFollow(String targetUid) {
+    if (targetUid.isEmpty || targetUid == currentUser.uid) return;
+    final isNowFollowing = !_followingUids.contains(targetUid);
+    if (isNowFollowing) {
+      _followingUids.add(targetUid);
+      _currentUser = _currentUser?.copyWith(
+        followingCount: (_currentUser?.followingCount ?? 0) + 1,
+      );
+    } else {
+      _followingUids.remove(targetUid);
+      final currentFollowing = _currentUser?.followingCount ?? 1;
+      _currentUser = _currentUser?.copyWith(
+        followingCount: currentFollowing > 0 ? currentFollowing - 1 : 0,
+      );
+    }
+
+    final idx = _allUsers.indexWhere((u) => u.uid == targetUid);
+    if (idx >= 0) {
+      final old = _allUsers[idx];
+      final newCount = isNowFollowing
+          ? old.followersCount + 1
+          : (old.followersCount > 0 ? old.followersCount - 1 : 0);
+      _allUsers[idx] = old.copyWith(followersCount: newCount);
+    }
+    final regIdx = _registeredUsers.indexWhere((u) => u.uid == targetUid);
+    if (regIdx >= 0) {
+      final old = _registeredUsers[regIdx];
+      final newCount = isNowFollowing
+          ? old.followersCount + 1
+          : (old.followersCount > 0 ? old.followersCount - 1 : 0);
+      _registeredUsers[regIdx] = old.copyWith(followersCount: newCount);
+    }
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  // --- ÖZEL ETİKET EKLEME SİSTEMİ ---
+  void addCustomTag(String tag) {
+    var clean = tag.trim();
+    if (clean.isEmpty) return;
+    if (!clean.startsWith('#')) clean = '#$clean';
+    clean = clean.replaceAll(' ', '_');
+    if (clean.length > 1 && !_tags.contains(clean)) {
+      _tags.add(clean);
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  // --- GERÇEK GÖNDERİ PAYLAŞMA ---
+  void addPost(String content, {String? tag, String? mediaUrl}) {
+    if (content.trim().isEmpty) return;
+
+    final user = currentUser;
+    final newPost = GhostPostModel(
+      id: 'post_${DateTime.now().millisecondsSinceEpoch}',
+      authorUid: user.uid,
+      authorUsername: user.username,
+      authorName: user.fullName,
+      authorAvatar: user.profileImageUrl,
+      content: content.trim(),
+      tag: tag ?? '#ghost',
+      imageUrl: mediaUrl,
+      createdAt: DateTime.now(),
+      likesCount: 0,
+      commentsCount: 0,
+      isLiked: false,
+      comments: [],
+    );
+
+    _posts.insert(0, newPost);
+    if (_currentUser != null) {
+      _currentUser = _currentUser!.copyWith(postsCount: _currentUser!.postsCount + 1);
+    }
+
+    // Firestore'a kaydetmeyi dene
+    try {
+      FirestoreService.createPost(
+        id: newPost.id,
+        contentText: content.trim(),
+        mediaUrl: mediaUrl,
+        tag: newPost.tag,
+        authorName: user.fullName,
+        authorUsername: user.username,
+        authorAvatar: user.profileImageUrl,
+      );
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void deletePost(String postId) {
+    _posts.removeWhere((p) => p.id == postId);
+    if (_currentUser != null && _currentUser!.postsCount > 0) {
+      _currentUser = _currentUser!.copyWith(postsCount: _currentUser!.postsCount - 1);
+    }
+    try {
+      FirestoreService.deletePost(postId);
+    } catch (_) {}
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void toggleLikePost(String postId) {
+    final index = _posts.indexWhere((p) => p.id == postId);
+    if (index != -1) {
+      final post = _posts[index];
+      final newLiked = !post.isLiked;
+      final newLikes = newLiked
+          ? post.likesCount + 1
+          : (post.likesCount > 0 ? post.likesCount - 1 : 0);
+      _posts[index] = post.copyWith(isLiked: newLiked, likesCount: newLikes);
+      try {
+        if (newLiked) {
+          FirestoreService.likePost(postId);
+        } else {
+          FirestoreService.unlikePost(postId);
+        }
+      } catch (_) {}
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  void addCommentToPost(String postId, String commentText) {
+    if (commentText.trim().isEmpty) return;
+    final index = _posts.indexWhere((p) => p.id == postId);
+    if (index != -1) {
+      final post = _posts[index];
+      final updatedComments = List<String>.from(post.comments)
+        ..add('${currentUser.username}: ${commentText.trim()}');
+      _posts[index] = post.copyWith(
+        comments: updatedComments,
+        commentsCount: post.commentsCount + 1,
+      );
+      try {
+        FirestoreService.addComment(
+          postId: postId,
+          text: commentText.trim(),
+          username: currentUser.username,
+        );
+      } catch (_) {}
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  // --- GERÇEK SOHBET VE MESAJLAŞMA ---
+  List<GhostChatMessage> getMessagesForUser(String otherUid) {
+    return _chatMessages[otherUid] ?? [];
+  }
+
+  void sendDirectMessage(String receiverUid, String text, {String? imageUrl}) {
+    final sanitized = InputSanitizer.sanitizeMessage(text);
+    if (sanitized.isEmpty && (imageUrl == null || imageUrl.isEmpty)) return;
+
+    final msg = GhostChatMessage(
+      id: 'msg_${DateTime.now().millisecondsSinceEpoch}',
+      senderUid: currentUser.uid,
+      receiverUid: receiverUid,
+      text: sanitized,
+      imageUrl: imageUrl,
+      timestamp: DateTime.now(),
+    );
+
+    if (!_chatMessages.containsKey(receiverUid)) {
+      _chatMessages[receiverUid] = [];
+    }
+    _chatMessages[receiverUid]!.add(msg);
+
+    // Firestore'a E2EE ile şifrelenmiş olarak gönder
+    () async {
+      String wireText = sanitized;
+      if (sanitized.isNotEmpty && E2EEService.instance.isReady) {
+        wireText = await E2EEService.instance.encryptFor(receiverUid, sanitized);
+      }
+      try {
+        FirestoreService.sendMessage(
+          id: msg.id,
+          receiverUid: receiverUid,
+          messageText: wireText,
+          mediaUrl: imageUrl,
+          senderUid: currentUser.uid,
+          senderUsername: currentUser.username,
+        );
+      } catch (_) {}
+    }();
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void updateProfilePhoto(String photoUrl) {
+    if (_currentUser != null) {
+      _currentUser = _currentUser!.copyWith(profileImageUrl: photoUrl);
+      FirestoreService.updateUserProfile(profileImageUrl: photoUrl);
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  // --- KULLANICI EKLEME / BAŞLATMA ---
+  void addContact(GhostUserModel user) {
+    if (!_allUsers.any((u) => u.uid == user.uid)) {
+      _allUsers.add(user);
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  /// Kayıt/giriş sonrası kullanıcıyı arama indeksine ekle.
+  void registerUser(GhostUserModel user) {
+    final idx = _registeredUsers.indexWhere((u) => u.uid == user.uid);
+    if (idx >= 0) {
+      _registeredUsers[idx] = user;
+    } else {
+      _registeredUsers.add(user);
+    }
+    _saveToStorage();
+  }
+
+  /// Firebase online ise Firestore'dan ara, offline ise lokal ara.
+  Future<List<GhostUserModel>> searchUsers(String query) async {
+    if (query.trim().isEmpty) return [];
+    
+    // Firestore (SDK veya REST) üzerinden ara
+    try {
+      final firestoreResults = await FirestoreService.searchUsers(query);
+      if (firestoreResults.isNotEmpty) {
+        return firestoreResults
+            .map(userFromMap)
+            .where((u) => u.uid.isNotEmpty && u.uid != currentUser.uid)
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('Firestore search failed, falling back to local: $e');
+    }
+    
+    // Offline fallback: local search
+    final q = query.trim().toLowerCase();
+    final seen = <String>{};
+    final results = <GhostUserModel>[];
+    for (final u in [..._registeredUsers, ..._allUsers]) {
+      if (seen.contains(u.uid)) continue;
+      seen.add(u.uid);
+      if (u.username.toLowerCase().contains(q) ||
+          u.fullName.toLowerCase().contains(q)) {
+        results.add(u);
+      }
+    }
+    return results;
+  }
+
+  /// Seçilen kişinin tüm mesajlarını okundu olarak işaretle.
+  void markMessagesAsRead(String otherUid) {
+    final msgs = _chatMessages[otherUid];
+    if (msgs == null) return;
+    bool changed = false;
+    final remoteIds = <String>[];
+    for (int i = 0; i < msgs.length; i++) {
+      if (!msgs[i].isRead && msgs[i].senderUid == otherUid) {
+        if (_cloudMsgIds.contains(msgs[i].id)) remoteIds.add(msgs[i].id);
+        msgs[i] = GhostChatMessage(
+          id: msgs[i].id,
+          senderUid: msgs[i].senderUid,
+          receiverUid: msgs[i].receiverUid,
+          text: msgs[i].text,
+          timestamp: msgs[i].timestamp,
+          isRead: true,
+        );
+        changed = true;
+      }
+    }
+    if (remoteIds.isNotEmpty) {
+      FirestoreService.markMessagesReadRemote(remoteIds);
+    }
+    if (changed) {
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  /// Okunmamış mesaj sayısını döndürür.
+  int unreadCount(String otherUid) {
+    final msgs = _chatMessages[otherUid] ?? [];
+    return msgs.where((m) => !m.isRead && m.senderUid == otherUid).length;
+  }
+
+  // --- BİLDİRİM İŞLEMLERİ ---
+  void addNotification(String title, String body, {String type = 'system'}) {
+    _notifications.insert(
+      0,
+      GhostNotificationItem(
+        id: 'notif_${DateTime.now().millisecondsSinceEpoch}',
+        title: title,
+        body: body,
+        type: type,
+        timestamp: DateTime.now(),
+        isRead: false,
+      ),
+    );
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void markAllNotificationsAsRead() {
+    for (int i = 0; i < _notifications.length; i++) {
+      final n = _notifications[i];
+      if (!n.isRead && _cloudNotifIds.contains(n.id)) {
+        FirestoreService.markNotificationAsRead(n.id);
+      }
+      _notifications[i] = n.copyWith(isRead: true);
+    }
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  // ── SUNUCU İŞLEM METODLARI ─────────────────────────────────────
+
+  /// Yeni sunucu oluşturur; otomatik '#genel' ve '#ses-odası' kanalları ile
+  /// currentUser'ı owner olarak üye listesine ekler.
+  void createServer(
+    String name,
+    String iconEmoji,
+    String description, {
+    List<Map<String, String>>? customChannels,
+  }) {
+    final user = currentUser;
+    final serverId = 'srv_${DateTime.now().millisecondsSinceEpoch}';
+    final server = GhostServer(
+      id: serverId,
+      name: name.trim(),
+      iconEmoji: iconEmoji,
+      ownerId: user.uid,
+      description: description.trim(),
+      createdAt: DateTime.now(),
+    );
+    _servers.add(server);
+
+    // Discord tarzı özel veya varsayılan kanallar
+    final channelsList = (customChannels != null && customChannels.isNotEmpty)
+        ? customChannels
+        : [
+            {'name': 'genel', 'type': 'text'},
+            {'name': 'ses-odası', 'type': 'voice'},
+          ];
+
+    int pos = 0;
+    for (final ch in channelsList) {
+      final safeName = ch['name'] ?? 'kanal';
+      final chId = '${serverId}_${pos}_${safeName.replaceAll(' ', '-').toLowerCase()}';
+      _channels.add(GhostChannel(
+        id: chId,
+        serverId: serverId,
+        name: safeName,
+        type: ch['type'] ?? 'text',
+        position: pos++,
+      ));
+    }
+
+    // Owner üye olarak eklenir
+    _members.add(GhostMember(
+      userId: user.uid,
+      serverId: serverId,
+      nickname: '',
+      roleIds: const ['owner'],
+      joinedAt: DateTime.now(),
+    ));
+
+    try {
+      FirestoreService.createServer(
+        id: serverId,
+        name: name.trim(),
+        iconEmoji: iconEmoji,
+        description: description.trim(),
+        ownerId: user.uid,
+      );
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Sunucuya katıl (zaten üyeyse işlem yapma).
+  void joinServer(String serverId) {
+    final user = currentUser;
+    final alreadyMember =
+        _members.any((m) => m.serverId == serverId && m.userId == user.uid);
+    if (alreadyMember) return;
+
+    _members.add(GhostMember(
+      userId: user.uid,
+      serverId: serverId,
+      nickname: '',
+      roleIds: const [],
+      joinedAt: DateTime.now(),
+    ));
+
+    try {
+      FirestoreService.joinServer(serverId: serverId, userId: user.uid);
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Sunucudan ayrıl (owner ise ayrılamaz).
+  void leaveServer(String serverId) {
+    final user = currentUser;
+    final server = _servers.firstWhere(
+      (s) => s.id == serverId,
+      orElse: () => GhostServer(
+        id: '',
+        name: '',
+        iconEmoji: '',
+        ownerId: '',
+        description: '',
+        createdAt: DateTime.now(),
+      ),
+    );
+    if (server.ownerId == user.uid) return; // Owner ayrılamaz
+    _members.removeWhere(
+        (m) => m.serverId == serverId && m.userId == user.uid);
+
+    try {
+      FirestoreService.leaveServer(serverId: serverId, userId: user.uid);
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Sunucuya yeni kanal ekler.
+  void createChannel(String serverId, String name, String type) {
+    final position =
+        _channels.where((c) => c.serverId == serverId).length;
+    final channelId = 'ch_${DateTime.now().millisecondsSinceEpoch}';
+    _channels.add(GhostChannel(
+      id: channelId,
+      serverId: serverId,
+      name: name.trim(),
+      type: type,
+      position: position,
+    ));
+
+    try {
+      FirestoreService.createChannel(
+        channelId: channelId,
+        serverId: serverId,
+        name: name.trim(),
+        type: type,
+        position: position,
+      );
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Kanalı siler (mesajlarıyla birlikte).
+  void deleteChannel(String channelId) {
+    _channels.removeWhere((c) => c.id == channelId);
+    _channelMessages.remove(channelId);
+
+    try {
+      FirestoreService.deleteChannel(channelId);
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Kanal mesajı gönderir.
+  void sendChannelMessage(String channelId, String text) {
+    if (text.trim().isEmpty) return;
+    final user = currentUser;
+    final msg = GhostChannelMessage(
+      id: 'cmsg_${DateTime.now().millisecondsSinceEpoch}',
+      channelId: channelId,
+      senderUid: user.uid,
+      senderUsername: user.username,
+      text: text.trim(),
+      timestamp: DateTime.now(),
+    );
+    if (!_channelMessages.containsKey(channelId)) {
+      _channelMessages[channelId] = [];
+    }
+    _channelMessages[channelId]!.add(msg);
+
+    try {
+      FirestoreService.sendChannelMessage(
+        id: msg.id,
+        channelId: channelId,
+        text: text.trim(),
+        senderUid: user.uid,
+        senderUsername: user.username,
+      );
+    } catch (_) {}
+
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Kanaldaki mesajları döndürür.
+  List<GhostChannelMessage> getChannelMessages(String channelId) =>
+      _channelMessages[channelId] ?? [];
+
+  /// Üyenin takma adını ayarlar.
+  void setMemberNickname(
+      String serverId, String userId, String nickname) {
+    final idx = _members.indexWhere(
+        (m) => m.serverId == serverId && m.userId == userId);
+    if (idx < 0) return;
+    _members[idx] = _members[idx].copyWith(nickname: nickname.trim());
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Üyenin takma adını döndürür; boşsa username döndürür.
+  String getMemberNickname(String serverId, String userId) {
+    final member = _members.firstWhere(
+      (m) => m.serverId == serverId && m.userId == userId,
+      orElse: () => GhostMember(
+        userId: userId,
+        serverId: serverId,
+        nickname: '',
+        roleIds: const [],
+        joinedAt: DateTime.now(),
+      ),
+    );
+    if (member.nickname.isNotEmpty) return member.nickname;
+    // Kullanıcı adını bul
+    final user = _allUsers.firstWhere(
+      (u) => u.uid == userId,
+      orElse: () => GhostUserModel(
+        uid: userId,
+        username: userId,
+        fullName: userId,
+        email: '',
+      ),
+    );
+    return user.username;
+  }
+}

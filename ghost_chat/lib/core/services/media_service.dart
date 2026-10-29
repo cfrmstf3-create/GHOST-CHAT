@@ -1,0 +1,127 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import '../security/input_sanitizer.dart';
+import '../security/pinned_http_client.dart';
+
+class MediaService {
+  static const String _storageBucket = 'ghost-chat-ae9f9.appspot.com';
+
+  /// Masaüstü ve tüm platformlarda dosya/resim seçici açar.
+  static Future<File?> pickImage() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'webp'],
+        allowMultiple: false,
+      );
+
+      if (result != null && result.files.isNotEmpty) {
+        final path = result.files.single.path;
+        if (path != null && path.isNotEmpty) {
+          final file = File(path);
+          // Güvenlik: Magic-byte ve uzantı doğrulaması
+          final err = await FileSecurity.validateImageUpload(file);
+          if (err != null) {
+            debugPrint('Güvenlik uyarısı: $err');
+            return null;
+          }
+          return file;
+        }
+      }
+    } catch (e) {
+      debugPrint('MediaService.pickImage hatası: $e');
+    }
+    return null;
+  }
+
+  /// Genel dosya seçici.
+  static Future<File?> pickAnyFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: false,
+      );
+
+      if (result != null && result.files.isNotEmpty) {
+        final path = result.files.single.path;
+        if (path != null && path.isNotEmpty) {
+          return File(path);
+        }
+      }
+    } catch (e) {
+      debugPrint('MediaService.pickAnyFile hatası: $e');
+    }
+    return null;
+  }
+
+  /// Resmi Base64 Veri URI formatına çevirir (küçük ve orta boyutlu görseller için offline-ready).
+  static Future<String> fileToBase64DataUri(File file) async {
+    final bytes = await file.readAsBytes();
+    final ext = file.path.split('.').last.toLowerCase();
+    final mime = ext == 'png'
+        ? 'image/png'
+        : ext == 'gif'
+            ? 'image/gif'
+            : ext == 'webp'
+                ? 'image/webp'
+                : 'image/jpeg';
+    final base64String = base64Encode(bytes);
+    return 'data:$mime;base64,$base64String';
+  }
+
+  /// Resmi önce Firebase Storage REST'e yüklemeyi dener; başarısız olursa optimize Base64 Data URI olarak döner.
+  static Future<String?> processAndUploadImage(File file) async {
+    try {
+      // Güvenlik: Magic-byte ve uzantı doğrulaması
+      final validationError = await FileSecurity.validateImageUpload(file);
+      if (validationError != null) {
+        throw Exception(validationError);
+      }
+
+      final bytes = await file.readAsBytes();
+
+      final fileName =
+          'media_${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last.split('\\').last}';
+
+      // 1. Firebase Storage REST upload dene
+      try {
+        final ext = file.path.split('.').last.toLowerCase();
+        final contentType = ext == 'png'
+            ? 'image/png'
+            : ext == 'gif'
+                ? 'image/gif'
+                : 'image/jpeg';
+
+        final uri = Uri.parse(
+          'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=uploads/$fileName',
+        );
+
+        final response = await SecureHttp.client
+            .post(
+              uri,
+              headers: {'Content-Type': contentType},
+              body: bytes,
+            )
+            .timeout(const Duration(seconds: 10));
+
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          final data = jsonDecode(response.body);
+          final downloadToken = data['downloadTokens'] ?? '';
+          final publicUrl =
+              'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/uploads%2F$fileName?alt=media&token=$downloadToken';
+          return publicUrl;
+        }
+      } catch (uploadErr) {
+        debugPrint(
+            'Firebase Storage upload yapılamadı, Base64 fallback kullanılıyor: $uploadErr');
+      }
+
+      // 2. Fallback: Base64 Data URI
+      return await fileToBase64DataUri(file);
+    } catch (e) {
+      debugPrint('MediaService.processAndUploadImage hatası: $e');
+      return null;
+    }
+  }
+}

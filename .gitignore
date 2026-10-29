@@ -1,0 +1,9 @@
+# Gitignore for GHOST-CHAT repository
+ghost_chat/build/
+ghost_chat/.dart_tool/
+ghost_chat/.flutter-plugins-dependencies
+ghost_chat/.agents/
+.agents/
+*.log
+*.zip
+*.tar.gz

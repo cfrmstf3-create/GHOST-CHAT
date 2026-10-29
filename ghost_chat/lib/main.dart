@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'core/theme/app_theme.dart';
+import 'core/services/app_data_service.dart';
 import 'features/auth/presentation/pages/splash_page.dart';
 
 void main() async {
@@ -11,10 +12,9 @@ void main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
-    print('Firebase initialized successfully');
+    debugPrint('Firebase initialized successfully for desktop');
   } catch (e) {
-    print('Firebase initialization error: $e');
-    // Continue anyway - app will show error in UI if Firebase is needed
+    debugPrint('Firebase offline or running local desktop mode: $e');
   }
   
   runApp(const GhostChatApp());
@@ -25,11 +25,16 @@ class GhostChatApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'GHOST CHAT',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
-      home: const SplashPage(),
+    return AnimatedBuilder(
+      animation: AppDataService.instance,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'GHOST CHAT - Desktop GUI (Linux & Windows)',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.darkTheme,
+          home: const SplashPage(),
+        );
+      },
     );
   }
 }

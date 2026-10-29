@@ -1,9 +1,16 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/input_sanitizer.dart';
+import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/services/media_service.dart';
+import '../../../../core/widgets/ghost_media_view.dart';
+import 'call_screen.dart';
 
 class ChatPage extends StatefulWidget {
   final Map<String, dynamic> otherUser;
@@ -18,6 +25,8 @@ class _ChatPageState extends State<ChatPage> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   bool _isTyping = false;
+  File? _selectedImage;
+  bool _isUploading = false;
 
   @override
   void dispose() {
@@ -26,35 +35,77 @@ class _ChatPageState extends State<ChatPage> {
     super.dispose();
   }
 
+  Future<void> _pickImage() async {
+    final file = await MediaService.pickImage();
+    if (file != null && mounted) {
+      setState(() => _selectedImage = file);
+    }
+  }
+
+  void _removeSelectedImage() {
+    setState(() => _selectedImage = null);
+  }
+
   Future<void> _sendMessage() async {
-    if (_messageController.text.trim().isEmpty) return;
+    final text = _messageController.text.trim();
+    if (text.isEmpty && _selectedImage == null) return;
+
+    String? imageUrl;
+    if (_selectedImage != null) {
+      setState(() => _isUploading = true);
+      imageUrl = await MediaService.processAndUploadImage(_selectedImage!);
+      if (mounted) setState(() => _isUploading = false);
+    }
 
     try {
-      await FirestoreService.sendMessage(
-        receiverUid: widget.otherUser['uid'],
-        messageText: _messageController.text.trim(),
+      if (FirestoreService.isAvailable) {
+        await FirestoreService.sendMessage(
+          receiverUid: widget.otherUser['uid'],
+          messageText: text,
+          mediaUrl: imageUrl,
+        );
+      }
+      AppDataService.instance.sendDirectMessage(
+        widget.otherUser['uid'],
+        text,
+        imageUrl: imageUrl,
       );
-
       _messageController.clear();
+      setState(() => _selectedImage = null);
       
-      // Create notification
-      await FirestoreService.createNotification(
-        userUid: widget.otherUser['uid'],
-        type: 'message',
-        title: 'Yeni Mesaj',
-        body: '${FirebaseAuth.instance.currentUser?.email?.split('@')[0]} sana mesaj gönderdi',
-        relatedUserUid: FirebaseAuth.instance.currentUser?.uid,
-      );
+      final currentUid = AppDataService.instance.currentUser.uid.isNotEmpty
+          ? AppDataService.instance.currentUser.uid
+          : FirebaseAuth.instance.currentUser?.uid;
+      final currentUsername = AppDataService.instance.currentUser.username.isNotEmpty
+          ? AppDataService.instance.currentUser.username
+          : (FirebaseAuth.instance.currentUser?.email?.split('@')[0] ?? 'Birisi');
 
-      _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
+      if (FirestoreService.isAvailable) {
+        // Create notification
+        await FirestoreService.createNotification(
+          userUid: widget.otherUser['uid'],
+          type: 'message',
+          title: 'Yeni Mesaj',
+          body: text.isNotEmpty ? '$currentUsername: $text' : '$currentUsername sana bir fotoğraf gönderdi',
+          relatedUserUid: currentUid,
+        );
+      }
+
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+      AppDataService.instance.sendDirectMessage(
+        widget.otherUser['uid'],
+        text,
+        imageUrl: imageUrl,
       );
+      _messageController.clear();
+      setState(() => _selectedImage = null);
     }
   }
 
@@ -117,67 +168,155 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.call_rounded, color: AppColors.lightNeonPurple),
+            tooltip: 'Sesli Arama',
+            onPressed: () {
+              final remoteUser = GhostUserModel(
+                uid: widget.otherUser['uid'] ?? '',
+                username: widget.otherUser['username'] ?? 'kullanici',
+                fullName: widget.otherUser['fullName'] ?? widget.otherUser['username'] ?? 'Kullanıcı',
+                email: widget.otherUser['email'] ?? '',
+                profileImageUrl: widget.otherUser['profileImageUrl'],
+                isOnline: true,
+              );
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CallScreen(
+                    remoteUser: remoteUser,
+                    callType: CallType.voice,
+                  ),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.videocam_rounded, color: AppColors.lightNeonPurple),
+            tooltip: 'Görüntülü Arama',
+            onPressed: () {
+              final remoteUser = GhostUserModel(
+                uid: widget.otherUser['uid'] ?? '',
+                username: widget.otherUser['username'] ?? 'kullanici',
+                fullName: widget.otherUser['fullName'] ?? widget.otherUser['username'] ?? 'Kullanıcı',
+                email: widget.otherUser['email'] ?? '',
+                profileImageUrl: widget.otherUser['profileImageUrl'],
+                isOnline: true,
+              );
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => CallScreen(
+                    remoteUser: remoteUser,
+                    callType: CallType.video,
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Column(
         children: [
           // Messages List
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
-              stream: FirestoreService.getChatMessagesStream(widget.otherUser['uid']),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+            child: AnimatedBuilder(
+              animation: AppDataService.instance,
+              builder: (context, _) {
+                final localMessages = AppDataService.instance
+                    .getMessagesForUser(widget.otherUser['uid'] ?? '');
+                return StreamBuilder<QuerySnapshot>(
+                  stream: FirestoreService.getChatMessagesStream(widget.otherUser['uid'] ?? ''),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting &&
+                        !snapshot.hasData &&
+                        localMessages.isEmpty) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
 
-                final messages = snapshot.data!.docs;
+                    final remoteMessages =
+                        snapshot.hasData ? snapshot.data!.docs : [];
+                    final hasRemote = remoteMessages.isNotEmpty;
 
-                if (messages.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.chat_bubble_outline,
-                          size: 80,
-                          color: AppColors.hintText,
+                    if (!hasRemote && localMessages.isEmpty) {
+                      return Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.chat_bubble_outline,
+                              size: 80,
+                              color: AppColors.hintText,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Henüz mesaj yok',
+                              style: TextStyle(
+                                fontSize: 18,
+                                color: AppColors.secondaryText,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'İlk mesajı gönder!',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: AppColors.hintText,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Henüz mesaj yok',
-                          style: TextStyle(
-                            fontSize: 18,
-                            color: AppColors.secondaryText,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'İlk mesajı gönder!',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppColors.hintText,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
+                      );
+                    }
 
-                return ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  padding: const EdgeInsets.all(16),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final message = messages[index].data() as Map<String, dynamic>;
-                    final isMe = message['senderUid'] == 
-                        FirebaseAuth.instance.currentUser?.uid;
-                    final timestamp = message['createdAt'] as Timestamp?;
+                    if (hasRemote) {
+                      return ListView.builder(
+                        controller: _scrollController,
+                        reverse: true,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: remoteMessages.length,
+                        itemBuilder: (context, index) {
+                          final message = remoteMessages[index].data()
+                              as Map<String, dynamic>;
+                          final myUid = AppDataService.instance.currentUser.uid.isNotEmpty
+                              ? AppDataService.instance.currentUser.uid
+                              : FirebaseAuth.instance.currentUser?.uid;
+                          final isMe = message['senderUid'] == myUid;
+                          final timestamp = message['createdAt'] as Timestamp?;
 
-                    return _MessageBubble(
-                      message: message['messageText'] ?? '',
-                      isMe: isMe,
-                      timestamp: timestamp,
-                      isRead: message['isRead'] ?? false,
+                          return _MessageBubble(
+                            message: message['messageText'] ?? '',
+                            imageUrl: message['imageUrl'] as String? ?? message['mediaUrl'] as String?,
+                            isMe: isMe,
+                            timestamp: timestamp,
+                            isRead: message['isRead'] ?? false,
+                          );
+                        },
+                      );
+                    }
+
+                    // Fallback to local desktop messages
+                    final reversedLocal = localMessages.reversed.toList();
+                    return ListView.builder(
+                      controller: _scrollController,
+                      reverse: true,
+                      padding: const EdgeInsets.all(16),
+                      itemCount: reversedLocal.length,
+                      itemBuilder: (context, index) {
+                        final msg = reversedLocal[index];
+                        final myUid = AppDataService.instance.currentUser.uid;
+                        final isMe = msg.senderUid == myUid;
+
+                        return _MessageBubble(
+                          message: msg.text,
+                          imageUrl: msg.imageUrl,
+                          isMe: isMe,
+                          timestamp: null,
+                          isRead: msg.isRead,
+                        );
+                      },
                     );
                   },
                 );
@@ -206,6 +345,31 @@ class _ChatPageState extends State<ChatPage> {
             ),
 
           // Message Input
+          if (_selectedImage != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: AppColors.surfaceColor,
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(_selectedImage!,
+                        width: 52, height: 52, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(width: 12),
+                  const Text('Fotoğraf eklendi',
+                      style: TextStyle(
+                          color: AppColors.primaryText,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500)),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: AppColors.hintText, size: 20),
+                    onPressed: _removeSelectedImage,
+                  ),
+                ],
+              ),
+            ),
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -220,6 +384,12 @@ class _ChatPageState extends State<ChatPage> {
             ),
             child: Row(
               children: [
+                IconButton(
+                  onPressed: _pickImage,
+                  tooltip: 'Fotoğraf Ekle',
+                  icon: const Icon(Icons.attach_file,
+                      color: AppColors.lightNeonPurple),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _messageController,
@@ -247,8 +417,17 @@ class _ChatPageState extends State<ChatPage> {
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
-                    onPressed: _sendMessage,
-                    icon: const Icon(Icons.send, color: Colors.white),
+                    onPressed: _isUploading ? null : _sendMessage,
+                    icon: _isUploading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.send, color: Colors.white),
                   ),
                 ),
               ],
@@ -262,12 +441,14 @@ class _ChatPageState extends State<ChatPage> {
 
 class _MessageBubble extends StatelessWidget {
   final String message;
+  final String? imageUrl;
   final bool isMe;
   final Timestamp? timestamp;
   final bool isRead;
 
   const _MessageBubble({
     required this.message,
+    this.imageUrl,
     required this.isMe,
     this.timestamp,
     required this.isRead,
@@ -295,13 +476,51 @@ class _MessageBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(
-              message,
-              style: const TextStyle(
-                fontSize: 15,
-                color: Colors.white,
+            if (imageUrl != null && imageUrl!.isNotEmpty) ...[
+              GhostMediaView(
+                imageSource: imageUrl!,
+                width: double.infinity,
+                height: 180,
+                borderRadius: BorderRadius.circular(12),
               ),
-            ),
+              if (message.isNotEmpty) const SizedBox(height: 6),
+            ],
+            if (message.isNotEmpty)
+              MarkdownBody(
+                data: message,
+                selectable: false,
+                onTapLink: (text, href, title) {
+                  final safe = InputSanitizer.safeLink(href);
+                  if (safe == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('⚠️ Güvenlik: Zararlı bağlantı engellendi!'),
+                        backgroundColor: Colors.redAccent,
+                      ),
+                    );
+                  }
+                },
+                styleSheet: MarkdownStyleSheet(
+                  p: const TextStyle(
+                    fontSize: 15,
+                    color: Colors.white,
+                  ),
+                  strong: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  em: const TextStyle(
+                    color: Colors.white,
+                    fontStyle: FontStyle.italic,
+                  ),
+                  code: TextStyle(
+                    backgroundColor: Colors.black.withOpacity(0.4),
+                    color: const Color(0xFF67FF9A),
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                  ),
+                ),
+              ),
             const SizedBox(height: 4),
             Row(
               mainAxisSize: MainAxisSize.min,
