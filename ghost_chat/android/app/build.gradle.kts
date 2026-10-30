@@ -21,7 +21,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.ghostech.ghoschat"
+        applicationId = "com.GHOSTECH.GHOSCHAT"
         minSdk = 24
         targetSdk = 35
         versionCode = flutter.versionCode
