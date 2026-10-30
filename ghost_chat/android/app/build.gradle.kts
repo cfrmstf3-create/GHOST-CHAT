@@ -22,8 +22,8 @@ android {
 
     defaultConfig {
         applicationId = "com.ghostech.ghoschat"
-        minSdk = 21
-        targetSdk = 34
+        minSdk = 24
+        targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         multiDexEnabled = true
