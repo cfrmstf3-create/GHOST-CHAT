@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/widgets/ghost_media_view.dart';
 
 class SearchView extends StatefulWidget {
   final VoidCallback onOpenChat;
@@ -213,17 +214,65 @@ class _SearchViewState extends State<SearchView> {
                                   Divider(color: AppColors.lightGray, height: 1),
                               itemBuilder: (context, i) {
                                 final u = displayUsers[i];
+                                final hasAvatar = u.profileImageUrl != null &&
+                                    u.profileImageUrl!.isNotEmpty;
+
                                 return ListTile(
-                                  leading: CircleAvatar(
-                                    backgroundColor: AppColors.primaryNeonPurple,
-                                    child: Text(
-                                      u.fullName.isNotEmpty
-                                          ? u.fullName[0].toUpperCase()
-                                          : '?',
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold),
-                                    ),
+                                  leading: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: AppColors.primaryNeonPurple.withOpacity(0.5),
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                        child: ClipOval(
+                                          child: hasAvatar
+                                              ? GhostMediaView(
+                                                  imageSource: u.profileImageUrl!,
+                                                  width: 44,
+                                                  height: 44,
+                                                  fit: BoxFit.cover,
+                                                )
+                                              : Container(
+                                                  color: AppColors.primaryNeonPurple,
+                                                  alignment: Alignment.center,
+                                                  child: Text(
+                                                    u.fullName.isNotEmpty
+                                                        ? u.fullName[0].toUpperCase()
+                                                        : '?',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontWeight: FontWeight.bold,
+                                                      fontSize: 16,
+                                                    ),
+                                                  ),
+                                                ),
+                                        ),
+                                      ),
+                                      if (u.isOnline)
+                                        Positioned(
+                                          bottom: 0,
+                                          right: 0,
+                                          child: Container(
+                                            width: 12,
+                                            height: 12,
+                                            decoration: BoxDecoration(
+                                              color: AppColors.onlineIndicator,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: AppColors.surfaceColor,
+                                                width: 2,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                   title: Text(
                                     u.fullName,

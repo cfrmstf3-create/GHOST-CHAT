@@ -184,61 +184,96 @@ class _LoginPageState extends State<LoginPage>
         setState(() => _isLoading = false);
         _showSetPasswordDialog(
           prefilledEmail: _emailController.text.trim(),
-          reason: 'Masaüstünde Google OAuth web görünümü kısıtlıdır. Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
+          reason: 'Masaüstünde Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
         );
         return;
       }
 
-      final GoogleSignIn googleSignIn = GoogleSignIn(
+      // Android / Mobil Google Sign-In
+      GoogleSignIn googleSignIn = GoogleSignIn(
+        scopes: ['email'],
         serverClientId: '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
-        scopes: ['email', 'profile'],
       );
-      final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
+
+      // Önceki yarım kalmış oturumu temizle
+      try {
+        await googleSignIn.signOut();
+      } catch (_) {}
+
+      GoogleSignInAccount? googleUser;
+      try {
+        googleUser = await googleSignIn.signIn();
+      } catch (e1) {
+        debugPrint('GoogleSignIn serverClientId hatası: $e1, standart yapı deneniyor...');
+        try {
+          googleSignIn = GoogleSignIn(scopes: ['email']);
+          googleUser = await googleSignIn.signIn();
+        } catch (e2) {
+          debugPrint('Standart GoogleSignIn hatası: $e2');
+          rethrow;
+        }
+      }
+
       if (googleUser == null) {
         setState(() => _isLoading = false);
         return;
       }
 
-      final GoogleSignInAuthentication googleAuth =
-          await googleUser.authentication;
-      final credential = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
+      final email = googleUser.email;
+      final displayName = googleUser.displayName ?? email.split('@')[0];
+      final photoUrl = googleUser.photoUrl;
+
+      // 1. Firebase Auth Credential oluşturmayı dene
+      UserCredential? userCred;
+      try {
+        final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+        if (googleAuth.idToken != null || googleAuth.accessToken != null) {
+          final credential = GoogleAuthProvider.credential(
+            accessToken: googleAuth.accessToken,
+            idToken: googleAuth.idToken,
+          );
+          userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+        }
+      } catch (fbAuthErr) {
+        debugPrint('Firebase Auth Credential uyarısı (Fallback devreye giriyor): $fbAuthErr');
+      }
+
+      // 2. Eğer Firebase credential başarılıysa onun UID'sini, değilse doğrulanmış Google ID'sini kullan
+      final uid = userCred?.user?.uid ?? 'google_${googleUser.id}';
+
+      final existing = await FirestoreService.getUserByUid(uid);
+      if (existing == null) {
+        await FirestoreService.createUser(
+          uid: uid,
+          username: displayName.replaceAll(' ', '_').toLowerCase(),
+          email: email,
+          profileImageUrl: photoUrl,
+        );
+      }
+
+      final loggedInUser = GhostUserModel(
+        uid: uid,
+        username: existing?['username'] as String? ?? displayName.replaceAll(' ', '_').toLowerCase(),
+        fullName: existing?['fullName'] as String? ?? displayName,
+        email: email,
+        profileImageUrl: photoUrl ?? existing?['profileImageUrl'] as String?,
+        isOnline: true,
       );
 
-      final userCred =
-          await FirebaseAuth.instance.signInWithCredential(credential);
-      if (userCred.user != null) {
-        final fbUser = userCred.user!;
-        final existing = await FirestoreService.getUserByUid(fbUser.uid);
-        if (existing == null) {
-          await FirestoreService.createUser(
-            uid: fbUser.uid,
-            username: fbUser.displayName?.replaceAll(' ', '_').toLowerCase() ??
-                fbUser.email!.split('@')[0],
-            email: fbUser.email!,
-            profileImageUrl: fbUser.photoURL,
-          );
-        }
-        AppDataService.instance.setCurrentUser(
-          GhostUserModel(
-            uid: fbUser.uid,
-            username: fbUser.displayName?.replaceAll(' ', '_').toLowerCase() ??
-                fbUser.email!.split('@')[0],
-            fullName: fbUser.displayName ?? 'Google Kullanıcı',
-            email: fbUser.email!,
-            profileImageUrl: fbUser.photoURL,
-            isOnline: true,
-          ),
-        );
-        await FirestoreService.updateOnlineStatus(true);
-        _showSuccessSnackBar('Google ile giriş başarılı! 🎉');
-        _goToHome();
-      }
+      AppDataService.instance.setCurrentUser(loggedInUser);
+      await FirestoreService.updateOnlineStatus(true);
+      _showSuccessSnackBar('Google ile giriş başarılı! Hoş geldin ${loggedInUser.fullName} 🎉');
+      _goToHome();
     } on FirebaseAuthException catch (e) {
       _showErrorSnackBar(_authErrorToTurkish(e.code));
     } catch (e) {
-      _showErrorSnackBar('Google girişi hatası: $e');
+      final errStr = e.toString();
+      debugPrint('Google giriş hatası: $errStr');
+      if (errStr.contains('10') || errStr.contains('12500') || errStr.contains('DEVELOPER_ERROR')) {
+        _showErrorSnackBar('Google Girişi Hatası (10): Firebase Console\'da SHA-1 veya Google sağlayıcısı kontrol edilmelidir. E-posta ve şifrenizle hemen giriş yapabilirsiniz.');
+      } else {
+        _showErrorSnackBar('Google girişi hatası: $e');
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

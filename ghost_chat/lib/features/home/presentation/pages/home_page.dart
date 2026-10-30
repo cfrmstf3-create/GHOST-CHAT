@@ -15,6 +15,7 @@ import '../../../servers/presentation/pages/servers_view.dart';
 import 'notifications_view.dart';
 import 'profile_view.dart';
 import 'settings_view.dart';
+import 'search_view.dart';
 import '../../../admin/presentation/pages/admin_panel_view.dart';
 
 class HomePage extends StatefulWidget {
@@ -192,6 +193,20 @@ class _HomePageState extends State<HomePage> {
                         ],
                       ),
                       actions: [
+                        // Arama & Keşfet
+                        IconButton(
+                          icon: const Icon(Icons.search_rounded, color: Colors.white, size: 22),
+                          tooltip: 'Keşfet & Ara',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => SearchView(
+                                  onOpenChat: () => _navigateToIndex(1),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                         // Bildirimler
                         IconButton(
                           icon: Badge(
@@ -223,9 +238,19 @@ class _HomePageState extends State<HomePage> {
               body: mobilePages[mobileIndex],
               bottomNavigationBar: Container(
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceColor,
+                  color: const Color(0xFF16161A),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.4),
+                      blurRadius: 16,
+                      offset: const Offset(0, -4),
+                    ),
+                  ],
                   border: Border(
-                    top: BorderSide(color: AppColors.lightGray.withOpacity(0.3), width: 0.8),
+                    top: BorderSide(
+                      color: AppColors.primaryNeonPurple.withOpacity(0.18),
+                      width: 1.2,
+                    ),
                   ),
                 ),
                 child: BottomNavigationBar(
@@ -234,14 +259,21 @@ class _HomePageState extends State<HomePage> {
                   onTap: _navigateToIndex,
                   selectedItemColor: AppColors.primaryNeonPurple,
                   unselectedItemColor: AppColors.hintText,
-                  backgroundColor: AppColors.surfaceColor,
-                  selectedFontSize: 11,
+                  backgroundColor: Colors.transparent,
+                  selectedFontSize: 11.5,
                   unselectedFontSize: 11,
+                  selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold),
                   elevation: 0,
                   items: [
                     BottomNavigationBarItem(
-                      icon: Icon(Icons.home_rounded),
-                      activeIcon: Icon(Icons.home_rounded, color: AppColors.primaryNeonPurple),
+                      icon: const Padding(
+                        padding: EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.home_outlined),
+                      ),
+                      activeIcon: Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.home_rounded, color: AppColors.primaryNeonPurple),
+                      ),
                       label: 'Akış',
                     ),
                     BottomNavigationBarItem(
@@ -249,24 +281,42 @@ class _HomePageState extends State<HomePage> {
                         isLabelVisible: unreadChatCount > 0,
                         label: Text('$unreadChatCount'),
                         backgroundColor: AppColors.primaryNeonPurple,
-                        child: const Icon(Icons.chat_bubble_rounded),
+                        child: const Padding(
+                          padding: EdgeInsets.only(bottom: 2),
+                          child: Icon(Icons.chat_bubble_outline_rounded),
+                        ),
                       ),
                       activeIcon: Badge(
                         isLabelVisible: unreadChatCount > 0,
                         label: Text('$unreadChatCount'),
                         backgroundColor: AppColors.primaryNeonPurple,
-                        child: Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
+                        ),
                       ),
                       label: 'Sohbet',
                     ),
                     BottomNavigationBarItem(
-                      icon: const Icon(Icons.dns_rounded),
-                      activeIcon: Icon(Icons.dns_rounded, color: AppColors.primaryNeonPurple),
+                      icon: const Padding(
+                        padding: EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.dns_outlined),
+                      ),
+                      activeIcon: Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.dns_rounded, color: AppColors.primaryNeonPurple),
+                      ),
                       label: 'Sunucular',
                     ),
                     BottomNavigationBarItem(
-                      icon: Icon(Icons.person_rounded),
-                      activeIcon: Icon(Icons.person_rounded, color: AppColors.primaryNeonPurple),
+                      icon: const Padding(
+                        padding: EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.person_outline_rounded),
+                      ),
+                      activeIcon: Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Icon(Icons.person_rounded, color: AppColors.primaryNeonPurple),
+                      ),
                       label: 'Profil',
                     ),
                   ],
