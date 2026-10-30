@@ -104,7 +104,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
+                      Text(
                         'Yeni Sohbet Başlat',
                         style: TextStyle(
                           fontSize: 20,
@@ -113,7 +113,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.close_rounded, color: AppColors.hintText),
+                        icon: Icon(Icons.close_rounded, color: AppColors.hintText),
                         onPressed: () => Navigator.pop(ctx),
                       ),
                     ],
@@ -132,8 +132,8 @@ class _MobileChatViewState extends State<MobileChatView> {
                     },
                     decoration: InputDecoration(
                       hintText: 'Kullanıcı adı veya isim ile ara...',
-                      hintStyle: const TextStyle(color: AppColors.hintText, fontSize: 14),
-                      prefixIcon: const Icon(Icons.search_rounded, color: AppColors.primaryNeonPurple),
+                      hintStyle: TextStyle(color: AppColors.hintText, fontSize: 14),
+                      prefixIcon: Icon(Icons.search_rounded, color: AppColors.primaryNeonPurple),
                       filled: true,
                       fillColor: AppColors.backgroundColor,
                       border: OutlineInputBorder(
@@ -144,7 +144,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                   ),
                   const SizedBox(height: 16),
                   if (results.isNotEmpty) ...[
-                    const Text(
+                    Text(
                       'Arama Sonuçları',
                       style: TextStyle(color: AppColors.secondaryText, fontSize: 13, fontWeight: FontWeight.bold),
                     ),
@@ -173,7 +173,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                               children: [
                                 Expanded(
                                   child: Text(u.fullName,
-                                      style: const TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.bold)),
+                                      style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.bold)),
                                 ),
                                 if (isGT)
                                   Container(
@@ -187,7 +187,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                                   ),
                               ],
                             ),
-                            subtitle: Text('@${u.username}', style: const TextStyle(color: AppColors.hintText, fontSize: 12)),
+                            subtitle: Text('@${u.username}', style: TextStyle(color: AppColors.hintText, fontSize: 12)),
                             onTap: () {
                               Navigator.pop(ctx);
                               _openChatWith(context, u);
@@ -197,13 +197,13 @@ class _MobileChatViewState extends State<MobileChatView> {
                       ),
                     ),
                   ] else ...[
-                    const Text(
+                    Text(
                       'Takipleştiğin Kişiler (GT)',
                       style: TextStyle(color: AppColors.secondaryText, fontSize: 13, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
                     if (mutualFriends.isEmpty)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.symmetric(vertical: 24),
                         child: Center(
                           child: Text(
@@ -233,9 +233,9 @@ class _MobileChatViewState extends State<MobileChatView> {
                                         style: const TextStyle(color: Colors.white))
                                     : null,
                               ),
-                              title: Text(u.fullName, style: const TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.w600)),
-                              subtitle: Text('@${u.username}', style: const TextStyle(color: AppColors.hintText, fontSize: 12)),
-                              trailing: const Icon(Icons.arrow_forward_ios_rounded, color: AppColors.hintText, size: 14),
+                              title: Text(u.fullName, style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.w600)),
+                              subtitle: Text('@${u.username}', style: TextStyle(color: AppColors.hintText, fontSize: 12)),
+                              trailing: Icon(Icons.arrow_forward_ios_rounded, color: AppColors.hintText, size: 14),
                               onTap: () {
                                 Navigator.pop(ctx);
                                 _openChatWith(context, u);
@@ -328,11 +328,11 @@ class _MobileChatViewState extends State<MobileChatView> {
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     hintText: 'Sohbetlerde veya kişilerde ara...',
-                    hintStyle: const TextStyle(color: AppColors.hintText, fontSize: 13),
-                    prefixIcon: const Icon(Icons.search_rounded, color: AppColors.hintText, size: 20),
+                    hintStyle: TextStyle(color: AppColors.hintText, fontSize: 13),
+                    prefixIcon: Icon(Icons.search_rounded, color: AppColors.hintText, size: 20),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.clear, color: AppColors.hintText, size: 18),
+                            icon: Icon(Icons.clear, color: AppColors.hintText, size: 18),
                             onPressed: () {
                               _searchCtrl.clear();
                               setState(() {});
@@ -418,7 +418,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                                 u.fullName.split(' ').first,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppColors.primaryText, fontSize: 11, fontWeight: FontWeight.w500),
+                                style: TextStyle(color: AppColors.primaryText, fontSize: 11, fontWeight: FontWeight.w500),
                               ),
                             ],
                           ),
@@ -455,7 +455,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                             const SizedBox(height: 12),
                             Text(
                               query.isNotEmpty ? '"$query" sohbetlerde bulunamadı' : 'Henüz sohbet bulunmuyor',
-                              style: const TextStyle(color: AppColors.secondaryText, fontSize: 16, fontWeight: FontWeight.w600),
+                              style: TextStyle(color: AppColors.secondaryText, fontSize: 16, fontWeight: FontWeight.w600),
                             ),
                             const SizedBox(height: 8),
                             if (query.isNotEmpty)
@@ -470,7 +470,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                                 onPressed: () => _showNewChatModal(context, data),
                               )
                             else
-                              const Text(
+                              Text(
                                 'Yeni bir sohbet başlatmak için sağ üstteki (+) butonuna dokun.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(color: AppColors.hintText, fontSize: 13),

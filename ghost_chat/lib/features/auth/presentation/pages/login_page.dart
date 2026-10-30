@@ -113,7 +113,7 @@ class _LoginPageState extends State<LoginPage>
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.key_rounded, color: AppColors.lightNeonPurple),
             SizedBox(width: 10),
@@ -374,7 +374,7 @@ class _LoginPageState extends State<LoginPage>
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.mark_email_unread_rounded,
                 color: AppColors.lightNeonPurple),
@@ -402,7 +402,7 @@ class _LoginPageState extends State<LoginPage>
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.email_outlined,
+                  Icon(Icons.email_outlined,
                       color: AppColors.lightNeonPurple, size: 16),
                   const SizedBox(width: 8),
                   Text(
@@ -414,7 +414,7 @@ class _LoginPageState extends State<LoginPage>
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Doğrulama e-postası göndermek için aşağıdaki butona basın.',
               style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
             ),
@@ -423,7 +423,7 @@ class _LoginPageState extends State<LoginPage>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('İptal',
+            child: Text('İptal',
                 style: TextStyle(color: AppColors.hintText)),
           ),
           ElevatedButton.icon(
@@ -519,7 +519,7 @@ class _LoginPageState extends State<LoginPage>
 
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(gradient: AppColors.darkGradient),
+        decoration: BoxDecoration(gradient: AppColors.darkGradient),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -560,8 +560,8 @@ class _LoginPageState extends State<LoginPage>
                                     .withOpacity(0.4)),
                           ),
                           child: Text(
-                            '⚡ $osName Sürümü',
-                            style: const TextStyle(
+                            '⚡ Desktop Edition',
+                            style: TextStyle(
                               color: AppColors.lightNeonPurple,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -635,7 +635,7 @@ class _LoginPageState extends State<LoginPage>
                     // Ayırıcı
                     Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                             child: Divider(color: AppColors.lightGray)),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -646,7 +646,7 @@ class _LoginPageState extends State<LoginPage>
                                 fontSize: 12),
                           ),
                         ),
-                        const Expanded(
+                        Expanded(
                             child: Divider(color: AppColors.lightGray)),
                       ],
                     ),
@@ -666,7 +666,7 @@ class _LoginPageState extends State<LoginPage>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Text('Hesabın yok mu? ',
+                        Text('Hesabın yok mu? ',
                             style: TextStyle(color: AppColors.secondaryText)),
                         GestureDetector(
                           onTap: () => Navigator.push(
@@ -674,7 +674,7 @@ class _LoginPageState extends State<LoginPage>
                             MaterialPageRoute(
                                 builder: (context) => const RegisterPage()),
                           ),
-                          child: const Text(
+                          child: Text(
                             'Hemen Kayıt Ol →',
                             style: TextStyle(
                               color: AppColors.lightNeonPurple,
@@ -703,7 +703,7 @@ class _LoginPageState extends State<LoginPage>
           TextFormField(
             controller: _emailController,
             keyboardType: TextInputType.emailAddress,
-            style: const TextStyle(color: AppColors.primaryText),
+            style: TextStyle(color: AppColors.primaryText),
             decoration: const InputDecoration(
               labelText: 'Kullanıcı Adı veya E-posta',
               prefixIcon: Icon(Icons.person_outline_rounded),
@@ -718,7 +718,7 @@ class _LoginPageState extends State<LoginPage>
           TextFormField(
             controller: _passwordController,
             obscureText: !_isPasswordVisible,
-            style: const TextStyle(color: AppColors.primaryText),
+            style: TextStyle(color: AppColors.primaryText),
             decoration: InputDecoration(
               labelText: 'Şifre',
               prefixIcon: const Icon(Icons.lock_outline),
@@ -740,7 +740,7 @@ class _LoginPageState extends State<LoginPage>
             alignment: Alignment.centerRight,
             child: GestureDetector(
               onTap: _sendPasswordResetEmail,
-              child: const Text(
+              child: Text(
                 'Şifremi Unuttum',
                 style: TextStyle(
                     color: AppColors.lightNeonPurple, fontSize: 13),
@@ -830,7 +830,7 @@ class _LoginPageState extends State<LoginPage>
             textAlign: TextAlign.center,
             style: const TextStyle(
                 color: Colors.white, fontSize: 24, letterSpacing: 8),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: '------',
               hintStyle: TextStyle(color: AppColors.hintText, letterSpacing: 8),
               counterText: '',
@@ -869,7 +869,7 @@ class _LoginPageState extends State<LoginPage>
           const SizedBox(height: 10),
           TextButton(
             onPressed: () => setState(() => _smsSent = false),
-            child: const Text('← Numarayı Değiştir',
+            child: Text('← Numarayı Değiştir',
                 style: TextStyle(color: AppColors.hintText)),
           ),
         ],
@@ -883,7 +883,7 @@ class _LoginPageState extends State<LoginPage>
           controller: _phoneController,
           keyboardType: TextInputType.phone,
           style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Telefon Numarası',
             hintText: '+90 5XX XXX XX XX',
             hintStyle: TextStyle(color: AppColors.hintText),
@@ -897,7 +897,7 @@ class _LoginPageState extends State<LoginPage>
             color: AppColors.darkGray,
             borderRadius: BorderRadius.circular(10),
           ),
-          child: const Text(
+          child: Text(
             '📱 Uluslararası formatta girin.\nÖrn: +90 505 123 45 67',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
           ),
@@ -1015,9 +1015,9 @@ class _LoginPageState extends State<LoginPage>
   Widget _buildQuickDesktopButton() {
     return TextButton.icon(
       onPressed: _isLoading ? null : _quickDesktopLogin,
-      icon: const Icon(Icons.flash_on_rounded,
+      icon: Icon(Icons.flash_on_rounded,
           color: AppColors.lightNeonPurple, size: 18),
-      label: const Text(
+      label: Text(
         '⚡ Hızlı Giriş / Masaüstü Modu (Sıfır Yapılandırma)',
         style: TextStyle(
           color: AppColors.lightNeonPurple,

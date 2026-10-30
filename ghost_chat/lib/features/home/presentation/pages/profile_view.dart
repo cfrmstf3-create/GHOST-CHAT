@@ -3,6 +3,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../auth/presentation/pages/login_page.dart';
 
 class ProfileView extends StatelessWidget {
@@ -41,7 +42,7 @@ class ProfileView extends StatelessWidget {
                 Container(
                   height: 180,
                   width: double.infinity,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: [
                         AppColors.darkNeonPurple,
@@ -157,7 +158,7 @@ class ProfileView extends StatelessWidget {
                                     right: 0,
                                     child: Container(
                                       padding: const EdgeInsets.all(6),
-                                      decoration: const BoxDecoration(
+                                      decoration: BoxDecoration(
                                         color: AppColors.primaryNeonPurple,
                                         shape: BoxShape.circle,
                                       ),
@@ -195,7 +196,7 @@ class ProfileView extends StatelessWidget {
                                         ),
                                         child: Text(
                                           user.badge,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                               color: AppColors.lightNeonPurple,
                                               fontSize: 11,
                                               fontWeight: FontWeight.bold),
@@ -206,7 +207,7 @@ class ProfileView extends StatelessWidget {
                                   const SizedBox(height: 2),
                                   Text(
                                     '@${user.username} · ${user.email}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: AppColors.secondaryText,
                                       fontSize: 13,
                                     ),
@@ -234,7 +235,7 @@ class ProfileView extends StatelessWidget {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text(
+                                Text(
                                   'Biyografi (Bio)',
                                   style: TextStyle(
                                     color: AppColors.hintText,
@@ -245,7 +246,7 @@ class ProfileView extends StatelessWidget {
                                 InkWell(
                                   onTap: () =>
                                       _showEditProfileDialog(context, data),
-                                  child: const Text(
+                                  child: Text(
                                     'Düzenle',
                                     style: TextStyle(
                                       color: AppColors.lightNeonPurple,
@@ -301,6 +302,75 @@ class ProfileView extends StatelessWidget {
                           ],
                         ),
                       ),
+                      const SizedBox(height: 16),
+
+                      // Destekçi & Bağış Bannerı
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceColor,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: user.badge.contains('SUPPORTER')
+                                ? const Color(0xFFFFD700).withOpacity(0.6)
+                                : AppColors.primaryNeonPurple.withOpacity(0.4),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Text(
+                              user.badge.contains('SUPPORTER') ? '👑' : '💖',
+                              style: const TextStyle(fontSize: 24),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    user.badge.contains('SUPPORTER')
+                                        ? '👑 Ghost Supporter Üyesi'
+                                        : 'GHOST Geliştiriciye Destek Ol',
+                                    style: TextStyle(
+                                      color: user.badge.contains('SUPPORTER')
+                                          ? const Color(0xFFFFD700)
+                                          : AppColors.primaryText,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    user.badge.contains('SUPPORTER')
+                                        ? 'Desteğinizle GHOST CHAT bağımsız ve sansürsüz kalıyor!'
+                                        : 'Kripto veya IBAN ile bağış yap, özel rozet kazan!',
+                                    style: TextStyle(
+                                      color: AppColors.secondaryText,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            ElevatedButton.icon(
+                              onPressed: () => GhostDonationDialog.show(context),
+                              icon: const Icon(Icons.favorite_rounded, color: Colors.white, size: 14),
+                              label: Text(
+                                user.badge.contains('SUPPORTER') ? 'Detaylar' : 'Bağış Yap',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: user.badge.contains('SUPPORTER')
+                                    ? const Color(0xFFD97706)
+                                    : AppColors.primaryNeonPurple,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                minimumSize: const Size(0, 34),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: 24),
 
                       // My Posts Section Header
@@ -317,7 +387,7 @@ class ProfileView extends StatelessWidget {
                           ),
                           Text(
                             'Toplam: ${myPosts.length}',
-                            style: const TextStyle(
+                            style: TextStyle(
                                 color: AppColors.hintText, fontSize: 13),
                           ),
                         ],
@@ -338,7 +408,7 @@ class ProfileView extends StatelessWidget {
                           ),
                           child: Column(
                             children: [
-                              const Icon(Icons.post_add_rounded,
+                              Icon(Icons.post_add_rounded,
                                   size: 48, color: AppColors.hintText),
                               const SizedBox(height: 14),
                               const Text(
@@ -350,7 +420,7 @@ class ProfileView extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: 6),
-                              const Text(
+                              Text(
                                 'Ana Akış sekmesinden fikirlerinizi toplulukla paylaşabilirsiniz.',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
@@ -386,7 +456,7 @@ class ProfileView extends StatelessWidget {
                                     children: [
                                       Text(
                                         post.tag ?? '#ghost',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                             color: AppColors.lightNeonPurple,
                                             fontWeight: FontWeight.bold,
                                             fontSize: 13),
@@ -423,7 +493,7 @@ class ProfileView extends StatelessWidget {
                                               color: Colors.white70,
                                               fontSize: 12)),
                                       const SizedBox(width: 16),
-                                      const Icon(Icons.chat_bubble_outline,
+                                      Icon(Icons.chat_bubble_outline,
                                           color: AppColors.hintText, size: 16),
                                       const SizedBox(width: 4),
                                       Text('${post.commentsCount} Yorum',
@@ -463,7 +533,7 @@ class ProfileView extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(color: AppColors.hintText, fontSize: 11),
+          style: TextStyle(color: AppColors.hintText, fontSize: 11),
         ),
       ],
     );
@@ -490,7 +560,7 @@ class ProfileView extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Hayalet Karakterini Seç:',
                 style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
               ),
@@ -524,7 +594,7 @@ class ProfileView extends StatelessWidget {
                 }).toList(),
               ),
               const SizedBox(height: 20),
-              const Divider(color: AppColors.lightGray),
+              Divider(color: AppColors.lightGray),
               const SizedBox(height: 12),
               ElevatedButton.icon(
                 onPressed: () async {
@@ -535,7 +605,7 @@ class ProfileView extends StatelessWidget {
                       data.updateProfile(profileImageUrl: url);
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
+                        SnackBar(
                           content: Text('Profil fotoğrafı güncellendi! ✨'),
                           backgroundColor: AppColors.primaryNeonPurple,
                         ),
@@ -555,7 +625,7 @@ class ProfileView extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
+              Text(
                 'Veya Resim Bağlantısı (URL) Girin:',
                 style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
               ),
@@ -563,7 +633,7 @@ class ProfileView extends StatelessWidget {
               TextField(
                 controller: customUrlCtrl,
                 style: const TextStyle(color: Colors.white, fontSize: 13),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: 'https://example.com/foto.jpg',
                   hintStyle: TextStyle(color: AppColors.hintText),
                   filled: true,
@@ -576,7 +646,7 @@ class ProfileView extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('İptal', style: TextStyle(color: AppColors.hintText)),
+            child: Text('İptal', style: TextStyle(color: AppColors.hintText)),
           ),
           ElevatedButton(
             onPressed: () {
@@ -617,7 +687,7 @@ class ProfileView extends StatelessWidget {
               TextField(
                 controller: nameCtrl,
                 style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'İsim & Soyisim',
                   labelStyle: TextStyle(color: AppColors.hintText),
                 ),
@@ -626,7 +696,7 @@ class ProfileView extends StatelessWidget {
               TextField(
                 controller: usernameCtrl,
                 style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Kullanıcı Adı',
                   labelStyle: TextStyle(color: AppColors.hintText),
                 ),
@@ -636,7 +706,7 @@ class ProfileView extends StatelessWidget {
                 controller: bioCtrl,
                 maxLines: 3,
                 style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Biyografi (Bio)',
                   labelStyle: TextStyle(color: AppColors.hintText),
                   hintText: 'Kendini kısaca tanıt...',
@@ -649,7 +719,7 @@ class ProfileView extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Vazgeç',
+            child: Text('Vazgeç',
                 style: TextStyle(color: AppColors.hintText)),
           ),
           ElevatedButton(
@@ -679,7 +749,7 @@ class ProfileView extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceColor,
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.switch_account_rounded,
                 color: AppColors.lightNeonPurple),
@@ -692,13 +762,13 @@ class ProfileView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 'Kayıtlı hesaplarınız arasında anında geçiş yapabilir veya yeni bir hesapla giriş yapabilirsiniz.',
                 style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
               ),
               const SizedBox(height: 16),
               if (data.savedAccounts.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(12),
                   child: Text('Başka kayıtlı hesap bulunmuyor.',
                       style: TextStyle(color: AppColors.hintText)),
@@ -730,10 +800,10 @@ class ProfileView extends StatelessWidget {
                       title: Text(account.fullName,
                           style: const TextStyle(color: Colors.white)),
                       subtitle: Text('@${account.username}',
-                          style: const TextStyle(
+                          style: TextStyle(
                               color: AppColors.hintText, fontSize: 12)),
                       trailing: isCurrent
-                          ? const Icon(Icons.check_circle,
+                          ? Icon(Icons.check_circle,
                               color: AppColors.lightNeonPurple)
                           : null,
                       onTap: () {
@@ -751,12 +821,12 @@ class ProfileView extends StatelessWidget {
                   );
                 }),
               const SizedBox(height: 12),
-              const Divider(color: AppColors.lightGray),
+              Divider(color: AppColors.lightGray),
               const SizedBox(height: 8),
               ListTile(
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     color: AppColors.darkGray,
                     shape: BoxShape.circle,
                   ),
@@ -778,7 +848,7 @@ class ProfileView extends StatelessWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Kapat', style: TextStyle(color: AppColors.hintText)),
+            child: Text('Kapat', style: TextStyle(color: AppColors.hintText)),
           ),
         ],
       ),

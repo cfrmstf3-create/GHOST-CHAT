@@ -7,7 +7,11 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/media_service.dart';
+import '../../../../core/services/offline_sync_service.dart';
+import '../../../../core/services/rich_presence_service.dart';
+import '../../../../core/services/global_shortcut_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/widgets/ghost_media_gallery_dialog.dart';
 import 'call_screen.dart';
 
 class DesktopChatView extends StatefulWidget {
@@ -27,8 +31,30 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   bool _isUploadingMedia = false;
   bool _showEmojiPicker = false;
 
+  int _messageLimit = 40;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (_scrollController.hasClients && _scrollController.position.pixels <= 60) {
+      if (_selectedUserUid != null) {
+        final total = AppDataService.instance.getMessagesForUser(_selectedUserUid!).length;
+        if (_messageLimit < total) {
+          setState(() {
+            _messageLimit = (_messageLimit + 40).clamp(40, total);
+          });
+        }
+      }
+    }
+  }
+
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
     _messageController.dispose();
     _scrollController.dispose();
     _searchController.dispose();
@@ -36,9 +62,22 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     super.dispose();
   }
 
-  /// Konuşmayı seç, mesajları okundu yap, en alta scroll et.
+  /// Konuşmayı seç, taslağı yükle, mesajları okundu yap, en alta scroll et.
   void _selectUser(String uid) {
-    setState(() => _selectedUserUid = uid);
+    // Önceki kullanıcının taslağını kaydet
+    if (_selectedUserUid != null && _messageController.text.trim().isNotEmpty) {
+      OfflineSyncService.instance.saveDraft(_selectedUserUid!, _messageController.text);
+    }
+
+    setState(() {
+      _selectedUserUid = uid;
+      _messageLimit = 40;
+    });
+
+    // Yeni kullanıcının taslağını geri getir
+    final draft = OfflineSyncService.instance.getDraft(uid);
+    _messageController.text = draft;
+
     AppDataService.instance.markMessagesAsRead(uid);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
@@ -64,7 +103,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     final isMutual = AppDataService.instance.isMutualFollow(_selectedUserUid!);
     if (!isMutual) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('⚠️ Mesaj gönderebilmek için Instagram tarzı karşılıklı takipleşmeniz (GT) gerekmektedir.'),
           backgroundColor: AppColors.surfaceColor,
         ),
@@ -88,6 +127,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       imageUrl: imageUrl,
     );
     _messageController.clear();
+    OfflineSyncService.instance.clearDraft(_selectedUserUid!);
     setState(() => _selectedChatImage = null);
 
     Future.delayed(const Duration(milliseconds: 80), () {
@@ -121,7 +161,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           onTap: () {
             Clipboard.setData(ClipboardData(text: msg.text));
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
+              SnackBar(
                 content: Text('Mesaj panoya kopyalandı 📋'),
                 duration: Duration(seconds: 2),
                 backgroundColor: AppColors.surfaceColor,
@@ -162,7 +202,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
             onTap: () {
               Clipboard.setData(ClipboardData(text: msg.imageUrl!));
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
+                SnackBar(
                   content: Text('Görsel bağlantısı kopyalandı 🖼️'),
                   duration: Duration(seconds: 2),
                   backgroundColor: AppColors.surfaceColor,
@@ -191,7 +231,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surfaceColor,
-          title: const Row(
+          title: Row(
             children: [
               Icon(Icons.person_add_alt_1_rounded,
                   color: AppColors.lightNeonPurple),
@@ -206,7 +246,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Kullanıcı adı veya isim ile arayın:',
                   style: TextStyle(
                       color: AppColors.secondaryText, fontSize: 13),
@@ -222,7 +262,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                       results = searchRes;
                     });
                   },
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Ara...',
                     labelStyle: TextStyle(color: AppColors.hintText),
                     prefixIcon: Icon(Icons.search_rounded),
@@ -251,9 +291,9 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                           ),
                           title: Text(u.fullName,
                               style:
-                                  const TextStyle(color: AppColors.primaryText)),
+                                  TextStyle(color: AppColors.primaryText)),
                           subtitle: Text('@${u.username}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   color: AppColors.hintText, fontSize: 12)),
                           onTap: () {
                             data.addContact(u);
@@ -266,7 +306,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                   ),
                 ] else if (searchCtrl.text.trim().isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  const Center(
+                  Center(
                     child: Text(
                       'Kayıtlı kullanıcı bulunamadı.',
                       style: TextStyle(
@@ -280,7 +320,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('İptal',
+              child: Text('İptal',
                   style: TextStyle(color: AppColors.hintText)),
             ),
           ],
@@ -345,9 +385,12 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           ),
         );
 
-        final messages = _selectedUserUid != null
+        final allMessages = _selectedUserUid != null
             ? data.getMessagesForUser(_selectedUserUid!)
             : <GhostChatMessage>[];
+        final messages = allMessages.length > _messageLimit
+            ? allMessages.sublist(allMessages.length - _messageLimit)
+            : allMessages;
 
         return Scaffold(
           backgroundColor: AppColors.backgroundColor,
@@ -356,7 +399,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
               // ── Sol Panel: Sohbet Listesi ──────────────────────────
               Container(
                 width: 320,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: AppColors.surfaceColor,
                   border: Border(
                     right:
@@ -374,7 +417,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                             mainAxisAlignment:
                                 MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
+                              Text(
                                 'Sohbetler',
                                 style: TextStyle(
                                   fontSize: 22,
@@ -401,14 +444,14 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                           TextField(
                             controller: _searchController,
                             onChanged: (_) => setState(() {}),
-                            style: const TextStyle(
+                            style: TextStyle(
                                 color: AppColors.primaryText,
                                 fontSize: 13),
                             decoration: InputDecoration(
                               hintText: 'Sohbet veya kişi ara...',
-                              hintStyle: const TextStyle(
+                              hintStyle: TextStyle(
                                   color: AppColors.hintText),
-                              prefixIcon: const Icon(Icons.search,
+                              prefixIcon: Icon(Icons.search,
                                   size: 18,
                                   color: AppColors.hintText),
                               filled: true,
@@ -426,7 +469,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                         ],
                       ),
                     ),
-                    const Divider(
+                    Divider(
                         color: AppColors.lightGray, height: 1),
 
                     // Sohbet Listesi
@@ -439,7 +482,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                   mainAxisAlignment:
                                       MainAxisAlignment.center,
                                   children: [
-                                    const Icon(
+                                    Icon(
                                         Icons
                                             .chat_bubble_outline_rounded,
                                         size: 40,
@@ -453,7 +496,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                       ),
                                     ),
                                     const SizedBox(height: 4),
-                                    const Text(
+                                    Text(
                                       '"Yeni" butonuna basarak ilk sohbetini başlat.',
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
@@ -473,7 +516,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                       style: OutlinedButton.styleFrom(
                                         foregroundColor:
                                             AppColors.lightNeonPurple,
-                                        side: const BorderSide(
+                                        side: BorderSide(
                                             color: AppColors
                                                 .primaryNeonPurple),
                                       ),
@@ -516,7 +559,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                               vertical: 10),
                                       decoration: BoxDecoration(
                                         border: isSelected
-                                            ? const Border(
+                                            ? Border(
                                                 left: BorderSide(
                                                   color: AppColors
                                                       .primaryNeonPurple,
@@ -607,7 +650,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                                     Text(
                                                       lastTime,
                                                       style:
-                                                          const TextStyle(
+                                                          TextStyle(
                                                         fontSize: 10,
                                                         color: AppColors
                                                             .hintText,
@@ -693,7 +736,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
               // ── Sağ Panel: Aktif Sohbet ────────────────────────────
               Expanded(
                 child: _selectedUserUid == null
-                    ? const Center(
+                    ? Center(
                         child: Text(
                           'Soldan bir kişi seçin veya yeni sohbet başlatın.',
                           style: TextStyle(color: AppColors.hintText),
@@ -705,7 +748,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 24, vertical: 12),
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: AppColors.surfaceColor,
                               border: Border(
                                 bottom: BorderSide(
@@ -764,7 +807,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                         children: [
                                           Text(
                                             selectedContact.fullName,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               color: AppColors.primaryText,
                                               fontWeight: FontWeight.bold,
                                               fontSize: 16,
@@ -778,7 +821,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                               borderRadius: BorderRadius.circular(6),
                                               border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.4)),
                                             ),
-                                            child: const Row(
+                                            child: Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 Icon(Icons.lock_rounded, size: 11, color: AppColors.lightNeonPurple),
@@ -789,16 +832,22 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                           ),
                                         ],
                                       ),
-                                      Text(
-                                        selectedContact.isOnline
-                                            ? 'Çevrimiçi'
-                                            : '@${selectedContact.username}',
-                                        style: TextStyle(
-                                          color: selectedContact.isOnline
-                                              ? AppColors.onlineIndicator
-                                              : AppColors.hintText,
-                                          fontSize: 12,
-                                        ),
+                                      AnimatedBuilder(
+                                        animation: RichPresenceService.instance,
+                                        builder: (context, _) {
+                                          final act = RichPresenceService.instance.currentActivity;
+                                          return Text(
+                                            selectedContact.isOnline
+                                                ? '${act.icon} ${act.title}'
+                                                : '@${selectedContact.username}',
+                                            style: TextStyle(
+                                              color: selectedContact.isOnline
+                                                  ? AppColors.onlineIndicator
+                                                  : AppColors.hintText,
+                                              fontSize: 12,
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -806,7 +855,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                 Tooltip(
                                   message: 'Sesli Arama',
                                   child: IconButton(
-                                    icon: const Icon(Icons.call_rounded,
+                                    icon: Icon(Icons.call_rounded,
                                         color:
                                             AppColors.lightNeonPurple),
                                     onPressed: () {
@@ -864,7 +913,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
-                                          const Icon(
+                                          Icon(
                                               Icons.waving_hand_rounded,
                                               size: 40,
                                               color: AppColors
@@ -878,7 +927,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                                     FontWeight.bold),
                                           ),
                                           const SizedBox(height: 4),
-                                          const Text(
+                                          Text(
                                             'İlk mesajı gönderin!',
                                             style: TextStyle(
                                                 color:
@@ -936,7 +985,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                         width: 56, height: 56, fit: BoxFit.cover),
                                   ),
                                   const SizedBox(width: 12),
-                                  const Text(
+                                  Text(
                                     'Fotoğraf seçildi',
                                     style: TextStyle(
                                         color: AppColors.primaryText,
@@ -945,7 +994,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                   ),
                                   const Spacer(),
                                   IconButton(
-                                    icon: const Icon(Icons.close,
+                                    icon: Icon(Icons.close,
                                         color: AppColors.hintText, size: 20),
                                     onPressed: _removeSelectedImage,
                                     tooltip: 'Kaldır',
@@ -1020,7 +1069,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 16, vertical: 10),
-                            decoration: const BoxDecoration(
+                            decoration: BoxDecoration(
                               color: AppColors.surfaceColor,
                               border: Border(
                                 top: BorderSide(
@@ -1032,7 +1081,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                               children: [
                                 // Fotoğraf / Dosya Ekle butonu
                                 IconButton(
-                                  icon: const Icon(
+                                  icon: Icon(
                                       Icons.attach_file_rounded,
                                       color: AppColors.lightNeonPurple),
                                   onPressed: _pickImage,
@@ -1055,6 +1104,41 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                       ? 'Klavyeye Dön'
                                       : 'Emoji',
                                 ),
+                                // Bas-Konuş (PTT) Butonu
+                                AnimatedBuilder(
+                                  animation: GlobalShortcutService.instance,
+                                  builder: (context, _) {
+                                    final isPtt = GlobalShortcutService.instance.isPushToTalkEnabled;
+                                    final isTalking = GlobalShortcutService.instance.isTalking;
+                                    return IconButton(
+                                      icon: Icon(
+                                        isPtt
+                                            ? (isTalking ? Icons.mic : Icons.mic_off)
+                                            : Icons.mic_none_rounded,
+                                        color: isTalking
+                                            ? Colors.greenAccent
+                                            : (isPtt ? AppColors.warningColor : AppColors.hintText),
+                                      ),
+                                      tooltip: isPtt
+                                          ? (isTalking
+                                              ? 'Konuşuyorsunuz (Alt basılı)'
+                                              : 'Bas-Konuş Aktif (Alt tuşuna basılı tutun)')
+                                          : 'Bas-Konuş Modunu Aç (Alt)',
+                                      onPressed: () {
+                                        GlobalShortcutService.instance.setPushToTalkEnabled(!isPtt);
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(
+                                            content: Text(!isPtt
+                                                ? '🎙️ Bas-Konuş Aktif! [Alt] tuşuna basılı tutarak konuşabilirsiniz.'
+                                                : '🎙️ Normal Mikrofon moduna geçildi.'),
+                                            duration: const Duration(seconds: 2),
+                                            backgroundColor: AppColors.surfaceColor,
+                                          ),
+                                        );
+                                      },
+                                    );
+                                  },
+                                ),
                                 const SizedBox(width: 4),
                                 // Mesaj alanı
                                 Expanded(
@@ -1074,12 +1158,12 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                     child: TextField(
                                       controller: _messageController,
                                       maxLines: null,
-                                      style: const TextStyle(
+                                      style: TextStyle(
                                           color: AppColors.primaryText),
                                       decoration: InputDecoration(
                                         hintText:
                                             '@${selectedContact.username} ile sohbet...',
-                                        hintStyle: const TextStyle(
+                                        hintStyle: TextStyle(
                                             color: AppColors.hintText,
                                             fontSize: 13),
                                         filled: true,
@@ -1139,11 +1223,11 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                 config: Config(
                                   height: 260,
                                   checkPlatformCompatibility: false,
-                                  emojiViewConfig: const EmojiViewConfig(
+                                  emojiViewConfig: EmojiViewConfig(
                                     backgroundColor: AppColors.surfaceColor,
                                     columns: 8,
                                   ),
-                                  categoryViewConfig: const CategoryViewConfig(
+                                  categoryViewConfig: CategoryViewConfig(
                                     backgroundColor: AppColors.surfaceColor,
                                     iconColor: AppColors.hintText,
                                     iconColorSelected: AppColors.primaryNeonPurple,
@@ -1152,7 +1236,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                                   bottomActionBarConfig: const BottomActionBarConfig(
                                     enabled: false,
                                   ),
-                                  searchViewConfig: const SearchViewConfig(
+                                  searchViewConfig: SearchViewConfig(
                                     backgroundColor: AppColors.surfaceColor,
                                   ),
                                 ),
@@ -1173,20 +1257,20 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         children: [
-          const Expanded(
+          Expanded(
               child: Divider(color: AppColors.lightGray, height: 1)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Text(
               _dateLabel(dt),
-              style: const TextStyle(
+              style: TextStyle(
                 color: AppColors.hintText,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          const Expanded(
+          Expanded(
               child: Divider(color: AppColors.lightGray, height: 1)),
         ],
       ),
@@ -1236,11 +1320,21 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                 isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
               if (msg.imageUrl != null && msg.imageUrl!.isNotEmpty) ...[
-                GhostMediaView(
-                  imageSource: msg.imageUrl!,
-                  width: 320,
-                  height: 200,
-                  borderRadius: BorderRadius.circular(12),
+                GestureDetector(
+                  onTap: () => GhostMediaGalleryDialog.show(
+                    context,
+                    imageUrl: msg.imageUrl!,
+                    title: 'Paylaşılan Medya',
+                  ),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GhostMediaView(
+                      imageSource: msg.imageUrl!,
+                      width: 320,
+                      height: 200,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
                 ),
                 if (msg.text.isNotEmpty) const SizedBox(height: 8),
               ],
@@ -1306,7 +1400,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                       color: Colors.black.withOpacity(0.2),
                       borderRadius:
                           const BorderRadius.horizontal(right: Radius.circular(4)),
-                      border: const Border(
+                      border: Border(
                         left: BorderSide(
                           color: AppColors.primaryNeonPurple,
                           width: 3,

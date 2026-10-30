@@ -9,6 +9,9 @@ import '../security/e2ee_service.dart';
 import '../security/input_sanitizer.dart';
 import 'desktop_notification_service.dart';
 import 'firestore_service.dart';
+import 'firestore_rest.dart';
+import 'call_signaling_service.dart';
+import '../constants/app_colors.dart';
 
 class GhostUserModel {
   final String uid;
@@ -24,6 +27,8 @@ class GhostUserModel {
   final bool isVerified;
   final String badge;
   final String bannerFlag;
+  final bool isBanned;
+  final String banReason;
 
   const GhostUserModel({
     required this.uid,
@@ -39,6 +44,8 @@ class GhostUserModel {
     this.isVerified = false,
     this.badge = '',
     this.bannerFlag = '',
+    this.isBanned = false,
+    this.banReason = '',
   });
 
   GhostUserModel copyWith({
@@ -51,8 +58,11 @@ class GhostUserModel {
     int? followersCount,
     int? followingCount,
     int? postsCount,
+    bool? isVerified,
     String? badge,
     String? bannerFlag,
+    bool? isBanned,
+    String? banReason,
   }) {
     return GhostUserModel(
       uid: uid,
@@ -65,9 +75,11 @@ class GhostUserModel {
       followersCount: followersCount ?? this.followersCount,
       followingCount: followingCount ?? this.followingCount,
       postsCount: postsCount ?? this.postsCount,
-      isVerified: isVerified,
+      isVerified: isVerified ?? this.isVerified,
       badge: badge ?? this.badge,
       bannerFlag: bannerFlag ?? this.bannerFlag,
+      isBanned: isBanned ?? this.isBanned,
+      banReason: banReason ?? this.banReason,
     );
   }
 
@@ -85,6 +97,8 @@ class GhostUserModel {
         'isVerified': isVerified,
         'badge': badge,
         'bannerFlag': bannerFlag,
+        'isBanned': isBanned,
+        'banReason': banReason,
       };
 
   factory GhostUserModel.fromJson(Map<String, dynamic> json) => GhostUserModel(
@@ -101,6 +115,8 @@ class GhostUserModel {
         isVerified: json['isVerified'] ?? false,
         badge: json['badge'] ?? '',
         bannerFlag: json['bannerFlag'] ?? '',
+        isBanned: json['isBanned'] ?? false,
+        banReason: json['banReason'] ?? '',
       );
 }
 
@@ -113,6 +129,7 @@ class GhostPostModel {
   final String content;
   final String? tag;
   final String? imageUrl;
+  final String? videoUrl;
   final DateTime createdAt;
   final int likesCount;
   final int commentsCount;
@@ -128,6 +145,7 @@ class GhostPostModel {
     required this.content,
     this.tag,
     this.imageUrl,
+    this.videoUrl,
     required this.createdAt,
     this.likesCount = 0,
     this.commentsCount = 0,
@@ -141,6 +159,7 @@ class GhostPostModel {
     bool? isLiked,
     List<String>? comments,
     String? imageUrl,
+    String? videoUrl,
   }) {
     return GhostPostModel(
       id: id,
@@ -151,6 +170,7 @@ class GhostPostModel {
       content: content,
       tag: tag,
       imageUrl: imageUrl ?? this.imageUrl,
+      videoUrl: videoUrl ?? this.videoUrl,
       createdAt: createdAt,
       likesCount: likesCount ?? this.likesCount,
       commentsCount: commentsCount ?? this.commentsCount,
@@ -168,6 +188,7 @@ class GhostPostModel {
         'content': content,
         'tag': tag,
         if (imageUrl != null) 'imageUrl': imageUrl,
+        if (videoUrl != null) 'videoUrl': videoUrl,
         'createdAt': createdAt.toIso8601String(),
         'likesCount': likesCount,
         'commentsCount': commentsCount,
@@ -184,6 +205,7 @@ class GhostPostModel {
         content: json['content'] ?? '',
         tag: json['tag'],
         imageUrl: json['imageUrl'],
+        videoUrl: json['videoUrl'],
         createdAt: json['createdAt'] != null
             ? DateTime.tryParse(json['createdAt']) ?? DateTime.now()
             : DateTime.now(),
@@ -306,6 +328,13 @@ class GhostServer {
   final String ownerId;
   final String description;
   final DateTime createdAt;
+  final String code; // Toplantı / Katılım Kodu (örn: 1C7-C05D-DA0)
+  final String category; // 'Destek', 'Oyun', 'Topluluk', 'Yazılım', 'Yayıncı', 'Sohbet'
+  final int memberCount;
+  final int onlineCount;
+  final String? imageUrl;
+  final bool isVerified;
+  final List<String> tags;
 
   const GhostServer({
     required this.id,
@@ -314,6 +343,13 @@ class GhostServer {
     required this.ownerId,
     required this.description,
     required this.createdAt,
+    this.code = '',
+    this.category = 'Topluluk',
+    this.memberCount = 1,
+    this.onlineCount = 1,
+    this.imageUrl,
+    this.isVerified = false,
+    this.tags = const [],
   });
 
   Map<String, dynamic> toJson() => {
@@ -323,6 +359,13 @@ class GhostServer {
         'ownerId': ownerId,
         'description': description,
         'createdAt': createdAt.toIso8601String(),
+        'code': code,
+        'category': category,
+        'memberCount': memberCount,
+        'onlineCount': onlineCount,
+        'imageUrl': imageUrl,
+        'isVerified': isVerified,
+        'tags': tags,
       };
 
   factory GhostServer.fromJson(Map<String, dynamic> json) => GhostServer(
@@ -334,6 +377,18 @@ class GhostServer {
         createdAt: json['createdAt'] != null
             ? DateTime.tryParse(json['createdAt']) ?? DateTime.now()
             : DateTime.now(),
+        code: json['code'] ?? '',
+        category: json['category'] ?? 'Topluluk',
+        memberCount: json['memberCount'] is int
+            ? json['memberCount']
+            : (int.tryParse(json['memberCount']?.toString() ?? '') ?? 1),
+        onlineCount: json['onlineCount'] is int
+            ? json['onlineCount']
+            : (int.tryParse(json['onlineCount']?.toString() ?? '') ?? 1),
+        imageUrl: json['imageUrl'] as String?,
+        isVerified: json['isVerified'] == true,
+        tags: (json['tags'] as List?)?.map((e) => e.toString()).toList() ??
+            const [],
       );
 }
 
@@ -570,10 +625,18 @@ class AppDataService extends ChangeNotifier {
   String _selectedTheme = 'Neon Mor';
   bool _stealthMode = false;
   bool _desktopNotifications = true;
+  bool _hasSeenIntro = false;
 
   String get selectedTheme => _selectedTheme;
   bool get stealthMode => _stealthMode;
   bool get desktopNotifications => _desktopNotifications;
+  bool get hasSeenIntro => _hasSeenIntro;
+
+  void setHasSeenIntro(bool val) {
+    _hasSeenIntro = val;
+    _saveToStorage();
+    notifyListeners();
+  }
 
   // Takipçiler / Arkadaşlar (GT - Karşılıklı Takip Sistemi)
   final Set<String> _followingUids = {};
@@ -662,12 +725,17 @@ class AppDataService extends ChangeNotifier {
         _registeredUsers.add(GhostUserModel.fromJson(jsonDecode(r)));
       }
 
-      // Sunucuları yükle
+      // Sunucuları yükle (sahte olanları temizle)
       final serversJson = prefs.getStringList('user_servers') ?? [];
       _servers.clear();
       for (final s in serversJson) {
-        _servers.add(GhostServer.fromJson(jsonDecode(s)));
+        final srv = GhostServer.fromJson(jsonDecode(s));
+        if (!srv.id.startsWith('srv_topluyo_')) {
+          _servers.add(srv);
+        }
       }
+      _channels.removeWhere((c) => c.serverId.startsWith('srv_topluyo_'));
+      _members.removeWhere((m) => m.serverId.startsWith('srv_topluyo_'));
 
       // Kanalları yükle
       final channelsJson = prefs.getStringList('user_channels') ?? [];
@@ -719,6 +787,11 @@ class AppDataService extends ChangeNotifier {
 
       // Masaüstü bildirim ayarı
       _desktopNotifications = prefs.getBool('desktop_notifications') ?? true;
+
+      // Tema ve Tanıtım Durumu
+      _selectedTheme = prefs.getString('selected_theme') ?? 'Neon Mor';
+      AppColors.setTheme(_selectedTheme);
+      _hasSeenIntro = prefs.getBool('has_seen_intro') ?? false;
 
       notifyListeners();
       if (isAuthenticated) _onUserActive();
@@ -802,6 +875,8 @@ class AppDataService extends ChangeNotifier {
       await prefs.setStringList('follower_uids', _followerUids.toList());
       await prefs.setStringList('custom_tags', _tags);
       await prefs.setBool('desktop_notifications', _desktopNotifications);
+      await prefs.setString('selected_theme', _selectedTheme);
+      await prefs.setBool('has_seen_intro', _hasSeenIntro);
     } catch (e) {
       debugPrint('Storage kaydetme hatası: $e');
     }
@@ -825,7 +900,7 @@ class AppDataService extends ChangeNotifier {
   }
 
   // ── BULUT SENKRONIZASYONU ───────────────────────────────────────
-  static const Duration _syncInterval = Duration(seconds: 4);
+  static const Duration _syncInterval = Duration(seconds: 15);
   static const Duration _pendingGrace = Duration(minutes: 2);
   Timer? _syncTimer;
   bool _syncing = false;
@@ -839,6 +914,7 @@ class AppDataService extends ChangeNotifier {
     FirestoreService.restUid = uid;
     FirestoreService.updateOnlineStatus(true);
     E2EEService.instance.init(uid);
+    CallSignalingService.instance.init(uid, username: _currentUser?.username);
     _syncTimer?.cancel();
     _lastSyncSig = '';
     () async {
@@ -957,7 +1033,7 @@ class AppDataService extends ChangeNotifier {
 
   /// Buluttan tüm verileri çeker ve yerel durumla birleştirir.
   Future<void> syncNow() async {
-    if (_syncing || !isAuthenticated) return;
+    if (_syncing || !isAuthenticated || FirestoreRest.isQuotaBlocked) return;
     _syncing = true;
     try {
       final me = _currentUser!.uid;
@@ -1434,6 +1510,8 @@ class AppDataService extends ChangeNotifier {
 
   void updateTheme(String theme) {
     _selectedTheme = theme;
+    AppColors.setTheme(theme);
+    _saveToStorage();
     notifyListeners();
   }
 
@@ -1506,8 +1584,11 @@ class AppDataService extends ChangeNotifier {
   }
 
   // --- GERÇEK GÖNDERİ PAYLAŞMA ---
-  void addPost(String content, {String? tag, String? mediaUrl}) {
-    if (content.trim().isEmpty) return;
+  void addPost(String content, {String? tag, String? mediaUrl, String? videoUrl}) {
+    if (currentUser.isBanned) {
+      throw Exception('Hesabınız askıya alınmıştır. Gönderi paylaşamazsınız.');
+    }
+    if (content.trim().isEmpty && mediaUrl == null && videoUrl == null) return;
 
     final user = currentUser;
     final newPost = GhostPostModel(
@@ -1519,6 +1600,7 @@ class AppDataService extends ChangeNotifier {
       content: content.trim(),
       tag: tag ?? '#ghost',
       imageUrl: mediaUrl,
+      videoUrl: videoUrl,
       createdAt: DateTime.now(),
       likesCount: 0,
       commentsCount: 0,
@@ -1631,7 +1713,23 @@ class AppDataService extends ChangeNotifier {
     return _chatMessages[otherUid] ?? [];
   }
 
+  void injectDirectMessage({
+    required String conversationWithUid,
+    required GhostChatMessage message,
+  }) {
+    if (!_chatMessages.containsKey(conversationWithUid)) {
+      _chatMessages[conversationWithUid] = [];
+    }
+    _chatMessages[conversationWithUid]!.add(message);
+    _saveToStorage();
+    notifyListeners();
+  }
+
   void sendDirectMessage(String receiverUid, String text, {String? imageUrl}) {
+    if (currentUser.isBanned) {
+      throw Exception('Hesabınız askıya alınmıştır. Sebep: ${currentUser.banReason}');
+    }
+
     final sanitized = InputSanitizer.sanitizeMessage(text);
     if (sanitized.isEmpty && (imageUrl == null || imageUrl.isEmpty)) return;
 
@@ -1706,34 +1804,11 @@ class AppDataService extends ChangeNotifier {
   Future<List<GhostUserModel>> searchUsers(String query) async {
     if (query.trim().isEmpty) return [];
     
-    // Firestore (SDK veya REST) üzerinden ara
-    try {
-      final firestoreResults = await FirestoreService.searchUsers(query);
-      if (firestoreResults.isNotEmpty) {
-        final results = firestoreResults
-            .map(userFromMap)
-            .where((u) => u.uid.isNotEmpty && u.uid != currentUser.uid)
-            .toList();
-
-        // Yeni bulunan kullanıcıları _allUsers listesine ekle
-        for (final u in results) {
-          final idx = _allUsers.indexWhere((x) => x.uid == u.uid);
-          if (idx >= 0) {
-            _allUsers[idx] = u;
-          } else {
-            _allUsers.add(u);
-          }
-        }
-        return results;
-      }
-    } catch (e) {
-      debugPrint('Firestore search failed, falling back to local: $e');
-    }
-    
-    // Offline fallback: local search
+    // Önce local'de ara (hızlı sonuç)
     final q = query.trim().toLowerCase();
     final seen = <String>{};
     final results = <GhostUserModel>[];
+    
     for (final u in [..._registeredUsers, ..._allUsers]) {
       if (u.uid == currentUser.uid) continue;
       if (seen.contains(u.uid)) continue;
@@ -1744,7 +1819,113 @@ class AppDataService extends ChangeNotifier {
         results.add(u);
       }
     }
+    
+    // Firestore'dan da ara (arka planda)
+    try {
+      final firestoreResults = await FirestoreService.searchUsers(query)
+          .timeout(const Duration(seconds: 3));
+      
+      if (firestoreResults.isNotEmpty) {
+        final fsUsers = firestoreResults
+            .map(userFromMap)
+            .where((u) => u.uid.isNotEmpty && u.uid != currentUser.uid)
+            .toList();
+
+        // Yeni bulunan kullanıcıları ekle
+        for (final u in fsUsers) {
+          if (!seen.contains(u.uid)) {
+            seen.add(u.uid);
+            results.add(u);
+            
+            // _allUsers'a da ekle
+            final idx = _allUsers.indexWhere((x) => x.uid == u.uid);
+            if (idx >= 0) {
+              _allUsers[idx] = u;
+            } else {
+              _allUsers.add(u);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Firestore search timed out or failed: $e');
+    }
+    
     return results;
+  }
+
+  /// UID ile kullanıcı ara
+  GhostUserModel? findUserByUid(String uid) {
+    try {
+      final all = [..._allUsers, ..._registeredUsers];
+      for (final u in all) {
+        if (u.uid == uid) return u;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Süper Yönetici: Kullanıcıyı Banla / Banını Kaldır
+  void toggleUserBan(String uid, {String reason = 'Süper Yönetici tarafından askıya alındı.'}) {
+    for (int i = 0; i < _allUsers.length; i++) {
+      if (_allUsers[i].uid == uid) {
+        final cur = _allUsers[i];
+        _allUsers[i] = cur.copyWith(isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
+      }
+    }
+    for (int i = 0; i < _registeredUsers.length; i++) {
+      if (_registeredUsers[i].uid == uid) {
+        final cur = _registeredUsers[i];
+        _registeredUsers[i] = cur.copyWith(isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
+      }
+    }
+    if (_currentUser?.uid == uid) {
+      _currentUser = _currentUser!.copyWith(isBanned: !_currentUser!.isBanned, banReason: !_currentUser!.isBanned ? reason : '');
+    }
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Süper Yönetici: Mavi Tik (Doğrulama) Durumunu Değiştir
+  void toggleUserVerification(String uid) {
+    for (int i = 0; i < _allUsers.length; i++) {
+      if (_allUsers[i].uid == uid) {
+        final cur = _allUsers[i];
+        _allUsers[i] = cur.copyWith(isVerified: !cur.isVerified);
+      }
+    }
+    for (int i = 0; i < _registeredUsers.length; i++) {
+      if (_registeredUsers[i].uid == uid) {
+        final cur = _registeredUsers[i];
+        _registeredUsers[i] = cur.copyWith(isVerified: !cur.isVerified);
+      }
+    }
+    if (_currentUser?.uid == uid) {
+      _currentUser = _currentUser!.copyWith(isVerified: !_currentUser!.isVerified);
+    }
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Süper Yönetici: Kullanıcıya Yetki / Rozet Ver
+  void setUserBadge(String uid, String badge) {
+    for (int i = 0; i < _allUsers.length; i++) {
+      if (_allUsers[i].uid == uid) {
+        _allUsers[i] = _allUsers[i].copyWith(badge: badge);
+      }
+    }
+    for (int i = 0; i < _registeredUsers.length; i++) {
+      if (_registeredUsers[i].uid == uid) {
+        _registeredUsers[i] = _registeredUsers[i].copyWith(badge: badge);
+      }
+    }
+    if (_currentUser?.uid == uid) {
+      _currentUser = _currentUser!.copyWith(badge: badge);
+    }
+    _saveToStorage();
+    notifyListeners();
   }
 
   /// Seçilen kişinin tüm mesajlarını okundu olarak işaretle.
@@ -1811,7 +1992,124 @@ class AppDataService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void markNotificationAsRead(String id) {
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      final n = _notifications[idx];
+      if (!n.isRead && _cloudNotifIds.contains(n.id)) {
+        FirestoreService.markNotificationAsRead(n.id);
+      }
+      _notifications[idx] = n.copyWith(isRead: true);
+      _saveToStorage();
+      notifyListeners();
+    }
+  }
+
+  void deleteNotification(String id) {
+    _notifications.removeWhere((n) => n.id == id);
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  // --- KULLANICI ŞİKAYET / RAPORLAMA LİSTESİ ---
+  final List<Map<String, dynamic>> _userReports = [];
+  List<Map<String, dynamic>> get userReports => List.unmodifiable(_userReports);
+
+  void submitUserReport({
+    required String reportedUid,
+    required String reportedUsername,
+    required String subject,
+    required String description,
+    String? evidenceImagePath,
+  }) {
+    final report = {
+      'id': 'rep_${DateTime.now().millisecondsSinceEpoch}',
+      'reporterUid': currentUser.uid,
+      'reporterUsername': currentUser.username,
+      'reportedUid': reportedUid,
+      'reportedUsername': reportedUsername,
+      'subject': subject,
+      'description': description,
+      'evidenceImagePath': evidenceImagePath,
+      'timestamp': DateTime.now().toIso8601String(),
+      'status': 'pending',
+    };
+    _userReports.insert(0, report);
+    addNotification(
+      '🛡️ Şikayet İletildi',
+      '@$reportedUsername hakkındaki "$subject" başlıklı şikayetiniz alındı. Moderatör ekibi inceleyecektir.',
+      type: 'report',
+    );
+    notifyListeners();
+  }
+
+  /// Rol etiketlendiğinde ilgili üyelere bildirim gönderme
+  void notifyRoleMembers({
+    required String serverId,
+    required String roleName,
+    required String channelName,
+    required String senderUsername,
+    required String messageText,
+  }) {
+    final server = _servers.firstWhere(
+      (s) => s.id == serverId,
+      orElse: () => GhostServer(
+        id: '',
+        name: 'Sunucu',
+        iconEmoji: '👾',
+        ownerId: '',
+        description: '',
+        createdAt: DateTime.now(),
+      ),
+    );
+
+    // Bildirimi kaydet
+    addNotification(
+      '🏷️ @$roleName Etiketlendiniz',
+      '${server.name} > #$channelName: $senderUsername: $messageText',
+      type: 'role_mention',
+    );
+  }
+
   // ── SUNUCU İŞLEM METODLARI ─────────────────────────────────────
+
+  /// Toplantı / Sunucu Katılım Kodu üretici (örn: 1C7-C05D-DA0)
+  static String generateMeetingCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rnd = math.Random();
+    String seg(int len) =>
+        List.generate(len, (_) => chars[rnd.nextInt(chars.length)]).join();
+    return '${seg(3)}-${seg(4)}-${seg(3)}';
+  }
+
+  /// Koda göre sunucu bulur (Toplantı kodu veya ID bazlı eşleşme)
+  GhostServer? getServerByCode(String query) {
+    final clean = query.trim().toUpperCase().replaceAll(' ', '');
+    if (clean.isEmpty) return null;
+    final cleanNoHyphen = clean.replaceAll('-', '');
+
+    for (final s in _servers) {
+      final sCode = s.code.toUpperCase().replaceAll('-', '').replaceAll(' ', '');
+      final sId = s.id.toUpperCase();
+      if (s.code.toUpperCase() == clean ||
+          sCode == cleanNoHyphen ||
+          sId == clean ||
+          s.name.toUpperCase() == clean) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  /// Koda göre sunucuya katılıp döner
+  GhostServer? joinServerByCode(String query) {
+    final server = getServerByCode(query);
+    if (server != null) {
+      joinServer(server.id);
+      return server;
+    }
+    return null;
+  }
 
   /// Yeni sunucu oluşturur; otomatik '#genel' ve '#ses-odası' kanalları ile
   /// currentUser'ı owner olarak üye listesine ekler.
@@ -1819,10 +2117,18 @@ class AppDataService extends ChangeNotifier {
     String name,
     String iconEmoji,
     String description, {
+    String? category,
+    String? code,
+    String? imageUrl,
+    List<String>? tags,
     List<Map<String, String>>? customChannels,
   }) {
     final user = currentUser;
     final serverId = 'srv_${DateTime.now().millisecondsSinceEpoch}';
+    final meetingCode = (code != null && code.trim().isNotEmpty)
+        ? code.trim().toUpperCase()
+        : generateMeetingCode();
+
     final server = GhostServer(
       id: serverId,
       name: name.trim(),
@@ -1830,6 +2136,12 @@ class AppDataService extends ChangeNotifier {
       ownerId: user.uid,
       description: description.trim(),
       createdAt: DateTime.now(),
+      code: meetingCode,
+      category: category ?? 'Topluluk',
+      memberCount: 1,
+      onlineCount: 1,
+      imageUrl: imageUrl,
+      tags: tags ?? const [],
     );
     _servers.add(server);
 
@@ -1838,7 +2150,9 @@ class AppDataService extends ChangeNotifier {
         ? customChannels
         : [
             {'name': 'genel', 'type': 'text'},
+            {'name': 'duyurular', 'type': 'text'},
             {'name': 'ses-odası', 'type': 'voice'},
+            {'name': 'toplantı-salonu', 'type': 'voice'},
           ];
 
     int pos = 0;
@@ -1875,6 +2189,32 @@ class AppDataService extends ChangeNotifier {
 
     _saveToStorage();
     notifyListeners();
+  }
+
+  /// Buluttaki (Firestore) gerçek topluluk sunucularını ve kanallarını senkronize eder
+  Future<void> syncServersFromCloud() async {
+    try {
+      final cloudServers = await FirestoreService.fetchServers();
+      bool changed = false;
+      for (final sData in cloudServers) {
+        final sid = sData['id']?.toString() ?? sData['_docId']?.toString() ?? '';
+        if (sid.isEmpty || sid.startsWith('srv_topluyo_')) continue;
+        final existingIdx = _servers.indexWhere((s) => s.id == sid);
+        final server = GhostServer.fromJson(sData);
+        if (existingIdx >= 0) {
+          _servers[existingIdx] = server;
+        } else {
+          _servers.add(server);
+          changed = true;
+        }
+      }
+      if (changed) {
+        _saveToStorage();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('Sunucu senkronizasyon hatası: $e');
+    }
   }
 
   /// Sunucuya katıl (zaten üyeyse işlem yapma).

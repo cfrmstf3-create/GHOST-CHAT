@@ -58,7 +58,7 @@ class GhostMediaView extends StatelessWidget {
             width: width,
             height: height ?? 160,
             color: AppColors.surfaceColor,
-            child: const Center(
+            child: Center(
               child: CircularProgressIndicator(
                 strokeWidth: 2,
                 color: AppColors.lightNeonPurple,
@@ -110,7 +110,7 @@ class GhostMediaView extends StatelessWidget {
       height: height ?? 120,
       color: AppColors.surfaceColor,
       alignment: Alignment.center,
-      child: const Column(
+      child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.broken_image_outlined,

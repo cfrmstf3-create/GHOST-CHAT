@@ -2,8 +2,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/algorithms/trending_algorithm_service.dart';
 
 class FeedView extends StatefulWidget {
   final VoidCallback onOpenChat;
@@ -16,7 +18,9 @@ class FeedView extends StatefulWidget {
 class _FeedViewState extends State<FeedView> {
   final _postController = TextEditingController();
   File? _selectedImage;
+  File? _selectedVideo;
   bool _isUploadingImage = false;
+  int _feedFilterIndex = 0; // 0: En Yeniler, 1: 🔥 Popüler & Trendler
 
   @override
   void dispose() {
@@ -27,7 +31,10 @@ class _FeedViewState extends State<FeedView> {
   Future<void> _pickImage() async {
     final file = await MediaService.pickImage();
     if (file != null && mounted) {
-      setState(() => _selectedImage = file);
+      setState(() {
+        _selectedImage = file;
+        _selectedVideo = null;
+      });
     }
   }
 
@@ -35,9 +42,23 @@ class _FeedViewState extends State<FeedView> {
     setState(() => _selectedImage = null);
   }
 
+  Future<void> _pickVideo() async {
+    final file = await MediaService.pickVideo();
+    if (file != null && mounted) {
+      setState(() {
+        _selectedVideo = file;
+        _selectedImage = null;
+      });
+    }
+  }
+
+  void _removeSelectedVideo() {
+    setState(() => _selectedVideo = null);
+  }
+
   Future<void> _submitPost() async {
     final text = _postController.text.trim();
-    if (text.isEmpty && _selectedImage == null) return;
+    if (text.isEmpty && _selectedImage == null && _selectedVideo == null) return;
 
     String? uploadedUrl;
     if (_selectedImage != null) {
@@ -46,16 +67,25 @@ class _FeedViewState extends State<FeedView> {
       if (mounted) setState(() => _isUploadingImage = false);
     }
 
+    String? videoUrl;
+    if (_selectedVideo != null) {
+      videoUrl = _selectedVideo!.path;
+    }
+
     AppDataService.instance.addPost(
       text,
       mediaUrl: uploadedUrl,
+      videoUrl: videoUrl,
     );
     _postController.clear();
-    setState(() => _selectedImage = null);
+    setState(() {
+      _selectedImage = null;
+      _selectedVideo = null;
+    });
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text('✨ Gönderin yayınlandı!'),
           backgroundColor: AppColors.primaryNeonPurple,
           duration: Duration(seconds: 2),
@@ -65,13 +95,46 @@ class _FeedViewState extends State<FeedView> {
     }
   }
 
+  Widget _buildFeedTab(String label, int index) {
+    final isSelected = _feedFilterIndex == index;
+    return InkWell(
+      onTap: () => setState(() => _feedFilterIndex = index),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? AppColors.primaryNeonPurple.withOpacity(0.25)
+              : AppColors.surfaceColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected
+                ? AppColors.primaryNeonPurple
+                : Colors.white.withOpacity(0.08),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: isSelected ? Colors.white : AppColors.hintText,
+            fontSize: 12.5,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: AppDataService.instance,
       builder: (context, _) {
         final data = AppDataService.instance;
-        final posts = data.posts;
+        final rawPosts = data.posts;
+        final posts = _feedFilterIndex == 1
+            ? TrendingAlgorithmService.rankPosts(rawPosts)
+            : rawPosts;
         final currentUser = data.currentUser;
         final unreadChatCount = data.totalUnreadDirectMessagesCount;
 
@@ -204,7 +267,7 @@ class _FeedViewState extends State<FeedView> {
                                     currentUser.fullName.isNotEmpty
                                         ? currentUser.fullName.substring(0, 1).toUpperCase()
                                         : 'G',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: AppColors.lightNeonPurple,
                                       fontWeight: FontWeight.bold,
                                       fontSize: 16,
@@ -217,11 +280,11 @@ class _FeedViewState extends State<FeedView> {
                                     controller: _postController,
                                     maxLines: null,
                                     minLines: 2,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: AppColors.primaryText,
                                       fontSize: 15,
                                     ),
-                                    decoration: const InputDecoration(
+                                    decoration: InputDecoration(
                                       hintText: 'Aklından ne geçiyor? Bir şeyler yaz... 👻',
                                       hintStyle: TextStyle(
                                         color: AppColors.hintText,
@@ -266,6 +329,62 @@ class _FeedViewState extends State<FeedView> {
                                 ],
                               ),
                             ],
+                            if (_selectedVideo != null) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceColor,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: AppColors.primaryNeonPurple.withOpacity(0.5),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primaryNeonPurple.withOpacity(0.2),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(Icons.videocam_rounded,
+                                          color: Colors.white, size: 22),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _selectedVideo!.path.split('/').last,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '🎬 Paylaşıma hazır video',
+                                            style: TextStyle(
+                                              color: AppColors.secondaryText,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.close, color: Colors.white70, size: 18),
+                                      onPressed: _removeSelectedVideo,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             const Divider(color: Colors.white10, height: 1),
                             const SizedBox(height: 8),
@@ -280,7 +399,7 @@ class _FeedViewState extends State<FeedView> {
                                       color: Colors.white.withOpacity(0.05),
                                       borderRadius: BorderRadius.circular(20),
                                     ),
-                                    child: const Row(
+                                    child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
@@ -291,6 +410,37 @@ class _FeedViewState extends State<FeedView> {
                                         SizedBox(width: 6),
                                         Text(
                                           'Fotoğraf',
+                                          style: TextStyle(
+                                            color: AppColors.secondaryText,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  onTap: _pickVideo,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.05),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.videocam_rounded,
+                                          color: Color(0xFF00E5FF),
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          'Video',
                                           style: TextStyle(
                                             color: AppColors.secondaryText,
                                             fontSize: 12.5,
@@ -337,6 +487,19 @@ class _FeedViewState extends State<FeedView> {
                       ),
                     ),
                   ),
+                  // ── Popüler & Trend Filtreleme Sekmesi ─────────────────────
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                      child: Row(
+                        children: [
+                          _buildFeedTab('⚡ En Yeniler', 0),
+                          const SizedBox(width: 8),
+                          _buildFeedTab('🔥 Popüler & Trendler', 1),
+                        ],
+                      ),
+                    ),
+                  ),
 
                   // Gönderiler veya Boş Durum
                   if (posts.isEmpty)
@@ -360,7 +523,7 @@ class _FeedViewState extends State<FeedView> {
                                   shape: BoxShape.circle,
                                   color: AppColors.primaryNeonPurple.withOpacity(0.12),
                                 ),
-                                child: const Icon(
+                                child: Icon(
                                   Icons.chat_bubble_outline_rounded,
                                   size: 32,
                                   color: AppColors.lightNeonPurple,
@@ -376,7 +539,7 @@ class _FeedViewState extends State<FeedView> {
                                 ),
                               ),
                               const SizedBox(height: 6),
-                              const Text(
+                              Text(
                                 'Aklındakileri yukarıdan yazarak ilk gönderiyi hemen paylaşabilirsin!',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
@@ -415,192 +578,365 @@ class _FeedViewState extends State<FeedView> {
 
   Widget _buildPostCard(GhostPostModel post, AppDataService data) {
     final isMyPost = post.authorUid == data.currentUser.uid;
+    final isMutual = data.isMutualFollow(post.authorUid);
+    final linkScan = GhostGuardService.instance.scanTextForMaliciousLinks(post.content);
+    final authorUser = data.allUsers.firstWhere(
+      (u) => u.uid == post.authorUid || u.username == post.authorUsername,
+      orElse: () => isMyPost
+          ? data.currentUser
+          : GhostUserModel(uid: post.authorUid, username: post.authorUsername, fullName: post.authorName, email: ''),
+    );
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surfaceColor,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withOpacity(0.07)),
+        border: Border.all(
+          color: linkScan.isThreat
+              ? Colors.redAccent.withOpacity(0.4)
+              : Colors.white.withOpacity(0.08),
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.18),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Yazar Başlığı (Instagram / Threads Stili)
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 19,
-                backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.2),
-                child: Text(
-                  post.authorName.isNotEmpty
-                      ? post.authorName.substring(0, 1).toUpperCase()
-                      : 'G',
-                  style: const TextStyle(
-                    color: AppColors.lightNeonPurple,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
+          // ── LINKEDIN STİLİ YAZAR BAŞLIĞI ──
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.25),
+                  child: Text(
+                    post.authorName.isNotEmpty
+                        ? post.authorName.substring(0, 1).toUpperCase()
+                        : 'G',
+                    style: TextStyle(
+                      color: AppColors.lightNeonPurple,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            post.authorName,
-                            style: const TextStyle(
-                              color: AppColors.primaryText,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14.5,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              post.authorName,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        const Icon(
-                          Icons.verified,
-                          color: AppColors.lightNeonPurple,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '•  ${_formatDate(post.createdAt)}',
-                          style: const TextStyle(
-                            color: AppColors.hintText,
-                            fontSize: 12,
+                          if (authorUser.isVerified) ...[
+                            const SizedBox(width: 4),
+                            const Icon(
+                              Icons.verified,
+                              color: Colors.blueAccent,
+                              size: 15,
+                            ),
+                          ],
+                          if (authorUser.badge.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryNeonPurple.withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.4)),
+                              ),
+                              child: Text(
+                                authorUser.badge,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withOpacity(0.08),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              '1.',
+                              style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      '@${post.authorUsername}',
-                      style: const TextStyle(
-                        color: AppColors.hintText,
-                        fontSize: 12,
+                          if (isMutual) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981).withOpacity(0.18),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: const Color(0xFF10B981).withOpacity(0.4)),
+                              ),
+                              child: const Text(
+                                'GT',
+                                style: TextStyle(
+                                  color: Color(0xFF10B981),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
+                      const SizedBox(height: 1),
+                      Text(
+                        '@${post.authorUsername} • Topluluk Ağ Üyesi',
+                        style: TextStyle(
+                          color: AppColors.secondaryText,
+                          fontSize: 12,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Text(
+                            _formatDate(post.createdAt),
+                            style: TextStyle(
+                              color: AppColors.hintText,
+                              fontSize: 11,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text('•', style: TextStyle(color: AppColors.hintText, fontSize: 11)),
+                          const SizedBox(width: 4),
+                          Icon(Icons.public_rounded, size: 12, color: AppColors.hintText),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (isMyPost)
+                  IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded, color: Colors.white38, size: 20),
+                    tooltip: 'Gönderiyi Sil',
+                    onPressed: () {
+                      data.deletePost(post.id);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Gönderi silindi.'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+
+          // ── GHOST GUARD ZARARLI LİNK UYARISI (EĞER TEHDİT VARSA) ──
+          if (linkScan.isThreat)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.security_update_warning_rounded, color: Colors.redAccent, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'GHOST GUARD 🛡️ UYARISI: ${linkScan.reason ?? 'Şüpheli oltalama bağlantısı tespit edildi!'}',
+                      style: const TextStyle(color: Colors.redAccent, fontSize: 11, fontWeight: FontWeight.bold),
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+
+          // ── GÖNDERİ METNİ ──
+          if (post.content.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                post.content,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14.5,
+                  height: 1.5,
+                  letterSpacing: 0.2,
                 ),
               ),
-              if (isMyPost)
-                IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.white38, size: 20),
-                  tooltip: 'Gönderiyi Sil',
+            ),
+
+          // ── GÖNDERİ MEDYASI ──
+          if (post.imageUrl != null && post.imageUrl!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: ClipRRect(
+                child: GhostMediaView(
+                  imageSource: post.imageUrl!,
+                  width: double.infinity,
+                  height: 280,
+                ),
+              ),
+            ),
+
+          // ── GÖNDERİ VİDEOSU ──
+          if (post.videoUrl != null && post.videoUrl!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _buildVideoPlayerCard(post.videoUrl!),
+            ),
+
+          // ── REAKSİYON İSTATİSTİKLERİ BARI (LINKEDIN TARZI) ──
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(
+              children: [
+                if (post.likesCount > 0) ...[
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF0077B5),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.thumb_up_rounded, size: 10, color: Colors.white),
+                  ),
+                  const SizedBox(width: 2),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      color: Colors.redAccent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.favorite_rounded, size: 10, color: Colors.white),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${post.likesCount}',
+                    style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                  ),
+                ],
+                const Spacer(),
+                if (post.commentsCount > 0)
+                  Text(
+                    '${post.commentsCount} yorum',
+                    style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                  ),
+              ],
+            ),
+          ),
+
+          const Divider(color: Colors.white10, height: 1),
+
+          // ── 4'LÜ LINKEDIN ETKİLEŞİM AKSİYON BARI ──
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                // 1. Beğen
+                TextButton.icon(
+                  onPressed: () => data.toggleLikePost(post.id),
+                  icon: Icon(
+                    post.isLiked ? Icons.thumb_up_alt_rounded : Icons.thumb_up_alt_outlined,
+                    color: post.isLiked ? const Color(0xFF0077B5) : AppColors.secondaryText,
+                    size: 18,
+                  ),
+                  label: Text(
+                    'Beğen',
+                    style: TextStyle(
+                      color: post.isLiked ? const Color(0xFF0077B5) : AppColors.secondaryText,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                // 2. Yorum Yap
+                TextButton.icon(
+                  onPressed: () => _showCommentBottomSheet(post, data),
+                  icon: Icon(
+                    Icons.comment_outlined,
+                    color: AppColors.secondaryText,
+                    size: 18,
+                  ),
+                  label: Text(
+                    'Yorum',
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                // 3. Yeniden Paylaş (Repost)
+                TextButton.icon(
                   onPressed: () {
-                    data.deletePost(post.id);
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Gönderi silindi.'),
+                        content: Text('🔁 Gönderi akışında yeniden paylaşıldı!'),
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
                   },
-                ),
-            ],
-          ),
-
-          // Gönderi Metni
-          if (post.content.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(
-              post.content,
-              style: const TextStyle(
-                color: AppColors.primaryText,
-                fontSize: 14.5,
-                height: 1.4,
-              ),
-            ),
-          ],
-
-          // Gönderi Medyası
-          if (post.imageUrl != null && post.imageUrl!.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: GhostMediaView(
-                imageSource: post.imageUrl!,
-                width: double.infinity,
-                height: 260,
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-          const Divider(color: Colors.white10, height: 1),
-          const SizedBox(height: 10),
-
-          // Sadeleştirilmiş Etkileşim Çubuğu (Sadece Beğeni & Yorum)
-          Row(
-            children: [
-              // Beğen (Like)
-              InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => data.toggleLikePost(post.id),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Row(
-                    children: [
-                      Icon(
-                        post.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                        color: post.isLiked ? Colors.redAccent : AppColors.secondaryText,
-                        size: 21,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${post.likesCount}',
-                        style: TextStyle(
-                          color: post.isLiked ? Colors.redAccent : AppColors.secondaryText,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ],
+                  icon: Icon(
+                    Icons.repeat_rounded,
+                    color: AppColors.secondaryText,
+                    size: 19,
+                  ),
+                  label: Text(
+                    'Paylaş',
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 14),
-
-              // Yorum (Comment)
-              InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => _showCommentBottomSheet(post, data),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        color: AppColors.secondaryText,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${post.commentsCount}',
-                        style: const TextStyle(
-                          color: AppColors.secondaryText,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ],
+                // 4. DM ile Gönder
+                TextButton.icon(
+                  onPressed: widget.onOpenChat,
+                  icon: Icon(
+                    Icons.send_rounded,
+                    color: AppColors.secondaryText,
+                    size: 17,
+                  ),
+                  label: Text(
+                    'Gönder',
+                    style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
 
           // Yorum Önizleme Listesi
@@ -628,7 +964,7 @@ class _FeedViewState extends State<FeedView> {
                             ),
                             TextSpan(
                               text: comment,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 color: AppColors.secondaryText,
                                 fontSize: 13,
                               ),
@@ -645,7 +981,7 @@ class _FeedViewState extends State<FeedView> {
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           'Tüm yorumları gör (${post.comments.length})...',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: AppColors.lightNeonPurple,
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
@@ -680,7 +1016,7 @@ class _FeedViewState extends State<FeedView> {
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.of(ctx).size.height * 0.65,
                 ),
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: AppColors.surfaceColor,
                   borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
                 ),
@@ -712,7 +1048,7 @@ class _FeedViewState extends State<FeedView> {
                     // Yorum Listesi
                     Expanded(
                       child: post.comments.isEmpty
-                          ? const Center(
+                          ? Center(
                               child: Text(
                                 'Henüz yorum yapılmadı.\nİlk yorumu sen yaz!',
                                 textAlign: TextAlign.center,
@@ -746,7 +1082,7 @@ class _FeedViewState extends State<FeedView> {
                                           ),
                                           child: Text(
                                             post.comments[i],
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               color: AppColors.primaryText,
                                               fontSize: 13.5,
                                             ),
@@ -762,7 +1098,7 @@ class _FeedViewState extends State<FeedView> {
                     // Yorum Yazma Çubuğu
                     Container(
                       padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-                      decoration: const BoxDecoration(
+                      decoration: BoxDecoration(
                         color: AppColors.backgroundColor,
                         border: Border(top: BorderSide(color: Colors.white10)),
                       ),
@@ -772,7 +1108,7 @@ class _FeedViewState extends State<FeedView> {
                             child: TextField(
                               controller: commentCtrl,
                               style: const TextStyle(color: Colors.white, fontSize: 14),
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 hintText: 'Bir yorum yaz...',
                                 hintStyle: TextStyle(color: AppColors.hintText, fontSize: 13.5),
                                 border: InputBorder.none,
@@ -781,7 +1117,7 @@ class _FeedViewState extends State<FeedView> {
                             ),
                           ),
                           IconButton(
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.send_rounded,
                               color: AppColors.lightNeonPurple,
                               size: 22,
@@ -822,5 +1158,158 @@ class _FeedViewState extends State<FeedView> {
     } else {
       return '${dt.day}.${dt.month}.${dt.year}';
     }
+  }
+
+  Widget _buildVideoPlayerCard(String videoUrl) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      height: 220,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A0F1A),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF00E5FF).withOpacity(0.5), width: 1.2),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF00E5FF).withOpacity(0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(15),
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      const Color(0xFF05101E),
+                      const Color(0xFF0A2239).withOpacity(0.8),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: Center(
+                  child: Icon(
+                    Icons.videocam_rounded,
+                    size: 64,
+                    color: const Color(0xFF00E5FF).withOpacity(0.15),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF00E5FF), Color(0xFF7C3AED)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF00E5FF).withOpacity(0.5),
+                    blurRadius: 16,
+                  ),
+                ],
+              ),
+              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 36),
+            ),
+          ),
+          Positioned(
+            top: 12,
+            left: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.7),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.hd_rounded, color: Color(0xFF00E5FF), size: 14),
+                  SizedBox(width: 4),
+                  Text(
+                    'GHOST VIDEO',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.8,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.7),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                '0:45',
+                style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(15)),
+                gradient: LinearGradient(
+                  colors: [Colors.transparent, Colors.black.withOpacity(0.85)],
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    videoUrl.split('/').last,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: const LinearProgressIndicator(
+                      value: 0.35,
+                      minHeight: 3,
+                      backgroundColor: Colors.white24,
+                      valueColor: AlwaysStoppedAnimation(Color(0xFF00E5FF)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

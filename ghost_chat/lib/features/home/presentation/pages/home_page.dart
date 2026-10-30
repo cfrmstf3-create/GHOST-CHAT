@@ -5,16 +5,17 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import 'feed_view.dart';
 import '../../../chat/presentation/pages/call_screen.dart';
 import '../../../chat/presentation/pages/desktop_chat_view.dart';
 import '../../../chat/presentation/pages/mobile_chat_view.dart';
 import '../../../servers/presentation/pages/servers_view.dart';
-import 'search_view.dart';
 import 'notifications_view.dart';
 import 'profile_view.dart';
 import 'settings_view.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -26,6 +27,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int _selectedIndex = 0;
   StreamSubscription? _incomingCallSub;
+  StreamSubscription? _signalingIncomingCallSub;
   String? _activeIncomingCallId;
 
   @override
@@ -41,11 +43,14 @@ class _HomePageState extends State<HomePage> {
 
   void _startIncomingCallListener() {
     _incomingCallSub?.cancel();
+    _signalingIncomingCallSub?.cancel();
     final user = AppDataService.instance.currentUser;
     if (user.uid.isEmpty) return;
 
-    final stream = FirestoreService.listenToIncomingCallsStream(user.uid);
-    _incomingCallSub = stream.listen((callData) {
+    // Sinyal servisini başlat (LAN UDP + MQTT)
+    CallSignalingService.instance.init(user.uid, username: user.username);
+
+    void handleIncoming(Map<String, dynamic>? callData) {
       if (!mounted) return;
       if (callData == null) {
         _activeIncomingCallId = null;
@@ -89,17 +94,24 @@ class _HomePageState extends State<HomePage> {
           _activeIncomingCallId = null;
         });
       }
-    });
+    }
+
+    _incomingCallSub = FirestoreService.listenToIncomingCallsStream(user.uid).listen(handleIncoming);
+    _signalingIncomingCallSub = CallSignalingService.instance.incomingCallsStream.listen(handleIncoming);
   }
 
   @override
   void dispose() {
     AppDataService.instance.removeListener(_onAppDataChanged);
     _incomingCallSub?.cancel();
+    _signalingIncomingCallSub?.cancel();
     super.dispose();
   }
 
   void _navigateToIndex(int index) {
+    if (index == 3) {
+      AppDataService.instance.markAllNotificationsAsRead();
+    }
     setState(() => _selectedIndex = index);
   }
 
@@ -123,7 +135,6 @@ class _HomePageState extends State<HomePage> {
                 FeedView(onOpenChat: () => _navigateToIndex(1)),
                 const DesktopChatView(),
                 const ServersView(),
-                SearchView(onOpenChat: () => _navigateToIndex(1)),
                 const NotificationsView(),
                 const ProfileView(),
                 const SettingsView(),
@@ -145,10 +156,9 @@ class _HomePageState extends State<HomePage> {
               );
             }
 
-            // ── MOBİL ARAYÜZ (Modern 5 Sekmeli Instagram/Discord Stili) ──
+            // ── MOBİL ARAYÜZ (4 Sekmeli Akış / Sohbet / Sunucular / Profil) ──
             final List<Widget> mobilePages = [
-              FeedView(onOpenChat: () => _navigateToIndex(2)),
-              SearchView(onOpenChat: () => _navigateToIndex(2)),
+              FeedView(onOpenChat: () => _navigateToIndex(1)),
               const MobileChatView(),
               const ServersView(),
               const ProfileView(),
@@ -158,7 +168,7 @@ class _HomePageState extends State<HomePage> {
 
             return Scaffold(
               backgroundColor: AppColors.backgroundColor,
-              appBar: mobileIndex == 2 // Sohbet sayfasının kendi özel başlığı var
+              appBar: mobileIndex == 1 // Sohbet sayfasının kendi özel başlığı var
                   ? null
                   : AppBar(
                       backgroundColor: AppColors.surfaceColor,
@@ -229,15 +239,10 @@ class _HomePageState extends State<HomePage> {
                   unselectedFontSize: 11,
                   elevation: 0,
                   items: [
-                    const BottomNavigationBarItem(
+                    BottomNavigationBarItem(
                       icon: Icon(Icons.home_rounded),
                       activeIcon: Icon(Icons.home_rounded, color: AppColors.primaryNeonPurple),
                       label: 'Akış',
-                    ),
-                    const BottomNavigationBarItem(
-                      icon: Icon(Icons.search_rounded),
-                      activeIcon: Icon(Icons.search_rounded, color: AppColors.primaryNeonPurple),
-                      label: 'Keşfet',
                     ),
                     BottomNavigationBarItem(
                       icon: Badge(
@@ -250,16 +255,16 @@ class _HomePageState extends State<HomePage> {
                         isLabelVisible: unreadChatCount > 0,
                         label: Text('$unreadChatCount'),
                         backgroundColor: AppColors.primaryNeonPurple,
-                        child: const Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
+                        child: Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
                       ),
                       label: 'Sohbet',
                     ),
-                    const BottomNavigationBarItem(
-                      icon: Icon(Icons.dns_rounded),
+                    BottomNavigationBarItem(
+                      icon: const Icon(Icons.dns_rounded),
                       activeIcon: Icon(Icons.dns_rounded, color: AppColors.primaryNeonPurple),
                       label: 'Sunucular',
                     ),
-                    const BottomNavigationBarItem(
+                    BottomNavigationBarItem(
                       icon: Icon(Icons.person_rounded),
                       activeIcon: Icon(Icons.person_rounded, color: AppColors.primaryNeonPurple),
                       label: 'Profil',
@@ -285,7 +290,7 @@ class _HomePageState extends State<HomePage> {
 
     return Container(
       width: 250,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AppColors.surfaceColor,
         border: Border(
           right: BorderSide(color: AppColors.lightGray, width: 1),
@@ -323,18 +328,11 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 2),
                     Row(
                       children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: const BoxDecoration(
-                            color: AppColors.onlineIndicator,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
+                        Icon(Icons.circle, size: 6, color: AppColors.onlineIndicator),
+                        SizedBox(width: 5),
                         Text(
-                          '$osName GUI',
-                          style: const TextStyle(
+                          'Desktop',
+                          style: TextStyle(
                             color: AppColors.hintText,
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
@@ -347,7 +345,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
-          const Divider(color: AppColors.lightGray, height: 1),
+          Divider(color: AppColors.lightGray, height: 1),
           const SizedBox(height: 12),
 
           // Nav Items
@@ -372,24 +370,28 @@ class _HomePageState extends State<HomePage> {
                 ),
                 _buildNavItem(
                   index: 3,
-                  icon: Icons.search_rounded,
-                  label: 'Keşfet & Arama',
-                ),
-                _buildNavItem(
-                  index: 4,
                   icon: Icons.notifications_rounded,
                   label: 'Bildirimler',
                   badgeCount: unreadNotifs,
                 ),
                 _buildNavItem(
-                  index: 5,
+                  index: 4,
                   icon: Icons.person_rounded,
                   label: 'Profilim',
                 ),
                 _buildNavItem(
-                  index: 6,
+                  index: 5,
                   icon: Icons.settings_rounded,
                   label: 'Ayarlar',
+                ),
+                Divider(color: AppColors.lightGray.withOpacity(0.4), height: 24),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.admin_panel_settings_rounded, color: Colors.amberAccent, size: 20),
+                  title: const Text('Yönetici Paneli', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  hoverColor: Colors.amberAccent.withOpacity(0.15),
+                  onTap: () => AdminPanelView.openWithAuth(context),
                 ),
               ],
             ),
@@ -435,7 +437,7 @@ class _HomePageState extends State<HomePage> {
                       Text(
                         '@${data.currentUser.username}',
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: AppColors.hintText,
                           fontSize: 11,
                         ),

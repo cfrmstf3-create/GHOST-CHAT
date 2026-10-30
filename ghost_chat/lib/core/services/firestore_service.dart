@@ -1517,27 +1517,27 @@ class FirestoreService {
           }
         }, onError: (_) {});
       } catch (_) {}
-    }
-
-    // REST veya Native yedeği: 400ms aralıklarla çağrı durumunu kontrol eder
-    String lastStatus = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) async {
-      if (controller.isClosed) {
-        pollTimer?.cancel();
-        return;
-      }
-      try {
-        final doc = await FirestoreRest.getDoc(_callsCollection, callId);
-        if (controller.isClosed) return;
-        if (doc != null) {
-          final status = doc['status']?.toString() ?? '';
-          if (status != lastStatus || doc.containsKey('answer') || doc.containsKey('acceptedAt')) {
-            lastStatus = status;
-            controller.add(doc);
-          }
+    } else {
+      // REST: 1.5 sn aralıklarla çağrı durumunu kontrol eder
+      String lastStatus = '';
+      pollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) async {
+        if (controller.isClosed) {
+          pollTimer?.cancel();
+          return;
         }
-      } catch (_) {}
-    });
+        try {
+          final doc = await FirestoreRest.getDoc(_callsCollection, callId);
+          if (controller.isClosed) return;
+          if (doc != null) {
+            final status = doc['status']?.toString() ?? '';
+            if (status != lastStatus || doc.containsKey('answer') || doc.containsKey('acceptedAt')) {
+              lastStatus = status;
+              controller.add(doc);
+            }
+          }
+        } catch (_) {}
+      });
+    }
 
     controller.onCancel = () {
       nativeSub?.cancel();
@@ -1592,50 +1592,50 @@ class FirestoreService {
           controller.add(null);
         }, onError: (_) {});
       } catch (_) {}
-    }
+    } else {
+      // REST Polling: Yalnızca yerel SDK yoksa 2.5 sn aralıklarla sorgular
+      String lastRingingCallId = '';
+      pollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
+        if (controller.isClosed) {
+          pollTimer?.cancel();
+          return;
+        }
+        try {
+          final docs = await FirestoreRest.query(_callsCollection, where: [
+            ['receiverUid', '==', receiverUid],
+            ['status', '==', 'ringing'],
+          ]);
+          if (controller.isClosed) return;
+          if (docs.isNotEmpty) {
+            final now = DateTime.now().millisecondsSinceEpoch;
+            final validDocs = docs.where((d) {
+              final ts = d['timestamp'] as num? ?? 0;
+              return ts == 0 || (now - ts) < 60000;
+            }).toList();
 
-    // REST Polling: 600ms aralıklarla aranan kişiye gelen 'ringing' çağrıları sorgular
-    String lastRingingCallId = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
-      if (controller.isClosed) {
-        pollTimer?.cancel();
-        return;
-      }
-      try {
-        final docs = await FirestoreRest.query(_callsCollection, where: [
-          ['receiverUid', '==', receiverUid],
-          ['status', '==', 'ringing'],
-        ]);
-        if (controller.isClosed) return;
-        if (docs.isNotEmpty) {
-          final now = DateTime.now().millisecondsSinceEpoch;
-          final validDocs = docs.where((d) {
-            final ts = d['timestamp'] as num? ?? 0;
-            return ts == 0 || (now - ts) < 60000;
-          }).toList();
-
-          if (validDocs.isNotEmpty) {
-            validDocs.sort((a, b) {
-              final ta = a['timestamp'] as num? ?? 0;
-              final tb = b['timestamp'] as num? ?? 0;
-              return tb.compareTo(ta);
-            });
-            final first = Map<String, dynamic>.from(validDocs.first);
-            final cid = first['callId']?.toString() ?? first['_docId']?.toString() ?? '';
-            first['callId'] = cid;
-            if (cid != lastRingingCallId) {
-              lastRingingCallId = cid;
-              controller.add(first);
+            if (validDocs.isNotEmpty) {
+              validDocs.sort((a, b) {
+                final ta = a['timestamp'] as num? ?? 0;
+                final tb = b['timestamp'] as num? ?? 0;
+                return tb.compareTo(ta);
+              });
+              final first = Map<String, dynamic>.from(validDocs.first);
+              final cid = first['callId']?.toString() ?? first['_docId']?.toString() ?? '';
+              first['callId'] = cid;
+              if (cid != lastRingingCallId) {
+                lastRingingCallId = cid;
+                controller.add(first);
+              }
+              return;
             }
-            return;
           }
-        }
-        if (lastRingingCallId.isNotEmpty) {
-          lastRingingCallId = '';
-          controller.add(null);
-        }
-      } catch (_) {}
-    });
+          if (lastRingingCallId.isNotEmpty) {
+            lastRingingCallId = '';
+            controller.add(null);
+          }
+        } catch (_) {}
+      });
+    }
 
     controller.onCancel = () {
       nativeSub?.cancel();
@@ -1838,9 +1838,31 @@ class FirestoreService {
       } catch (e) {
         debugPrint('Firestore native writeCallSignal error: $e');
       }
+    } else {
+      // 2. Firestore REST fallback (Linux ve masaüstü - yalnızca native yoksa)
+      try {
+        if (path.contains('IceCandidates')) {
+          final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
+          final List existing = List.from(currentDoc[path] ?? []);
+          existing.add(data);
+          await FirestoreRest.setDoc(
+            _callsCollection,
+            callId,
+            {path: existing},
+            merge: true,
+          );
+        } else {
+          await FirestoreRest.setDoc(
+            _callsCollection,
+            callId,
+            {path: data},
+            merge: true,
+          );
+        }
+      } catch (_) {}
     }
 
-    // 2. Realtime Database (varsa)
+    // 3. Realtime Database (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
@@ -1852,28 +1874,6 @@ class FirestoreService {
         }
       } catch (_) {}
     }
-
-    // 3. Firestore REST fallback (Linux ve masaüstü)
-    try {
-      if (path.contains('IceCandidates')) {
-        final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
-        final List existing = List.from(currentDoc[path] ?? []);
-        existing.add(data);
-        await FirestoreRest.setDoc(
-          _callsCollection,
-          callId,
-          {path: existing},
-          merge: true,
-        );
-      } else {
-        await FirestoreRest.setDoc(
-          _callsCollection,
-          callId,
-          {path: data},
-          merge: true,
-        );
-      }
-    } catch (_) {}
   }
 
   /// Listen to call signaling data (offer/answer)
@@ -1899,9 +1899,29 @@ class FirestoreService {
           debugPrint('Native listenToCallSignal error: $e');
         });
       } catch (_) {}
+    } else {
+      // 2. Periyodik Firestore REST polling (Linux / masaüstü - yalnızca native yoksa)
+      String lastSignalSig = '';
+      pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
+        if (controller.isClosed) {
+          pollTimer?.cancel();
+          return;
+        }
+        try {
+          final doc = await FirestoreRest.getDoc(_callsCollection, callId);
+          if (doc != null && doc.containsKey(path) && doc[path] != null) {
+            final val = Map<String, dynamic>.from(doc[path] as Map);
+            final sig = val.toString();
+            if (sig != lastSignalSig) {
+              lastSignalSig = sig;
+              if (!controller.isClosed) controller.add(val);
+            }
+          }
+        } catch (_) {}
+      });
     }
 
-    // 2. RTDB (varsa)
+    // 3. RTDB (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
@@ -1912,26 +1932,6 @@ class FirestoreService {
         });
       } catch (_) {}
     }
-
-    // 3. Periyodik Firestore REST polling (Linux / masaüstü)
-    String lastSignalSig = '';
-    pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (controller.isClosed) {
-        pollTimer?.cancel();
-        return;
-      }
-      try {
-        final doc = await FirestoreRest.getDoc(_callsCollection, callId);
-        if (doc != null && doc.containsKey(path) && doc[path] != null) {
-          final val = Map<String, dynamic>.from(doc[path] as Map);
-          final sig = val.toString();
-          if (sig != lastSignalSig) {
-            lastSignalSig = sig;
-            if (!controller.isClosed) controller.add(val);
-          }
-        }
-      } catch (_) {}
-    });
 
     controller.onCancel = () {
       nativeSub?.cancel();
@@ -1974,9 +1974,33 @@ class FirestoreService {
           debugPrint('Native listenToIceCandidates error: $e');
         });
       } catch (_) {}
+    } else {
+      // 2. Periyodik Firestore REST polling (Linux / masaüstü - yalnızca native yoksa)
+      pollTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
+        if (controller.isClosed) {
+          pollTimer?.cancel();
+          return;
+        }
+        try {
+          final doc = await FirestoreRest.getDoc(_callsCollection, callId);
+          if (doc != null && doc.containsKey(path) && doc[path] is List) {
+            final list = doc[path] as List;
+            for (final item in list) {
+              if (item is Map) {
+                final val = Map<String, dynamic>.from(item);
+                final key = '${val['candidate']}_${val['sdpMLineIndex']}';
+                if (!seenCandidates.contains(key)) {
+                  seenCandidates.add(key);
+                  if (!controller.isClosed) controller.add(val);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      });
     }
 
-    // 2. RTDB (varsa)
+    // 3. RTDB (varsa)
     final rtdb = _rtdb;
     if (rtdb != null) {
       try {
@@ -1992,30 +2016,6 @@ class FirestoreService {
         });
       } catch (_) {}
     }
-
-    // 3. Periyodik Firestore REST polling (Linux / masaüstü)
-    pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      if (controller.isClosed) {
-        pollTimer?.cancel();
-        return;
-      }
-      try {
-        final doc = await FirestoreRest.getDoc(_callsCollection, callId);
-        if (doc != null && doc.containsKey(path) && doc[path] is List) {
-          final list = doc[path] as List;
-          for (final item in list) {
-            if (item is Map) {
-              final val = Map<String, dynamic>.from(item);
-              final key = '${val['candidate']}_${val['sdpMLineIndex']}';
-              if (!seenCandidates.contains(key)) {
-                seenCandidates.add(key);
-                if (!controller.isClosed) controller.add(val);
-              }
-            }
-          }
-        }
-      } catch (_) {}
-    });
 
     controller.onCancel = () {
       nativeSub?.cancel();

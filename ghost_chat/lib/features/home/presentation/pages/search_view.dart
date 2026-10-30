@@ -74,7 +74,7 @@ class _SearchViewState extends State<SearchView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Header
-                const Text(
+                Text(
                   'Keşfet & Arama',
                   style: TextStyle(
                     fontSize: 26,
@@ -83,7 +83,7 @@ class _SearchViewState extends State<SearchView> {
                   ),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Gönderilerde, etiketlerde veya kullanıcı adlarında arama yapın',
                   style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
                 ),
@@ -96,14 +96,14 @@ class _SearchViewState extends State<SearchView> {
                   style: const TextStyle(color: Colors.white),
                   decoration: InputDecoration(
                     hintText: 'Gönderi, #etiket veya kişi ara...',
-                    hintStyle: const TextStyle(color: AppColors.hintText),
-                    prefixIcon: const Icon(Icons.search,
+                    hintStyle: TextStyle(color: AppColors.hintText),
+                    prefixIcon: Icon(Icons.search,
                         color: AppColors.lightNeonPurple),
                     filled: true,
                     fillColor: AppColors.surfaceColor,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
+                      borderSide: BorderSide(
                           color: AppColors.primaryNeonPurple, width: 1),
                     ),
                   ),
@@ -111,7 +111,7 @@ class _SearchViewState extends State<SearchView> {
                 const SizedBox(height: 20),
 
                 // Trending Tags
-                const Text(
+                Text(
                   '🔥 Popüler Etiketler',
                   style: TextStyle(
                     fontSize: 16,
@@ -126,11 +126,11 @@ class _SearchViewState extends State<SearchView> {
                   children: _trendingTags.map((tag) {
                     return ActionChip(
                       label: Text(tag,
-                          style: const TextStyle(
+                          style: TextStyle(
                               color: AppColors.lightNeonPurple,
                               fontWeight: FontWeight.w600)),
                       backgroundColor: AppColors.surfaceColor,
-                      side: const BorderSide(
+                      side: BorderSide(
                           color: AppColors.lightGray, width: 1),
                       onPressed: () {
                         _searchController.text = tag;
@@ -161,7 +161,7 @@ class _SearchViewState extends State<SearchView> {
                               query.isNotEmpty
                                   ? '👥 Kullanıcılar (${_matchedUsers.length})'
                                   : '✨ Tanıyor Olabileceğin Kişiler',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
                                 color: AppColors.primaryText,
@@ -169,7 +169,7 @@ class _SearchViewState extends State<SearchView> {
                             ),
                             if (_searchingUsers) ...[
                               const SizedBox(width: 10),
-                              const SizedBox(
+                              SizedBox(
                                 width: 14,
                                 height: 14,
                                 child: CircularProgressIndicator(
@@ -191,7 +191,7 @@ class _SearchViewState extends State<SearchView> {
                               color: AppColors.surfaceColor,
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: const Text(
+                            child: Text(
                               'Eşleşen kullanıcı bulunamadı.',
                               style: TextStyle(color: AppColors.hintText, fontSize: 13),
                             ),
@@ -210,7 +210,7 @@ class _SearchViewState extends State<SearchView> {
                               physics: const NeverScrollableScrollPhysics(),
                               itemCount: displayUsers.length,
                               separatorBuilder: (_, __) =>
-                                  const Divider(color: AppColors.lightGray, height: 1),
+                                  Divider(color: AppColors.lightGray, height: 1),
                               itemBuilder: (context, i) {
                                 final u = displayUsers[i];
                                 return ListTile(
@@ -233,7 +233,7 @@ class _SearchViewState extends State<SearchView> {
                                   ),
                                   subtitle: Text(
                                     '@${u.username}',
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         color: AppColors.hintText, fontSize: 12),
                                   ),
                                   trailing: Row(
@@ -286,7 +286,7 @@ class _SearchViewState extends State<SearchView> {
                                           data.addContact(u);
                                           widget.onOpenChat();
                                         },
-                                        icon: const Icon(Icons.chat_bubble_rounded, size: 18, color: AppColors.lightNeonPurple),
+                                        icon: Icon(Icons.chat_bubble_rounded, size: 18, color: AppColors.lightNeonPurple),
                                         tooltip: 'Mesaj',
                                       ),
                                     ],
@@ -305,7 +305,7 @@ class _SearchViewState extends State<SearchView> {
                   query.isEmpty
                       ? 'Tüm Gönderiler'
                       : 'Gönderi Sonuçları (${filteredPosts.length})',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                     color: AppColors.primaryText,
@@ -321,7 +321,7 @@ class _SearchViewState extends State<SearchView> {
                       color: AppColors.surfaceColor,
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         'Aramanızla eşleşen bir sonuç bulunamadı.',
                         style: TextStyle(color: AppColors.hintText),
@@ -371,14 +371,14 @@ class _SearchViewState extends State<SearchView> {
                                 const SizedBox(width: 6),
                                 Text(
                                   '@${p.authorUsername}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                       color: AppColors.hintText, fontSize: 12),
                                 ),
                                 const Spacer(),
                                 if (p.tag != null)
                                   Text(
                                     p.tag!,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       color: AppColors.lightNeonPurple,
                                       fontWeight: FontWeight.w600,
                                       fontSize: 12,

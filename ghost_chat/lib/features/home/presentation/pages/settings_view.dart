@@ -6,7 +6,11 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/desktop_notification_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
+import '../../../../core/services/ghost_guard_service.dart';
 import '../../../auth/presentation/pages/login_page.dart';
+import '../../../../core/widgets/ghost_donation_dialog.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
+import 'intro_view.dart';
 
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key});
@@ -68,7 +72,7 @@ class _SettingsViewState extends State<SettingsView> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('✅ Profil başarıyla güncellendi!'),
             backgroundColor: AppColors.primaryNeonPurple,
           ),
@@ -124,7 +128,7 @@ class _SettingsViewState extends State<SettingsView> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             content: Text('🔐 Şifre başarıyla değiştirildi!'),
             backgroundColor: AppColors.primaryNeonPurple,
           ),
@@ -167,7 +171,7 @@ class _SettingsViewState extends State<SettingsView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'Ayarlar',
                   style: TextStyle(
                     fontSize: 26,
@@ -176,7 +180,7 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Hesap yönetimi, masaüstü görünümü ve sistem seçenekleri',
                   style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
                 ),
@@ -222,7 +226,7 @@ class _SettingsViewState extends State<SettingsView> {
                             ),
                             Text(
                               '@${user.username} · ${user.email}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                   color: AppColors.hintText, fontSize: 12),
                             ),
                             if (user.bio.isNotEmpty) ...[
@@ -231,7 +235,7 @@ class _SettingsViewState extends State<SettingsView> {
                                 user.bio,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                     color: AppColors.secondaryText,
                                     fontSize: 12),
                               ),
@@ -245,7 +249,7 @@ class _SettingsViewState extends State<SettingsView> {
                         label: const Text('Hesap Değiştir'),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.lightNeonPurple,
-                          side: const BorderSide(
+                          side: BorderSide(
                               color: AppColors.primaryNeonPurple),
                         ),
                       ),
@@ -332,7 +336,7 @@ class _SettingsViewState extends State<SettingsView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Şifrenizi değiştirmek için mevcut şifrenizi girin.',
                         style: TextStyle(
                             color: AppColors.secondaryText, fontSize: 12),
@@ -391,32 +395,51 @@ class _SettingsViewState extends State<SettingsView> {
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     color: AppColors.surfaceColor,
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white.withOpacity(0.06)),
                   ),
                   child: Column(
                     children: [
                       _buildThemeOption(
                         context,
-                        title: 'Hayalet Moru (Varsayılan Neon)',
-                        subtitle: 'Karanlık mor ve eflatun ışıltılı tema',
+                        title: 'Gündüz (Açık) Modu ☀️',
+                        subtitle: 'Aydınlık, ferah ve yüksek kontrastlı modern arayüz',
+                        color: Colors.amberAccent,
+                        selected: data.selectedTheme == 'Gündüz Modu',
+                        onSelect: () => data.updateTheme('Gündüz Modu'),
+                      ),
+                      Divider(color: AppColors.lightGray, height: 16),
+                      _buildThemeOption(
+                        context,
+                        title: 'Hayalet Moru (Varsayılan Neon) 🌙',
+                        subtitle: 'Karanlık mor ve eflatun ışıltılı neon tema',
                         color: AppColors.primaryNeonPurple,
                         selected: data.selectedTheme == 'Neon Mor',
                         onSelect: () => data.updateTheme('Neon Mor'),
                       ),
-                      const Divider(color: AppColors.lightGray, height: 16),
+                      Divider(color: AppColors.lightGray, height: 16),
                       _buildThemeOption(
                         context,
-                        title: 'Siber Mavi',
-                        subtitle: 'Tron tarzı siber mavi vurgular',
+                        title: 'AMOLED Saf Siyah 🖤',
+                        subtitle: 'OLED ekranlar için sıfır güç tüketen derin siyah',
+                        color: Colors.deepPurpleAccent,
+                        selected: data.selectedTheme == 'AMOLED',
+                        onSelect: () => data.updateTheme('AMOLED'),
+                      ),
+                      Divider(color: AppColors.lightGray, height: 16),
+                      _buildThemeOption(
+                        context,
+                        title: 'Siber Mavi 🌐',
+                        subtitle: 'Tron tarzı siber mavi ve turkuaz vurgular',
                         color: Colors.cyanAccent,
                         selected: data.selectedTheme == 'Siber Mavi',
                         onSelect: () => data.updateTheme('Siber Mavi'),
                       ),
-                      const Divider(color: AppColors.lightGray, height: 16),
+                      Divider(color: AppColors.lightGray, height: 16),
                       _buildThemeOption(
                         context,
-                        title: 'Matrix Zümrüt',
-                        subtitle: 'Karanlık terminal yeşili',
+                        title: 'Matrix Zümrüt 💚',
+                        subtitle: 'Karanlık terminal yeşili ve siber güvenlik estetiği',
                         color: Colors.greenAccent,
                         selected: data.selectedTheme == 'Matrix Zümrüt',
                         onSelect: () => data.updateTheme('Matrix Zümrüt'),
@@ -424,6 +447,14 @@ class _SettingsViewState extends State<SettingsView> {
                     ],
                   ),
                 ),
+                const SizedBox(height: 24),
+
+                // GHOST Guard Siber Güvenlik Kalkanı
+                _buildGhostGuardSection(),
+                const SizedBox(height: 24),
+
+                // Uygulama Tanıtım Turu Kartı
+                _buildIntroTourCard(context),
                 const SizedBox(height: 24),
 
                 // Privacy & Ghost Mode Card
@@ -445,7 +476,7 @@ class _SettingsViewState extends State<SettingsView> {
                               color: Colors.white,
                               fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           'Açık olduğunda diğer kullanıcılara çevrimdışı görünürsün.',
                           style: TextStyle(
                               color: AppColors.secondaryText, fontSize: 12),
@@ -454,7 +485,7 @@ class _SettingsViewState extends State<SettingsView> {
                         value: data.stealthMode,
                         onChanged: (val) => data.toggleStealthMode(val),
                       ),
-                      const Divider(color: AppColors.lightGray, height: 16),
+                      Divider(color: AppColors.lightGray, height: 16),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text(
@@ -463,7 +494,7 @@ class _SettingsViewState extends State<SettingsView> {
                               color: Colors.white,
                               fontWeight: FontWeight.w600),
                         ),
-                        subtitle: const Text(
+                        subtitle: Text(
                           'Yeni mesaj veya etkileşim geldiğinde bildirim al.',
                           style: TextStyle(
                               color: AppColors.secondaryText, fontSize: 12),
@@ -473,14 +504,14 @@ class _SettingsViewState extends State<SettingsView> {
                         onChanged: (val) => data.toggleNotifications(val),
                       ),
                       if (data.desktopNotifications) ...[
-                        const Divider(color: AppColors.lightGray, height: 1),
+                        Divider(color: AppColors.lightGray, height: 1),
                         Padding(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 16, vertical: 10),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
+                              Text(
                                 'Masaüstü Entegrasyon Testi:',
                                 style: TextStyle(
                                     color: AppColors.secondaryText,
@@ -495,7 +526,7 @@ class _SettingsViewState extends State<SettingsView> {
                                   );
                                   if (mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
+                                      SnackBar(
                                         content: Text(
                                             '🔔 Test bildirimi sisteme iletildi!'),
                                         backgroundColor:
@@ -505,16 +536,16 @@ class _SettingsViewState extends State<SettingsView> {
                                     );
                                   }
                                 },
-                                icon: const Icon(
+                                icon: Icon(
                                     Icons.notifications_active_outlined,
                                     size: 16,
                                     color: AppColors.lightNeonPurple),
-                                label: const Text('Test Bildirimi Gönder',
+                                label: Text('Test Bildirimi Gönder',
                                     style: TextStyle(
                                         color: AppColors.lightNeonPurple,
                                         fontSize: 12)),
                                 style: OutlinedButton.styleFrom(
-                                  side: const BorderSide(
+                                  side: BorderSide(
                                       color: AppColors.primaryNeonPurple),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(8),
@@ -530,32 +561,78 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
                 const SizedBox(height: 24),
 
-                // System & Platform Diagnostics Card
-                _buildSectionTitle('💻 Sistem & Platform Bilgisi'),
+                // 🛡️ Süper Yönetici Paneli (Şifreli Sm107138uu)
+                _buildSectionTitle('👑 Sistem Yönetimi'),
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceColor,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                        color: AppColors.primaryNeonPurple
-                            .withOpacity(0.3)),
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.deepPurple.shade900.withOpacity(0.4),
+                        Colors.black54,
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.amberAccent.withOpacity(0.4)),
                   ),
-                  child: Column(
+                  child: Row(
                     children: [
-                      _buildInfoRow('İşletim Sistemi', osName),
-                      const SizedBox(height: 10),
-                      _buildInfoRow('GUI Motoru', 'Flutter Desktop (Impeller GL / DirectX)'),
-                      const SizedBox(height: 10),
-                      _buildInfoRow('Platform Hedefi', 'Linux x86_64 & Windows x64'),
-                      const SizedBox(height: 10),
-                      _buildInfoRow('Uygulama Sürümü', '1.0.0+1 (Ghost Chat Desktop)'),
-                      const SizedBox(height: 10),
-                      _buildInfoRow('Firebase Durumu', '🔥 ghost-chat-ae9f9 Bağlı'),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.amberAccent.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.admin_panel_settings_rounded, color: Colors.amberAccent, size: 28),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Text(
+                                  'Süper Yönetici Paneli',
+                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                                ),
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: Colors.redAccent.withOpacity(0.2),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: Colors.redAccent.withOpacity(0.5)),
+                                  ),
+                                  child: const Text('ŞİFRELİ', style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Kullanıcı banlama/açma, mavi tik ve rozet verme yetkileri.',
+                              style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton.icon(
+                        onPressed: () => AdminPanelView.openWithAuth(context),
+                        icon: const Icon(Icons.key_rounded, size: 16),
+                        label: const Text('Giriş Yap'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.amber.shade700,
+                          foregroundColor: Colors.black,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
                     ],
                   ),
                 ),
+                const SizedBox(height: 24),
+                const GhostDonationCard(),
                 const SizedBox(height: 24),
 
                 // Logout Button
@@ -601,13 +678,13 @@ class _SettingsViewState extends State<SettingsView> {
     return TextField(
       controller: controller,
       maxLines: maxLines,
-      style: const TextStyle(color: AppColors.primaryText),
+      style: TextStyle(color: AppColors.primaryText),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
         prefixIcon: Icon(icon, color: AppColors.hintText, size: 20),
-        labelStyle: const TextStyle(color: AppColors.secondaryText),
-        hintStyle: const TextStyle(color: AppColors.hintText),
+        labelStyle: TextStyle(color: AppColors.secondaryText),
+        hintStyle: TextStyle(color: AppColors.hintText),
         filled: true,
         fillColor: AppColors.darkGray,
         border: OutlineInputBorder(
@@ -616,7 +693,7 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: AppColors.primaryNeonPurple),
+          borderSide: BorderSide(color: AppColors.primaryNeonPurple),
         ),
       ),
     );
@@ -631,10 +708,10 @@ class _SettingsViewState extends State<SettingsView> {
     return TextField(
       controller: controller,
       obscureText: obscure,
-      style: const TextStyle(color: AppColors.primaryText),
+      style: TextStyle(color: AppColors.primaryText),
       decoration: InputDecoration(
         labelText: label,
-        prefixIcon: const Icon(Icons.lock_outline, color: AppColors.hintText, size: 20),
+        prefixIcon: Icon(Icons.lock_outline, color: AppColors.hintText, size: 20),
         suffixIcon: IconButton(
           icon: Icon(
             obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
@@ -643,7 +720,7 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           onPressed: onToggle,
         ),
-        labelStyle: const TextStyle(color: AppColors.secondaryText),
+        labelStyle: TextStyle(color: AppColors.secondaryText),
         filled: true,
         fillColor: AppColors.darkGray,
         border: OutlineInputBorder(
@@ -652,7 +729,7 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: const BorderSide(color: AppColors.primaryNeonPurple),
+          borderSide: BorderSide(color: AppColors.primaryNeonPurple),
         ),
       ),
     );
@@ -661,7 +738,7 @@ class _SettingsViewState extends State<SettingsView> {
   Widget _buildSectionTitle(String title) {
     return Text(
       title,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: 16,
         fontWeight: FontWeight.bold,
         color: AppColors.primaryText,
@@ -708,17 +785,352 @@ class _SettingsViewState extends State<SettingsView> {
                   ),
                   Text(
                     subtitle,
-                    style: const TextStyle(
+                    style: TextStyle(
                         color: AppColors.secondaryText, fontSize: 12),
                   ),
                 ],
               ),
             ),
             if (selected)
-              const Icon(Icons.check_circle,
+              Icon(Icons.check_circle,
                   color: AppColors.lightNeonPurple, size: 22),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildGhostGuardSection() {
+    return AnimatedBuilder(
+      animation: GhostGuardService.instance,
+      builder: (context, _) {
+        final guard = GhostGuardService.instance;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildSectionTitle('🛡️ GHOST Guard™ Siber Güvenlik Kalkanı'),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F172A).withOpacity(0.9),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: guard.isShieldActive
+                      ? const Color(0xFF10B981).withOpacity(0.6)
+                      : Colors.redAccent.withOpacity(0.5),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: guard.isShieldActive
+                        ? const Color(0xFF10B981).withOpacity(0.15)
+                        : Colors.redAccent.withOpacity(0.15),
+                    blurRadius: 18,
+                    spreadRadius: 2,
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Üst Kalkan Durumu
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: guard.isShieldActive
+                              ? const Color(0xFF10B981).withOpacity(0.2)
+                              : Colors.redAccent.withOpacity(0.2),
+                        ),
+                        child: Icon(
+                          guard.isShieldActive
+                              ? Icons.shield_rounded
+                              : Icons.gpp_bad_rounded,
+                          color: guard.isShieldActive
+                              ? const Color(0xFF10B981)
+                              : Colors.redAccent,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              guard.isShieldActive
+                                  ? 'GHOST GUARD AKTİF 🛡️'
+                                  : 'KALKAN DEVRE DIŞI ⚠️',
+                              style: TextStyle(
+                                color: guard.isShieldActive
+                                    ? const Color(0xFF10B981)
+                                    : Colors.redAccent,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 15,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                            Text(
+                              'DDoS, Oltalama & Müstehcenlik Koruması',
+                              style: TextStyle(
+                                  color: AppColors.secondaryText, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: guard.isShieldActive,
+                        activeColor: const Color(0xFF10B981),
+                        onChanged: (val) => guard.toggleShield(val),
+                      ),
+                    ],
+                  ),
+                  Divider(color: AppColors.lightGray, height: 24),
+
+                  // Canlı İstatistik Rozetleri
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black26,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white10),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                '${guard.blockedLinksCount}',
+                                style: const TextStyle(
+                                    color: Colors.amberAccent,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text('Zararlı Link',
+                                  style: TextStyle(color: Colors.white70, fontSize: 10)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black26,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white10),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                '${guard.mitigatedFloodsCount}',
+                                style: const TextStyle(
+                                    color: Color(0xFF10B981),
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text('DDoS / Flood',
+                                  style: TextStyle(color: Colors.white70, fontSize: 10)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black26,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.white10),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                '${guard.totalScannedCount}',
+                                style: const TextStyle(
+                                    color: Colors.cyanAccent,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text('Taranan',
+                                  style: TextStyle(color: Colors.white70, fontSize: 10)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // Kalkan Anahtarları
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Oltalama (Phishing) & IP Logger Engeli',
+                        style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    subtitle: Text('Grabify, sahte hediye ve truva atı linklerini otomatik tespit edip engeller.',
+                        style: TextStyle(color: AppColors.secondaryText, fontSize: 11)),
+                    activeColor: const Color(0xFF10B981),
+                    value: guard.antiPhishingEnabled,
+                    onChanged: guard.isShieldActive ? (v) => guard.toggleAntiPhishing(v) : null,
+                  ),
+                  const Divider(color: Colors.white10, height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('DDoS & Mesaj Taşkını (Flood) Filtresi',
+                        style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    subtitle: Text('Hızlı spam ve istemci dondurma taşkınlarını mikro-düzeyde filtreler.',
+                        style: TextStyle(color: AppColors.secondaryText, fontSize: 11)),
+                    activeColor: const Color(0xFF10B981),
+                    value: guard.antiFloodEnabled,
+                    onChanged: guard.isShieldActive ? (v) => guard.toggleAntiFlood(v) : null,
+                  ),
+                  const Divider(color: Colors.white10, height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Hassas & Müstehcen Medya Sansürü',
+                        style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    subtitle: Text('Uygunsuz görselleri otomatik bulanıklaştırıp onaya sunar.',
+                        style: TextStyle(color: AppColors.secondaryText, fontSize: 11)),
+                    activeColor: const Color(0xFF10B981),
+                    value: guard.nsfwFilterEnabled,
+                    onChanged: guard.isShieldActive ? (v) => guard.toggleNsfwFilter(v) : null,
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Koruma Düzeyi Seçici
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.black38,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        const Text('Güvenlik Modu: ',
+                            style: TextStyle(color: Colors.white70, fontSize: 12)),
+                        const Spacer(),
+                        SegmentedButton<GuardMode>(
+                          style: SegmentedButton.styleFrom(
+                            selectedBackgroundColor: const Color(0xFF10B981),
+                            selectedForegroundColor: Colors.white,
+                            foregroundColor: Colors.white70,
+                            textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                          segments: const [
+                            ButtonSegment(value: GuardMode.standard, label: Text('Normal')),
+                            ButtonSegment(value: GuardMode.high, label: Text('Yüksek')),
+                            ButtonSegment(value: GuardMode.paranoid, label: Text('Paranoyak')),
+                          ],
+                          selected: {guard.guardMode},
+                          onSelectionChanged: (set) => guard.setGuardMode(set.first),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Uçtan Uca Şifreleme (E2EE) Bilgilendirmesi
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryNeonPurple.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.lock_rounded, color: AppColors.lightNeonPurple, size: 20),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '256-Bit Uçtan Uca Şifreleme Aktif: Tüm özel mesajlarınız, aramalarınız ve medya gönderimleriniz cihazınızda şifrelenir. Ghost sunucuları dahil 3. şahıslar verileri okuyamaz.',
+                            style: TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildIntroTourCard(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.primaryNeonPurple.withOpacity(0.2),
+            const Color(0xFF007CF0).withOpacity(0.2),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.4)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: AppColors.neonGradient,
+            ),
+            child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 24),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Uygulama Tanıtım Turu',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  'Ghost Chat\'in tüm gizlilik ve WebRTC özelliklerini keşfet.',
+                  style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const IntroView()),
+              );
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryNeonPurple,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('İncele', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          ),
+        ],
       ),
     );
   }
@@ -729,7 +1141,7 @@ class _SettingsViewState extends State<SettingsView> {
       children: [
         Text(
           label,
-          style: const TextStyle(color: AppColors.secondaryText, fontSize: 13),
+          style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
         ),
         Text(
           value,
@@ -748,7 +1160,7 @@ class _SettingsViewState extends State<SettingsView> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surfaceColor,
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.switch_account_rounded,
                 color: AppColors.lightNeonPurple),
@@ -762,7 +1174,7 @@ class _SettingsViewState extends State<SettingsView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (data.savedAccounts.isEmpty)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.all(12),
                   child: Text('Kayıtlı başka hesap yok.',
                       style: TextStyle(color: AppColors.hintText)),
@@ -794,10 +1206,10 @@ class _SettingsViewState extends State<SettingsView> {
                       title: Text(account.fullName,
                           style: const TextStyle(color: Colors.white)),
                       subtitle: Text('@${account.username}',
-                          style: const TextStyle(
+                          style: TextStyle(
                               color: AppColors.hintText, fontSize: 12)),
                       trailing: isCurrent
-                          ? const Icon(Icons.check_circle,
+                          ? Icon(Icons.check_circle,
                               color: AppColors.lightNeonPurple)
                           : null,
                       onTap: () {
@@ -815,12 +1227,12 @@ class _SettingsViewState extends State<SettingsView> {
                   );
                 }),
               const SizedBox(height: 12),
-              const Divider(color: AppColors.lightGray),
+              Divider(color: AppColors.lightGray),
               const SizedBox(height: 8),
               ListTile(
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     color: AppColors.darkGray,
                     shape: BoxShape.circle,
                   ),
@@ -842,10 +1254,12 @@ class _SettingsViewState extends State<SettingsView> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Kapat', style: TextStyle(color: AppColors.hintText)),
+            child: Text('Kapat', style: TextStyle(color: AppColors.hintText)),
           ),
         ],
       ),
     );
   }
 }
+
+

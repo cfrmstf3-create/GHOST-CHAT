@@ -147,7 +147,7 @@ class _RegisterPageState extends State<RegisterPage> {
     return Scaffold(
       backgroundColor: AppColors.backgroundColor,
       body: Container(
-        decoration: const BoxDecoration(gradient: AppColors.darkGradient),
+        decoration: BoxDecoration(gradient: AppColors.darkGradient),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -195,7 +195,7 @@ class _RegisterPageState extends State<RegisterPage> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          const Text(
+                          Text(
                             'Karanlık ağa katılmak için bilgilerini doldur',
                             style: TextStyle(
                                 color: AppColors.secondaryText, fontSize: 13),
@@ -340,13 +340,13 @@ class _RegisterPageState extends State<RegisterPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Text(
+                          Text(
                             'Zaten hesabın var mı? ',
                             style: TextStyle(color: AppColors.secondaryText),
                           ),
                           GestureDetector(
                             onTap: () => Navigator.pop(context),
-                            child: const Text(
+                            child: Text(
                               'Giriş Yap',
                               style: TextStyle(
                                 color: AppColors.lightNeonPurple,

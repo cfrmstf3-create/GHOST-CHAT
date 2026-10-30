@@ -36,6 +36,27 @@ class MediaService {
     return null;
   }
 
+  /// Video seçici açar (.mp4, .mkv, .mov, .webm, .avi)
+  static Future<File?> pickVideo() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['mp4', 'mkv', 'mov', 'webm', 'avi'],
+        allowMultiple: false,
+      );
+
+      if (result != null && result.files.isNotEmpty) {
+        final path = result.files.single.path;
+        if (path != null && path.isNotEmpty) {
+          return File(path);
+        }
+      }
+    } catch (e) {
+      debugPrint('MediaService.pickVideo hatası: $e');
+    }
+    return null;
+  }
+
   /// Genel dosya seçici.
   static Future<File?> pickAnyFile() async {
     try {

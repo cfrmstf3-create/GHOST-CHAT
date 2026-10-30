@@ -88,7 +88,7 @@ class _SplashPageState extends State<SplashPage>
       },
       child: Scaffold(
         body: Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             gradient: AppColors.darkGradient,
           ),
           child: Center(
@@ -121,23 +121,12 @@ class _SplashPageState extends State<SplashPage>
                           ),
                         ),
                         
-                        const SizedBox(height: 10),
-                        
-                        // App Description
-                        Text(
-                          'Masaüstü Sosyal Medya & Sohbet (Linux & Windows)',
-                          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                            color: AppColors.secondaryText,
-                            letterSpacing: 1,
-                          ),
-                        ),
-                        
                         const SizedBox(height: 40),
                         
                         // Loading indicator
                         Container(
                           padding: const EdgeInsets.all(20),
-                          child: const CircularProgressIndicator(
+                          child: CircularProgressIndicator(
                             valueColor: AlwaysStoppedAnimation<Color>(
                               AppColors.primaryNeonPurple,
                             ),

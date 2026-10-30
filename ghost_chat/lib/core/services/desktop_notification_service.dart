@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'app_data_service.dart';
+import 'desktop_tray_service.dart';
 
 /// Linux ve Windows Masaüstü için Yerel İşletim Sistemi Bildirim Servisi.
 /// Harici ağır kütüphaneler yerine işletim sisteminin yerleşik bildirim mekanizmalarını
@@ -22,6 +23,10 @@ class DesktopNotificationService {
 
     try {
       if (kIsWeb) return;
+
+      // Özel bildirim sesi ve masaüstü pencere yanıp sönmesi (Flashing)
+      DesktopTrayService.playNotificationSound();
+      DesktopTrayService.flashWindow();
 
       if (Platform.isLinux) {
         await _showLinuxNotification(title, body);

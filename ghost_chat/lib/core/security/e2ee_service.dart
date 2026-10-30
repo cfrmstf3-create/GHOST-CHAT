@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, compute;
 
 import '../services/firestore_service.dart';
 import 'secure_storage_service.dart';
@@ -174,8 +174,7 @@ class E2EEService {
     if (!isReady) return '🔒 Şifreli mesaj';
 
     try {
-      final env = Map<String, dynamic>.from(jsonDecode(
-          utf8.decode(base64Url.decode(payload.substring(prefix.length)))) as Map);
+      final env = await compute(_parseEnvelopeInIsolate, payload.substring(prefix.length));
       final iAmSender = senderUid == _uid;
       final myKeyInEnvelope = iAmSender ? env['s'] : env['r'];
       final otherPub = (iAmSender ? env['r'] : env['s']) as String;
@@ -218,4 +217,11 @@ class E2EEService {
     }
     return buf.toString();
   }
+}
+
+/// Ağır JSON ve Base64 çözme işlemlerini ana UI iş parçacığından ayırıp
+/// arka plan Isolate (iş parçacığı) üzerinde çözer (Lag/Donmayı önler).
+Map<String, dynamic> _parseEnvelopeInIsolate(String rawBase64UrlPayload) {
+  final jsonString = utf8.decode(base64Url.decode(rawBase64UrlPayload));
+  return Map<String, dynamic>.from(jsonDecode(jsonString) as Map);
 }

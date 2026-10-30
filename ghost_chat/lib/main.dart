@@ -5,6 +5,9 @@ import 'core/theme/app_theme.dart';
 import 'core/services/app_data_service.dart';
 import 'features/auth/presentation/pages/splash_page.dart';
 
+import 'core/services/offline_sync_service.dart';
+import 'core/services/global_shortcut_service.dart';
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -16,6 +19,9 @@ void main() async {
   } catch (e) {
     debugPrint('Firebase offline or running local desktop mode: $e');
   }
+
+  // Çevrimdışı kuyruk ve taslak servisini başlat
+  await OfflineSyncService.instance.init();
   
   runApp(const GhostChatApp());
 }
@@ -28,11 +34,17 @@ class GhostChatApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: AppDataService.instance,
       builder: (context, _) {
-        return MaterialApp(
-          title: 'GHOST CHAT',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.darkTheme,
-          home: const SplashPage(),
+        final themeName = AppDataService.instance.selectedTheme;
+        return Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) =>
+              GlobalShortcutService.instance.handleKeyEvent(node, event),
+          child: MaterialApp(
+            title: 'GHOST CHAT',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.getThemeByName(themeName),
+            home: const SplashPage(),
+          ),
         );
       },
     );

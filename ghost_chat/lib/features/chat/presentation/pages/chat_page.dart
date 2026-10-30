@@ -8,6 +8,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
 import 'call_screen.dart';
@@ -27,6 +28,15 @@ class _ChatPageState extends State<ChatPage> {
   bool _isTyping = false;
   File? _selectedImage;
   bool _isUploading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final otherUid = widget.otherUser['uid']?.toString() ?? '';
+    if (otherUid.isNotEmpty) {
+      AppDataService.instance.markMessagesAsRead(otherUid);
+    }
+  }
 
   @override
   void dispose() {
@@ -170,7 +180,7 @@ class _ChatPageState extends State<ChatPage> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.call_rounded, color: AppColors.lightNeonPurple),
+            icon: Icon(Icons.call_rounded, color: AppColors.lightNeonPurple),
             tooltip: 'Sesli Arama',
             onPressed: () {
               final remoteUser = GhostUserModel(
@@ -193,7 +203,7 @@ class _ChatPageState extends State<ChatPage> {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.videocam_rounded, color: AppColors.lightNeonPurple),
+            icon: Icon(Icons.videocam_rounded, color: AppColors.lightNeonPurple),
             tooltip: 'Görüntülü Arama',
             onPressed: () {
               final remoteUser = GhostUserModel(
@@ -214,6 +224,11 @@ class _ChatPageState extends State<ChatPage> {
                 ),
               );
             },
+          ),
+          IconButton(
+            icon: const Icon(Icons.shield_outlined, color: Color(0xFF10B981), size: 22),
+            tooltip: '256-Bit Şifreleme & Kalkan',
+            onPressed: () => _showEncryptionSecurityModal(context),
           ),
           const SizedBox(width: 4),
         ],
@@ -357,14 +372,14 @@ class _ChatPageState extends State<ChatPage> {
                         width: 52, height: 52, fit: BoxFit.cover),
                   ),
                   const SizedBox(width: 12),
-                  const Text('Fotoğraf eklendi',
+                  Text('Fotoğraf eklendi',
                       style: TextStyle(
                           color: AppColors.primaryText,
                           fontSize: 13,
                           fontWeight: FontWeight.w500)),
                   const Spacer(),
                   IconButton(
-                    icon: const Icon(Icons.close, color: AppColors.hintText, size: 20),
+                    icon: Icon(Icons.close, color: AppColors.hintText, size: 20),
                     onPressed: _removeSelectedImage,
                   ),
                 ],
@@ -439,7 +454,7 @@ class _ChatPageState extends State<ChatPage> {
                                 : (iFollow
                                     ? 'Karşı taraf seni geri takip ettiğinde mesajlaşma açılacaktır.'
                                     : 'Instagram usulü mesajlaşabilmek için karşılıklı takipleşmeniz (GT) gerekir.'),
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: AppColors.secondaryText,
                               fontSize: 11,
                             ),
@@ -569,6 +584,103 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ],
       ),
+    );
+  }
+
+  void _showEncryptionSecurityModal(BuildContext context) {
+    final myUid = AppDataService.instance.currentUser.uid;
+    final otherUid = widget.otherUser['uid']?.toString() ?? '';
+    final otherName = widget.otherUser['fullName'] ?? widget.otherUser['username'] ?? 'Kullanıcı';
+    final safetyCode = GhostGuardService.instance.generateSafetyFingerprint(myUid, otherUid);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF10B981).withOpacity(0.18),
+                ),
+                child: const Icon(Icons.lock_rounded, color: Color(0xFF10B981), size: 36),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                '256-Bit Uçtan Uca Şifreli',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 18,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Bu sohbetteki mesajlar, aramalar ve paylaşımlar cihazınızda şifrelenir. Ghost sunucuları dahil 3. şahıslar verileri okuyamaz veya dinleyemez.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 13, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.black38,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  children: [
+                    Text('Güvenlik Kodu ($otherName ile)',
+                        style: TextStyle(color: AppColors.secondaryText, fontSize: 11)),
+                    const SizedBox(height: 6),
+                    Text(
+                      safetyCode,
+                      style: const TextStyle(
+                        color: Color(0xFF10B981),
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        letterSpacing: 2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryNeonPurple,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Anladım', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

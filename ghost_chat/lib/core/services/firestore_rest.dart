@@ -19,6 +19,18 @@ class FirestoreRest {
   static http.Client get _client => SecureHttp.client;
   static const _timeout = Duration(seconds: 15);
 
+  /// 429 Quota Exceeded koruması (circuit breaker)
+  static DateTime? _quotaCooldownUntil;
+  static bool get isQuotaBlocked =>
+      _quotaCooldownUntil != null && DateTime.now().isBefore(_quotaCooldownUntil!);
+
+  static void _handleResponseCode(int code, String action) {
+    if (code == 429) {
+      _quotaCooldownUntil = DateTime.now().add(const Duration(seconds: 45));
+      debugPrint('FirestoreRest: 429 Kota aşıldı ($action). 45 saniye soğuma başlatıldı.');
+    }
+  }
+
   static Future<Map<String, String>> _headers() async {
     final token = await AuthTokenManager.instance.getValidIdToken();
     return SecureHttp.jsonHeaders(token);
@@ -88,11 +100,13 @@ class FirestoreRest {
   // ───────────────────────── CRUD ─────────────────────────
 
   static Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
+    if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
       final res = await _client
           .get(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'getDoc $collection/$id');
       if (res.statusCode != 200) return null;
       return _decodeDoc(jsonDecode(res.body));
     } catch (e) {
@@ -104,6 +118,7 @@ class FirestoreRest {
   /// Dokümanı yazar. [merge] true ise yalnızca verilen alanlar güncellenir.
   static Future<bool> setDoc(String collection, String id,
       Map<String, dynamic> data, {bool merge = false}) async {
+    if (isQuotaBlocked) return false;
     try {
       var url = '$_base/$collection/$id?key=$apiKey';
       if (merge) {
@@ -116,6 +131,7 @@ class FirestoreRest {
           .patch(Uri.parse(url),
               headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'setDoc $collection/$id');
       if (res.statusCode != 200) {
         debugPrint('FirestoreRest.setDoc ${res.statusCode}: ${res.body}');
       }
@@ -128,12 +144,14 @@ class FirestoreRest {
 
   /// Otomatik ID ile doküman ekler, yeni ID'yi döndürür.
   static Future<String?> addDoc(String collection, Map<String, dynamic> data) async {
+    if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
       final res = await _client
           .post(Uri.parse('$_base/$collection?key=$apiKey'),
               headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'addDoc $collection');
       if (res.statusCode != 200) return null;
       return (jsonDecode(res.body)['name'] as String).split('/').last;
     } catch (e) {
@@ -143,11 +161,13 @@ class FirestoreRest {
   }
 
   static Future<void> deleteDoc(String collection, String id) async {
+    if (isQuotaBlocked) return;
     try {
       final headers = await _headers();
-      await _client
+      final res = await _client
           .delete(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'deleteDoc $collection/$id');
     } catch (e) {
       debugPrint('FirestoreRest.deleteDoc $collection/$id: $e');
     }
@@ -156,9 +176,10 @@ class FirestoreRest {
   /// Sayısal alanı atomik olarak artırır/azaltır.
   static Future<void> increment(
       String collection, String id, String field, int by) async {
+    if (isQuotaBlocked) return;
     try {
       final headers = await _headers();
-      await _client
+      final res = await _client
           .post(
             Uri.parse('$_base:commit?key=$apiKey'),
             headers: headers,
@@ -179,6 +200,7 @@ class FirestoreRest {
             }),
           )
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'increment $collection/$id');
     } catch (e) {
       debugPrint('FirestoreRest.increment: $e');
     }
@@ -198,6 +220,7 @@ class FirestoreRest {
     bool descending = false,
     int? limit,
   }) async {
+    if (isQuotaBlocked) return [];
     const ops = {
       '==': 'EQUAL',
       '<': 'LESS_THAN',
@@ -242,6 +265,7 @@ class FirestoreRest {
           .post(Uri.parse('$_base:runQuery?key=$apiKey'),
               headers: headers, body: jsonEncode({'structuredQuery': sq}))
           .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'query $collection');
       if (res.statusCode != 200) {
         debugPrint('FirestoreRest.query $collection ${res.statusCode}: ${res.body}');
         return [];
