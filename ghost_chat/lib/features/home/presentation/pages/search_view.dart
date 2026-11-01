@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
-import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
+import 'profile_view.dart' show ProfileAvatar;
 
 class SearchView extends StatefulWidget {
   final VoidCallback onOpenChat;
@@ -12,6 +13,8 @@ class SearchView extends StatefulWidget {
 }
 
 class _SearchViewState extends State<SearchView> {
+  static const double _maxContentWidth = 720;
+
   final _searchController = TextEditingController();
   List<GhostUserModel> _matchedUsers = [];
   bool _searchingUsers = false;
@@ -52,6 +55,11 @@ class _SearchViewState extends State<SearchView> {
     }
   }
 
+  void _clearSearch() {
+    _searchController.clear();
+    _onSearchChanged('');
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -67,390 +75,375 @@ class _SearchViewState extends State<SearchView> {
               p.authorUsername.toLowerCase().contains(query);
         }).toList();
 
+        final displayUsers = query.isNotEmpty
+            ? _matchedUsers
+            : data.allUsers.where((u) => u.uid != data.currentUser.uid).take(6).toList();
+
         return Scaffold(
-          backgroundColor: AppColors.backgroundColor,
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Header
-                Text(
-                  'Keşfet & Arama',
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryText,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Gönderilerde, etiketlerde veya kullanıcı adlarında arama yapın',
-                  style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
-                ),
-                const SizedBox(height: 18),
-
-                // Search Bar
-                TextField(
-                  controller: _searchController,
-                  onChanged: _onSearchChanged,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'Gönderi, #etiket veya kişi ara...',
-                    hintStyle: TextStyle(color: AppColors.hintText),
-                    prefixIcon: Icon(Icons.search,
-                        color: AppColors.lightNeonPurple),
-                    filled: true,
-                    fillColor: AppColors.surfaceColor,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                          color: AppColors.primaryNeonPurple, width: 1),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-
-                // Trending Tags
-                Text(
-                  '🔥 Popüler Etiketler',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryText,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: _trendingTags.map((tag) {
-                    return ActionChip(
-                      label: Text(tag,
-                          style: TextStyle(
-                              color: AppColors.lightNeonPurple,
-                              fontWeight: FontWeight.w600)),
-                      backgroundColor: AppColors.surfaceColor,
-                      side: BorderSide(
-                          color: AppColors.lightGray, width: 1),
-                      onPressed: () {
-                        _searchController.text = tag;
-                        _onSearchChanged(tag);
-                      },
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 24),
-
-                // Users Section (Eşleşen Kullanıcılar veya Önerilenler)
-                Builder(
-                  builder: (context) {
-                    final displayUsers = query.isNotEmpty
-                        ? _matchedUsers
-                        : data.allUsers.where((u) => u.uid != data.currentUser.uid).take(6).toList();
-
-                    if (displayUsers.isEmpty && query.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
-
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Text(
-                              query.isNotEmpty
-                                  ? '👥 Kullanıcılar (${_matchedUsers.length})'
-                                  : '✨ Tanıyor Olabileceğin Kişiler',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primaryText,
-                              ),
-                            ),
-                            if (_searchingUsers) ...[
-                              const SizedBox(width: 10),
-                              SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation(
-                                      AppColors.lightNeonPurple),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        if (displayUsers.isEmpty && !_searchingUsers)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            margin: const EdgeInsets.only(bottom: 20),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceColor,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              'Eşleşen kullanıcı bulunamadı.',
-                              style: TextStyle(color: AppColors.hintText, fontSize: 13),
-                            ),
-                          )
-                        else
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 24),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                  color: AppColors.lightGray.withOpacity(0.5)),
-                            ),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: displayUsers.length,
-                              separatorBuilder: (_, __) =>
-                                  Divider(color: AppColors.lightGray, height: 1),
-                              itemBuilder: (context, i) {
-                                final u = displayUsers[i];
-                                final hasAvatar = u.profileImageUrl != null &&
-                                    u.profileImageUrl!.isNotEmpty;
-
-                                return ListTile(
-                                  leading: Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      Container(
-                                        width: 44,
-                                        height: 44,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                            color: AppColors.primaryNeonPurple.withOpacity(0.5),
-                                            width: 1.5,
-                                          ),
-                                        ),
-                                        child: ClipOval(
-                                          child: hasAvatar
-                                              ? GhostMediaView(
-                                                  imageSource: u.profileImageUrl!,
-                                                  width: 44,
-                                                  height: 44,
-                                                  fit: BoxFit.cover,
-                                                )
-                                              : Container(
-                                                  color: AppColors.primaryNeonPurple,
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    u.fullName.isNotEmpty
-                                                        ? u.fullName[0].toUpperCase()
-                                                        : '?',
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
-                                                      fontWeight: FontWeight.bold,
-                                                      fontSize: 16,
-                                                    ),
-                                                  ),
-                                                ),
-                                        ),
-                                      ),
-                                      if (u.isOnline)
-                                        Positioned(
-                                          bottom: 0,
-                                          right: 0,
-                                          child: Container(
-                                            width: 12,
-                                            height: 12,
-                                            decoration: BoxDecoration(
-                                              color: AppColors.onlineIndicator,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: AppColors.surfaceColor,
-                                                width: 2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  title: Text(
-                                    u.fullName,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w600),
-                                  ),
-                                  subtitle: Text(
-                                    '@${u.username}',
-                                    style: TextStyle(
-                                        color: AppColors.hintText, fontSize: 12),
-                                  ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Builder(
-                                        builder: (context) {
-                                          final isMutual = data.isMutualFollow(u.uid);
-                                          final iFollow = data.isFollowing(u.uid);
-                                          final followsMe = data.isFollower(u.uid);
-
-                                          if (isMutual) {
-                                            return Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                                              margin: const EdgeInsets.only(right: 6),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFF10B981).withOpacity(0.15),
-                                                borderRadius: BorderRadius.circular(8),
-                                                border: Border.all(color: const Color(0xFF10B981), width: 0.8),
-                                              ),
-                                              child: const Text('GT 🤝',
-                                                  style: TextStyle(color: Color(0xFF10B981), fontSize: 11, fontWeight: FontWeight.bold)),
-                                            );
-                                          }
-
-                                          return TextButton(
-                                            onPressed: () => data.toggleFollow(u.uid),
-                                            style: TextButton.styleFrom(
-                                              backgroundColor: iFollow
-                                                  ? AppColors.lightGray
-                                                  : (followsMe ? const Color(0xFF10B981) : AppColors.primaryNeonPurple),
-                                              foregroundColor: Colors.white,
-                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                              minimumSize: Size.zero,
-                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                            ),
-                                            child: Text(
-                                              iFollow
-                                                  ? 'Takipten Çık'
-                                                  : (followsMe ? 'Geri Takip (GT)' : 'Takip Et'),
-                                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                      const SizedBox(width: 4),
-                                      IconButton(
-                                        onPressed: () {
-                                          data.addContact(u);
-                                          widget.onOpenChat();
-                                        },
-                                        icon: Icon(Icons.chat_bubble_rounded, size: 18, color: AppColors.lightNeonPurple),
-                                        tooltip: 'Mesaj',
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-
-                // Results Section
-                Text(
-                  query.isEmpty
-                      ? 'Tüm Gönderiler'
-                      : 'Gönderi Sonuçları (${filteredPosts.length})',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryText,
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                if (filteredPosts.isEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(32),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceColor,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Center(
-                      child: Text(
-                        'Aramanızla eşleşen bir sonuç bulunamadı.',
-                        style: TextStyle(color: AppColors.hintText),
+          backgroundColor: AppColors.background,
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    GhostPageHeader(
+                      title: 'Keşfet',
+                      subtitle: 'Gönderi, etiket veya kişi ara',
+                      padding: const EdgeInsets.fromLTRB(12, 12, 16, 8),
+                      leading: GhostIconButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: 'Geri',
+                        onPressed: () => Navigator.of(context).pop(),
                       ),
                     ),
-                  )
-                else
-                  ListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: filteredPosts.length,
-                    itemBuilder: (context, index) {
-                      final p = filteredPosts[index];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceColor,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: AppColors.lightGray.withOpacity(0.5)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 16,
-                                  backgroundColor: AppColors.primaryNeonPurple,
-                                  child: Text(
-                                    p.authorName.isNotEmpty
-                                        ? p.authorName.substring(0, 1)
-                                        : 'G',
-                                    style: const TextStyle(
-                                        color: Colors.white, fontSize: 12),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  p.authorName,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '@${p.authorUsername}',
-                                  style: TextStyle(
-                                      color: AppColors.hintText, fontSize: 12),
-                                ),
-                                const Spacer(),
-                                if (p.tag != null)
-                                  Text(
-                                    p.tag!,
-                                    style: TextStyle(
-                                      color: AppColors.lightNeonPurple,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                              ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.md),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: GhostSearchField(
+                              controller: _searchController,
+                              hint: 'Gönderi, #etiket veya kişi ara...',
+                              onChanged: _onSearchChanged,
+                              autofocus: true,
                             ),
-                            const SizedBox(height: 10),
-                            Text(
-                              p.content,
-                              style: const TextStyle(
-                                  color: Colors.white, fontSize: 14),
+                          ),
+                          if (query.isNotEmpty) ...[
+                            const SizedBox(width: AppSpacing.sm),
+                            GhostIconButton(
+                              icon: Icons.close_rounded,
+                              tooltip: 'Temizle',
+                              onPressed: _clearSearch,
                             ),
                           ],
-                        ),
-                      );
-                    },
-                  ),
-              ],
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: AppColors.border),
+                    Expanded(
+                      child: CustomScrollView(
+                        slivers: [
+                          // Popüler etiketler
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                            sliver: SliverToBoxAdapter(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const GhostSectionHeader(title: 'Popüler etiketler'),
+                                  Wrap(
+                                    spacing: AppSpacing.sm,
+                                    runSpacing: AppSpacing.sm,
+                                    children: _trendingTags.map((tag) {
+                                      final active = query == tag.toLowerCase();
+                                      return _TagChip(
+                                        label: tag,
+                                        active: active,
+                                        onTap: () {
+                                          _searchController.text = tag;
+                                          _onSearchChanged(tag);
+                                        },
+                                      );
+                                    }).toList(),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+
+                          // Kullanıcılar
+                          if (!(displayUsers.isEmpty && query.isEmpty))
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    GhostSectionHeader(
+                                      title: query.isNotEmpty
+                                          ? 'Kullanıcılar (${_matchedUsers.length})'
+                                          : 'Tanıyor olabileceğin kişiler',
+                                      padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 4, AppSpacing.sm),
+                                      trailing: _searchingUsers
+                                          ? SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: AppColors.accent,
+                                              ),
+                                            )
+                                          : null,
+                                    ),
+                                    if (displayUsers.isEmpty && !_searchingUsers)
+                                      GhostCard(
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.person_search_outlined,
+                                                color: AppColors.textMuted, size: 20),
+                                            const SizedBox(width: AppSpacing.md),
+                                            Expanded(
+                                              child: Text(
+                                                'Eşleşen kullanıcı bulunamadı.',
+                                                style: TextStyle(
+                                                    color: AppColors.textSecondary, fontSize: 13.5),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )
+                                    else if (displayUsers.isNotEmpty)
+                                      GhostCard(
+                                        padding: const EdgeInsets.all(AppSpacing.xs),
+                                        child: Column(
+                                          children: [
+                                            for (var i = 0; i < displayUsers.length; i++) ...[
+                                              if (i > 0)
+                                                Divider(
+                                                  height: 1,
+                                                  indent: 64,
+                                                  color: AppColors.border,
+                                                ),
+                                              _buildUserRow(data, displayUsers[i]),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                          // Gönderiler
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                            sliver: SliverToBoxAdapter(
+                              child: GhostSectionHeader(
+                                title: query.isEmpty
+                                    ? 'Tüm gönderiler'
+                                    : 'Gönderi sonuçları (${filteredPosts.length})',
+                                padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 4, AppSpacing.sm),
+                              ),
+                            ),
+                          ),
+                          if (filteredPosts.isEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                              sliver: SliverToBoxAdapter(
+                                child: GhostCard(
+                                  child: GhostEmptyState(
+                                    icon: Icons.search_off_rounded,
+                                    title: query.isEmpty ? 'Henüz gönderi yok' : 'Sonuç bulunamadı',
+                                    message: query.isEmpty
+                                        ? 'Toplulukta paylaşılan gönderiler burada listelenecek.'
+                                        : 'Farklı bir kelime veya etiketle tekrar dene.',
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                              sliver: SliverList(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, index) => Padding(
+                                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                                    child: _buildPostResult(data, filteredPosts[index]),
+                                  ),
+                                  childCount: filteredPosts.length,
+                                ),
+                              ),
+                            ),
+                          const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.xxl)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildUserRow(AppDataService data, GhostUserModel u) {
+    final isMutual = data.isMutualFollow(u.uid);
+    final iFollow = data.isFollowing(u.uid);
+    final followsMe = data.isFollower(u.uid);
+
+    Widget followAction;
+    if (isMutual) {
+      followAction = const GhostChip(
+        label: 'Karşılıklı',
+        icon: Icons.sync_alt_rounded,
+        color: AppColors.successColor,
+      );
+    } else if (iFollow) {
+      followAction = GhostButton.secondary(
+        label: 'Takipten Çık',
+        compact: true,
+        onPressed: () => data.toggleFollow(u.uid),
+      );
+    } else {
+      followAction = GhostButton(
+        label: followsMe ? 'Geri Takip' : 'Takip Et',
+        compact: true,
+        onPressed: () => data.toggleFollow(u.uid),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 10),
+      child: Row(
+        children: [
+          ProfileAvatar(
+            imageUrl: u.profileImageUrl,
+            name: u.fullName,
+            size: 40,
+            isOnline: u.isOnline ? true : null,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        u.fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    if (u.isVerified) ...[
+                      const SizedBox(width: 4),
+                      Icon(Icons.verified_rounded, color: AppColors.accent, size: 15),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '@${u.username}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          followAction,
+          const SizedBox(width: AppSpacing.xs),
+          GhostIconButton(
+            icon: Icons.chat_bubble_outline_rounded,
+            tooltip: 'Mesaj gönder',
+            size: 36,
+            onPressed: () {
+              data.addContact(u);
+              widget.onOpenChat();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPostResult(AppDataService data, GhostPostModel p) {
+    final author = data.findUserByUid(p.authorUid);
+    return GhostCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              ProfileAvatar(
+                imageUrl: p.authorAvatar ?? author?.profileImageUrl,
+                name: p.authorName,
+                size: 32,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                child: Text(
+                  p.authorName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '@${p.authorUsername}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                ),
+              ),
+              const Spacer(),
+              if (p.tag != null && p.tag!.isNotEmpty) ...[
+                const SizedBox(width: AppSpacing.sm),
+                GhostChip(label: p.tag!),
+              ],
+            ],
+          ),
+          if (p.content.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              p.content,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.5),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _TagChip extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _TagChip({required this.label, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? AppColors.accentSoft : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        side: BorderSide(color: active ? AppColors.accent.withOpacity(0.5) : AppColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? AppColors.accent : AppColors.textSecondary,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

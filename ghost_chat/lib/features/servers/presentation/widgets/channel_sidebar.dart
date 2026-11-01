@@ -1,0 +1,588 @@
+import 'package:flutter/material.dart';
+
+import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/app_data_service.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
+import 'server_common.dart';
+
+/// Sunucu başlığı, katlanabilir kanal kategorileri ve alt kullanıcı panelinden
+/// oluşan kanal kenar çubuğu.
+class ChannelSidebar extends StatefulWidget {
+  final GhostServer server;
+  final List<GhostChannel> channels;
+  final String? selectedChannelId;
+  final GhostUserModel user;
+  final bool isOwner;
+  final bool isMuted;
+  final bool isDeafened;
+  final double width;
+
+  final ValueChanged<String> onSelectChannel;
+  final VoidCallback onCreateChannel;
+  final VoidCallback onCopyCode;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onLeave;
+  final VoidCallback onToggleMute;
+  final VoidCallback onToggleDeafen;
+
+  const ChannelSidebar({
+    super.key,
+    required this.server,
+    required this.channels,
+    required this.selectedChannelId,
+    required this.user,
+    required this.isOwner,
+    required this.isMuted,
+    required this.isDeafened,
+    required this.onSelectChannel,
+    required this.onCreateChannel,
+    required this.onCopyCode,
+    required this.onOpenSettings,
+    required this.onLeave,
+    required this.onToggleMute,
+    required this.onToggleDeafen,
+    this.width = 248,
+  });
+
+  @override
+  State<ChannelSidebar> createState() => _ChannelSidebarState();
+}
+
+class _ChannelSidebarState extends State<ChannelSidebar> {
+  final Set<String> _collapsed = {};
+
+  void _toggle(String key) {
+    setState(() {
+      if (!_collapsed.remove(key)) _collapsed.add(key);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final textChannels =
+        widget.channels.where((c) => c.type == 'text').toList();
+    final voiceChannels =
+        widget.channels.where((c) => c.type == 'voice').toList();
+
+    return Container(
+      width: widget.width,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(right: BorderSide(color: AppColors.border)),
+      ),
+      child: Column(
+        children: [
+          _ServerHeader(
+            server: widget.server,
+            isOwner: widget.isOwner,
+            onCopyCode: widget.onCopyCode,
+            onOpenSettings: widget.onOpenSettings,
+            onLeave: widget.onLeave,
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+              children: [
+                _InviteRow(code: widget.server.code, onTap: widget.onCopyCode),
+                const SizedBox(height: 6),
+                _CategorySection(
+                  title: 'Metin Kanalları',
+                  collapsed: _collapsed.contains('text'),
+                  onToggle: () => _toggle('text'),
+                  onAdd: widget.onCreateChannel,
+                  channels: textChannels,
+                  selectedChannelId: widget.selectedChannelId,
+                  onSelect: widget.onSelectChannel,
+                  user: widget.user,
+                  isMuted: widget.isMuted,
+                ),
+                const SizedBox(height: 8),
+                _CategorySection(
+                  title: 'Ses Kanalları',
+                  collapsed: _collapsed.contains('voice'),
+                  onToggle: () => _toggle('voice'),
+                  onAdd: widget.onCreateChannel,
+                  channels: voiceChannels,
+                  selectedChannelId: widget.selectedChannelId,
+                  onSelect: widget.onSelectChannel,
+                  user: widget.user,
+                  isMuted: widget.isMuted,
+                ),
+              ],
+            ),
+          ),
+          UserPanel(
+            user: widget.user,
+            isMuted: widget.isMuted,
+            isDeafened: widget.isDeafened,
+            onToggleMute: widget.onToggleMute,
+            onToggleDeafen: widget.onToggleDeafen,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────── BAŞLIK ───────────────────────────────
+
+class _ServerHeader extends StatelessWidget {
+  final GhostServer server;
+  final bool isOwner;
+  final VoidCallback onCopyCode;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onLeave;
+
+  const _ServerHeader({
+    required this.server,
+    required this.isOwner,
+    required this.onCopyCode,
+    required this.onOpenSettings,
+    required this.onLeave,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasBanner = ghostImageProvider(server.bannerUrl) != null;
+
+    final titleRow = Row(
+      children: [
+        Flexible(
+          child: Text(
+            server.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: hasBanner ? Colors.white : AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+            ),
+          ),
+        ),
+        if (server.isVerified) ...[
+          const SizedBox(width: 5),
+          Icon(Icons.verified_rounded,
+              size: 15, color: hasBanner ? Colors.white : AppColors.accent),
+        ],
+        const SizedBox(width: 4),
+        Icon(
+          Icons.keyboard_arrow_down_rounded,
+          size: 20,
+          color: hasBanner ? Colors.white : AppColors.textSecondary,
+        ),
+      ],
+    );
+
+    final menu = PopupMenuButton<String>(
+      tooltip: 'Sunucu menüsü',
+      position: PopupMenuPosition.under,
+      offset: const Offset(8, 4),
+      onSelected: (val) {
+        if (val == 'settings') {
+          onOpenSettings();
+        } else if (val == 'copy_code') {
+          onCopyCode();
+        } else if (val == 'leave') {
+          onLeave();
+        }
+      },
+      itemBuilder: (ctx) => [
+        _menuItem('copy_code', Icons.person_add_alt_1_rounded,
+            'Davet Kodunu Kopyala'),
+        if (isOwner)
+          _menuItem('settings', Icons.settings_rounded, 'Sunucu Ayarları'),
+        if (!isOwner) ...[
+          const PopupMenuDivider(),
+          _menuItem('leave', Icons.logout_rounded, 'Sunucudan Ayrıl',
+              destructive: true),
+        ],
+      ],
+      child: hasBanner
+          ? SizedBox(
+              height: 112,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ServerBanner(url: server.bannerUrl, height: 112),
+                  Positioned(
+                    left: 14,
+                    right: 10,
+                    bottom: 12,
+                    child: titleRow,
+                  ),
+                ],
+              ),
+            )
+          : Container(
+              height: 56,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              alignment: Alignment.centerLeft,
+              child: titleRow,
+            ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: menu,
+    );
+  }
+
+  PopupMenuItem<String> _menuItem(String value, IconData icon, String label,
+      {bool destructive = false}) {
+    final color = destructive ? AppColors.errorColor : AppColors.textPrimary;
+    return PopupMenuItem<String>(
+      value: value,
+      height: 42,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label,
+                style: TextStyle(
+                    color: color, fontSize: 13.5, fontWeight: FontWeight.w500)),
+          ),
+          const SizedBox(width: 16),
+          Icon(icon,
+              size: 18,
+              color:
+                  destructive ? AppColors.errorColor : AppColors.textSecondary),
+        ],
+      ),
+    );
+  }
+}
+
+class _InviteRow extends StatelessWidget {
+  final String code;
+  final VoidCallback onTap;
+  const _InviteRow({required this.code, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surfaceAlt,
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              Icon(Icons.person_add_alt_1_rounded,
+                  size: 16, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Text(
+                'Davet Et',
+                style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  code,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.copy_rounded, size: 14, color: AppColors.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────── KATEGORİ ───────────────────────────────
+
+class _CategorySection extends StatelessWidget {
+  final String title;
+  final bool collapsed;
+  final VoidCallback onToggle;
+  final VoidCallback onAdd;
+  final List<GhostChannel> channels;
+  final String? selectedChannelId;
+  final ValueChanged<String> onSelect;
+  final GhostUserModel user;
+  final bool isMuted;
+
+  const _CategorySection({
+    required this.title,
+    required this.collapsed,
+    required this.onToggle,
+    required this.onAdd,
+    required this.channels,
+    required this.selectedChannelId,
+    required this.onSelect,
+    required this.user,
+    required this.isMuted,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // Katlanmışken yalnızca seçili kanal görünür kalır (Discord davranışı).
+    final visible = collapsed
+        ? channels.where((c) => c.id == selectedChannelId).toList()
+        : channels;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        HoverBuilder(
+          builder: (context, hovered) => InkWell(
+            onTap: onToggle,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(2, 10, 4, 4),
+              child: Row(
+                children: [
+                  AnimatedRotation(
+                    turns: collapsed ? -0.25 : 0,
+                    duration: const Duration(milliseconds: 150),
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color:
+                          hovered ? AppColors.textPrimary : AppColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Expanded(
+                    child: Text(
+                      title.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: hovered
+                            ? AppColors.textPrimary
+                            : AppColors.textMuted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Kanal Oluştur',
+                    child: InkWell(
+                      onTap: onAdd,
+                      borderRadius: BorderRadius.circular(4),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(Icons.add_rounded,
+                            size: 18, color: AppColors.textMuted),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (!collapsed && channels.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 4, 8, 4),
+            child: Text(
+              'Henüz kanal yok',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+            ),
+          ),
+        for (final ch in visible) ...[
+          _ChannelTile(
+            channel: ch,
+            selected: ch.id == selectedChannelId,
+            onTap: () => onSelect(ch.id),
+          ),
+          // Bağlı olunan ses kanalının altında katılımcıyı göster
+          if (ch.type == 'voice' && ch.id == selectedChannelId)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(34, 2, 8, 6),
+              child: Row(
+                children: [
+                  GhostAvatar(
+                    imageUrl: user.profileImageUrl,
+                    name: user.fullName.isNotEmpty
+                        ? user.fullName
+                        : user.username,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      user.username.isNotEmpty ? user.username : 'Sen',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: AppColors.textSecondary, fontSize: 12.5),
+                    ),
+                  ),
+                  if (isMuted)
+                    Icon(Icons.mic_off_rounded,
+                        size: 14, color: AppColors.textMuted),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ChannelTile extends StatelessWidget {
+  final GhostChannel channel;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ChannelTile(
+      {required this.channel, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final isVoice = channel.type == 'voice';
+    return HoverBuilder(
+      builder: (context, hovered) {
+        final fg = selected
+            ? AppColors.textPrimary
+            : (hovered
+                ? AppColors.textPrimary.withOpacity(0.85)
+                : AppColors.textSecondary);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 1),
+          child: Material(
+            color: selected
+                ? AppColors.surfaceHover
+                : (hovered ? AppColors.surfaceAlt : Colors.transparent),
+            borderRadius: BorderRadius.circular(6),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                child: Row(
+                  children: [
+                    Icon(
+                      isVoice ? Icons.volume_up_rounded : Icons.tag_rounded,
+                      size: 19,
+                      color: selected
+                          ? AppColors.textSecondary
+                          : AppColors.textMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        channel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: fg,
+                          fontSize: 14,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────── KULLANICI PANELİ ───────────────────────────────
+
+class UserPanel extends StatelessWidget {
+  final GhostUserModel user;
+  final bool isMuted;
+  final bool isDeafened;
+  final VoidCallback onToggleMute;
+  final VoidCallback onToggleDeafen;
+
+  const UserPanel({
+    super.key,
+    required this.user,
+    required this.isMuted,
+    required this.isDeafened,
+    required this.onToggleMute,
+    required this.onToggleDeafen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final displayName =
+        user.fullName.isNotEmpty ? user.fullName : user.username;
+    return Container(
+      height: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(
+        children: [
+          GhostAvatar(
+            imageUrl: user.profileImageUrl,
+            name: displayName.isNotEmpty ? displayName : 'G',
+            size: 34,
+            isOnline: true,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  user.username.isNotEmpty ? user.username : 'Kullanıcı',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  'Çevrimiçi',
+                  maxLines: 1,
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                ),
+              ],
+            ),
+          ),
+          GhostIconButton(
+            icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+            size: 32,
+            color: isMuted ? AppColors.errorColor : AppColors.textSecondary,
+            tooltip: isMuted ? 'Mikrofonu Aç' : 'Mikrofonu Kapat',
+            onPressed: onToggleMute,
+          ),
+          GhostIconButton(
+            icon:
+                isDeafened ? Icons.headset_off_rounded : Icons.headset_rounded,
+            size: 32,
+            color: isDeafened ? AppColors.errorColor : AppColors.textSecondary,
+            tooltip: isDeafened ? 'Sesi Aç' : 'Sağırlaştır',
+            onPressed: onToggleDeafen,
+          ),
+        ],
+      ),
+    );
+  }
+}

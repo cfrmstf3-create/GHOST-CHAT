@@ -1149,6 +1149,9 @@ class FirestoreService {
     required String iconEmoji,
     required String description,
     required String ownerId,
+    String? imageUrl,
+    String? bannerUrl,
+    String? category,
   }) async {
     if (_rest) {
       final now = DateTime.now();
@@ -1158,6 +1161,9 @@ class FirestoreService {
         'iconEmoji': iconEmoji,
         'description': description,
         'ownerId': ownerId,
+        'imageUrl': imageUrl,
+        'bannerUrl': bannerUrl,
+        'category': category ?? 'Topluluk',
         'createdAt': now,
       });
       await FirestoreRest.setDoc(_channelsCollection, '${id}_genel', {
@@ -1196,6 +1202,9 @@ class FirestoreService {
         'iconEmoji': iconEmoji,
         'description': description,
         'ownerId': ownerId,
+        'imageUrl': imageUrl,
+        'bannerUrl': bannerUrl,
+        'category': category ?? 'Topluluk',
         'createdAt': now,
       });
 
@@ -1815,6 +1824,8 @@ class FirestoreService {
 
   // ========== REALTIME DATABASE SIGNALING F  // ========== UNIVERSAL WEBRTC SIGNALING (FIRESTORE NATIVE & REST FALLBACK) ==========
 
+  static final Map<String, Future<void>> _restIceChains = {};
+
   /// Write call signaling data (supports both native Firestore SDK for Mobile and REST for Linux)
   static Future<void> writeCallSignal(
     String callId,
@@ -1842,15 +1853,24 @@ class FirestoreService {
       // 2. Firestore REST fallback (Linux ve masaüstü - yalnızca native yoksa)
       try {
         if (path.contains('IceCandidates')) {
-          final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
-          final List existing = List.from(currentDoc[path] ?? []);
-          existing.add(data);
-          await FirestoreRest.setDoc(
-            _callsCollection,
-            callId,
-            {path: existing},
-            merge: true,
-          );
+          // REST'te atomik arrayUnion yok: eşzamanlı oku-değiştir-yaz işlemleri
+          // birbirinin adaylarını siliyordu. Yazımları çağrı+yol bazında sıraya al.
+          final key = '$callId/$path';
+          final prev = _restIceChains[key] ?? Future<void>.value();
+          final next = prev.then((_) async {
+            final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
+            final List existing = List.from(currentDoc[path] ?? []);
+            existing.add(data);
+            await FirestoreRest.setDoc(
+              _callsCollection,
+              callId,
+              {path: existing},
+              merge: true,
+            );
+          }).catchError((_) {});
+          _restIceChains[key] = next;
+          await next;
+          if (identical(_restIceChains[key], next)) _restIceChains.remove(key);
         } else {
           await FirestoreRest.setDoc(
             _callsCollection,

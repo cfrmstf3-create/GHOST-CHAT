@@ -5,7 +5,8 @@ import '../constants/app_colors.dart';
 ///
 /// Uygulamadaki tüm logo noktaları (splash, giriş, yan menü) bu widget'ı
 /// kullanır; böylece logo tek bir yerden yönetilir.
-/// [size] genişlik/yükseklik, [showText] altına "GHOST CHAT" yazısı ekler.
+/// [size] genişlik/yükseklik, [showText] altına "GHOST CHAT" yazısı ekler,
+/// [glow] logonun altına yumuşak bir gölge verir.
 class GhostLogo extends StatelessWidget {
   static const String assetPath = 'assets/images/ghostech_logo.png';
 
@@ -22,36 +23,37 @@ class GhostLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.24);
     final logo = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         color: Colors.black,
-        borderRadius: BorderRadius.circular(size * 0.22),
+        borderRadius: radius,
         border: Border.all(
-          color: AppColors.primaryNeonPurple.withOpacity(0.55),
-          width: size > 60 ? 2 : 1,
+          color: Colors.white.withOpacity(AppColors.isLight ? 0.0 : 0.08),
+          width: 1,
         ),
         boxShadow: glow
             ? [
                 BoxShadow(
-                  color: AppColors.primaryNeonPurple.withOpacity(0.45),
-                  blurRadius: size * 0.18,
-                  spreadRadius: size * 0.01,
+                  color: Colors.black.withOpacity(AppColors.isLight ? 0.12 : 0.35),
+                  blurRadius: size * 0.16,
+                  offset: Offset(0, size * 0.05),
                 ),
               ]
             : null,
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(size * 0.22),
+        borderRadius: radius,
         child: Image.asset(
           assetPath,
           fit: BoxFit.cover,
           filterQuality: FilterQuality.high,
           errorBuilder: (_, __, ___) => Icon(
             Icons.shield_rounded,
-            color: AppColors.lightNeonPurple,
-            size: size * 0.6,
+            color: AppColors.accent,
+            size: size * 0.55,
           ),
         ),
       ),
@@ -63,14 +65,14 @@ class GhostLogo extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         logo,
-        SizedBox(height: size * 0.1),
+        SizedBox(height: size * 0.12),
         Text(
           'GHOST CHAT',
           style: TextStyle(
-            color: Colors.white,
-            fontSize: size * 0.16,
-            fontWeight: FontWeight.w900,
-            letterSpacing: size * 0.02,
+            color: AppColors.textPrimary,
+            fontSize: size * 0.15,
+            fontWeight: FontWeight.w700,
+            letterSpacing: size * 0.012,
           ),
         ),
       ],

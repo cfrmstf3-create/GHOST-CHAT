@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'firestore_service.dart';
 
@@ -25,6 +26,7 @@ class CallSignalingService {
   bool _mqttConnecting = false;
   bool _mqttConnected = false;
   int _packetIdCounter = 1;
+  final BytesBuilder _mqttBuffer = BytesBuilder(copy: false);
 
   static const int _lanPort = 45454;
   static const List<String> _mqttBrokers = ['broker.emqx.io', 'broker.hivemq.com'];
@@ -51,6 +53,7 @@ class CallSignalingService {
   final Map<String, List<Map<String, dynamic>>> _cachedAnswererIce = {};
 
   final Set<String> _processedMessageSignatures = {};
+  final Set<String> _activeCallTopics = {};
 
   /// Kullanıcı oturumu açtığında sinyal servisini başlat
   Future<void> init(String myUid, {String? username}) async {
@@ -102,7 +105,7 @@ class CallSignalingService {
   void _sendLanPacket(Map<String, dynamic> data) {
     if (_udpSocket == null) return;
     try {
-      final bytes = utf8.encode(jsonEncode(data));
+      final bytes = utf8.encode(jsonEncode({...data, 'from': _myUid}));
       // Yerel alt ağ broadcast adresine gönder
       _udpSocket?.send(bytes, InternetAddress('255.255.255.255'), _lanPort);
       // Ayrıca localhost döngüsü
@@ -131,6 +134,7 @@ class CallSignalingService {
 
       _mqttSocket = socket;
       _mqttConnecting = false;
+      _mqttBuffer.clear();
 
       // MQTT CONNECT paketi hazırla
       final clientBytes = utf8.encode(clientId);
@@ -172,8 +176,12 @@ class CallSignalingService {
     });
   }
 
-  void _handleMqttIncoming(Uint8List data) {
-    if (data.isEmpty) return;
+  /// TCP akışı MQTT paketlerini parçalı teslim edebilir (SDP'ler birkaç KB'dır).
+  /// Gelen baytlar tamponda biriktirilir ve yalnızca TAM paketler işlenir.
+  void _handleMqttIncoming(Uint8List chunk) {
+    if (chunk.isEmpty) return;
+    _mqttBuffer.add(chunk);
+    final data = _mqttBuffer.takeBytes();
 
     int cursor = 0;
     while (cursor < data.length) {
@@ -183,42 +191,55 @@ class CallSignalingService {
       int remLen = 0;
       int multiplier = 1;
       int lenOffset = cursor + 1;
-      while (lenOffset < data.length) {
+      bool lenComplete = false;
+      while (lenOffset < data.length && lenOffset - cursor <= 4) {
         final b = data[lenOffset++];
         remLen += (b & 0x7f) * multiplier;
         multiplier *= 128;
-        if ((b & 0x80) == 0) break;
+        if ((b & 0x80) == 0) {
+          lenComplete = true;
+          break;
+        }
       }
+      if (!lenComplete) break; // uzunluk baytları henüz gelmedi
 
       final headerLen = lenOffset - cursor;
       final packetTotalLen = headerLen + remLen;
-      if (cursor + packetTotalLen > data.length) {
-        // Buffer slice if available
-        break;
-      }
+      if (cursor + packetTotalLen > data.length) break; // paketin kalanı bekleniyor
 
-      final packetSlice = data.sublist(cursor, cursor + packetTotalLen);
+      final packetSlice = Uint8List.sublistView(data, cursor, cursor + packetTotalLen);
 
-      // 0x20: CONNACK
-      if (packetType == 0x20 && packetSlice.length >= 4) {
-        if (packetSlice[3] == 0x00) {
-          _mqttConnected = true;
-          debugPrint('CallSignalingService: MQTT bağlantısı BAŞARILI!');
-          _mqttSubscribe('ghostchat/users/$_myUid/calls');
-
-          _mqttPingTimer?.cancel();
-          _mqttPingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
-            if (_mqttConnected && _mqttSocket != null) {
-              _mqttSocket?.add([0xc0, 0x00]); // PINGREQ
+      try {
+        if (packetType == 0x20 && packetSlice.length >= 4) {
+          // CONNACK
+          if (packetSlice[3] == 0x00) {
+            _mqttConnected = true;
+            debugPrint('CallSignalingService: MQTT bağlantısı BAŞARILI!');
+            _mqttSubscribe('ghostchat/users/$_myUid/calls');
+            for (final topic in _activeCallTopics) {
+              _mqttSubscribe(topic);
             }
-          });
+
+            _mqttPingTimer?.cancel();
+            _mqttPingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+              if (_mqttConnected && _mqttSocket != null) {
+                _mqttSocket?.add([0xc0, 0x00]); // PINGREQ
+              }
+            });
+          }
+        } else if (packetType == 0x30) {
+          _parseMqttPublish(packetSlice, remLen: remLen, headerLen: headerLen);
         }
-      } else if (packetType == 0x30) {
-        _parseMqttPublish(packetSlice, remLen: remLen, headerLen: headerLen);
+      } catch (e) {
+        debugPrint('CallSignalingService: MQTT paket işleme hatası: $e');
       }
 
       cursor += packetTotalLen;
-      if (packetTotalLen <= 0) break;
+    }
+
+    // İşlenmemiş (yarım) baytları bir sonraki parça için sakla.
+    if (cursor < data.length) {
+      _mqttBuffer.add(Uint8List.sublistView(data, cursor));
     }
   }
 
@@ -249,6 +270,7 @@ class CallSignalingService {
   }
 
   void _mqttSubscribe(String topic) {
+    if (topic.startsWith('ghostchat/calls/')) _activeCallTopics.add(topic);
     if (!_mqttConnected || _mqttSocket == null) return;
     try {
       final pid = _packetIdCounter++;
@@ -266,7 +288,7 @@ class CallSignalingService {
     if (!_mqttConnected || _mqttSocket == null) return;
     try {
       final topicBytes = utf8.encode(topic);
-      final payloadBytes = utf8.encode(jsonEncode(data));
+      final payloadBytes = utf8.encode(jsonEncode({...data, 'from': _myUid}));
       final varHeader = [topicBytes.length >> 8, topicBytes.length & 0xff, ...topicBytes];
       final remLen = _encodeRemainingLength(varHeader.length + payloadBytes.length);
       final packet = [0x30, ...remLen, ...varHeader, ...payloadBytes];
@@ -290,6 +312,10 @@ class CallSignalingService {
   // ==================== SİNYAL DAĞITIMI (DISPATCH) ====================
 
   void _dispatchIncomingSignal(Map<String, dynamic> msg, {required String source}) {
+    // Kendi gönderdiğimiz paketlerin yankısını (LAN loopback / MQTT) yok say.
+    final from = msg['from']?.toString();
+    if (from != null && from.isNotEmpty && from == _myUid) return;
+
     final sig = '${msg['type']}_${msg['callId']}_${msg['timestamp']}_${msg['dataSig'] ?? ''}';
     if (_processedMessageSignatures.contains(sig)) return;
     _processedMessageSignatures.add(sig);
@@ -329,6 +355,14 @@ class CallSignalingService {
       if (_callUpdateControllers.containsKey(callId)) {
         _callUpdateControllers[callId]?.add({'status': status, ...msg});
       }
+      return;
+    }
+
+    // 2b. Karşı tarafın medya durumu (kamera / ekran / mikrofon)
+    if (type == 'media_state') {
+      final role = msg['role']?.toString() == 'caller' ? 'callerMedia' : 'answererMedia';
+      final update = {role: msg['data']};
+      _callUpdateControllers[callId]?.add(update);
       return;
     }
 
@@ -541,6 +575,31 @@ class CallSignalingService {
     } catch (_) {}
   }
 
+  /// Kamera / ekran paylaşımı / mikrofon durumunu karşı tarafa bildirir.
+  Future<void> sendMediaState(
+    String callId,
+    Map<String, dynamic> state, {
+    required bool isCaller,
+  }) async {
+    final packet = {
+      'type': 'media_state',
+      'callId': callId,
+      'role': isCaller ? 'caller' : 'answerer',
+      'data': state,
+      'timestamp': DateTime.now().millisecondsSinceEpoch,
+      'dataSig': '${state['ts']}',
+    };
+    _sendLanPacket(packet);
+    _mqttPublish('ghostchat/calls/$callId', packet);
+    try {
+      await FirestoreService.writeCallSignal(
+        callId,
+        isCaller ? 'callerMedia' : 'answererMedia',
+        state,
+      );
+    } catch (_) {}
+  }
+
   // ==================== DİNLEME AKIŞLARI (STREAMS) ====================
 
   Stream<Map<String, dynamic>> listenToCallUpdates(String callId) {
@@ -677,6 +736,7 @@ class CallSignalingService {
   }
 
   void cleanupCall(String callId) {
+    _activeCallTopics.remove('ghostchat/calls/$callId');
     _callUpdateControllers.remove(callId)?.close();
     _offerControllers.remove(callId)?.close();
     _answerControllers.remove(callId)?.close();

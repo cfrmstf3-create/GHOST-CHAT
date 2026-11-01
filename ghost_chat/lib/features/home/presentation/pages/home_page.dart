@@ -1,21 +1,20 @@
 import 'dart:async';
-import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'feed_view.dart';
 import '../../../chat/presentation/pages/call_screen.dart';
 import '../../../chat/presentation/pages/desktop_chat_view.dart';
 import '../../../chat/presentation/pages/mobile_chat_view.dart';
+
 import '../../../servers/presentation/pages/servers_view.dart';
 import 'notifications_view.dart';
 import 'profile_view.dart';
 import 'settings_view.dart';
-import 'search_view.dart';
 import '../../../admin/presentation/pages/admin_panel_view.dart';
 
 class HomePage extends StatefulWidget {
@@ -30,6 +29,7 @@ class _HomePageState extends State<HomePage> {
   StreamSubscription? _incomingCallSub;
   StreamSubscription? _signalingIncomingCallSub;
   String? _activeIncomingCallId;
+  bool _isCallScreenPushed = false;
 
   @override
   void initState() {
@@ -38,7 +38,14 @@ class _HomePageState extends State<HomePage> {
     AppDataService.instance.addListener(_onAppDataChanged);
   }
 
+  String? _listeningUid;
+
   void _onAppDataChanged() {
+    // AppDataService çok sık bildirim yayınlar (her mesaj, durum vb.).
+    // Dinleyiciyi yalnızca oturumdaki kullanıcı değiştiğinde yeniden kur;
+    // aksi halde her bildirimde sökülüp kurulan dinleyici aramaları kaçırır.
+    final uid = AppDataService.instance.currentUser.uid;
+    if (uid == _listeningUid) return;
     _startIncomingCallListener();
   }
 
@@ -46,6 +53,7 @@ class _HomePageState extends State<HomePage> {
     _incomingCallSub?.cancel();
     _signalingIncomingCallSub?.cancel();
     final user = AppDataService.instance.currentUser;
+    _listeningUid = user.uid;
     if (user.uid.isEmpty) return;
 
     // Sinyal servisini başlat (LAN UDP + MQTT)
@@ -54,47 +62,50 @@ class _HomePageState extends State<HomePage> {
     void handleIncoming(Map<String, dynamic>? callData) {
       if (!mounted) return;
       if (callData == null) {
-        _activeIncomingCallId = null;
         return;
       }
       final status = callData['status'] as String?;
       final callId = callData['callId']?.toString() ?? callData['_docId']?.toString() ?? '';
 
       if (status != 'ringing') {
-        _activeIncomingCallId = null;
         return;
       }
 
-      if (_activeIncomingCallId != callId && callId.isNotEmpty) {
-        _activeIncomingCallId = callId;
-        final callerUid = callData['callerUid'] as String? ?? '';
-        final callerName = callData['callerName'] as String? ?? 'Bilinmeyen Kullanıcı';
-        final callerAvatar = callData['callerAvatar'] as String?;
-        final callTypeStr = callData['callType'] as String? ?? 'voice';
-        final callType = callTypeStr == 'video' ? CallType.video : CallType.voice;
-
-        final callerUser = GhostUserModel(
-          uid: callerUid,
-          username: callerName.toLowerCase().replaceAll(' ', '_'),
-          fullName: callerName,
-          email: callData['callerEmail'] as String? ?? '$callerUid@ghostchat.im',
-          profileImageUrl: callerAvatar,
-          isOnline: true,
-        );
-
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => CallScreen(
-              remoteUser: callerUser,
-              callType: callType,
-              isIncoming: true,
-              callId: callId,
-            ),
-          ),
-        ).then((_) {
-          _activeIncomingCallId = null;
-        });
+      // Aynı arama için veya arama ekranı zaten açıkken ikinci kez ekran açma (WebRTC çökmesini önle)
+      if (_isCallScreenPushed || (_activeIncomingCallId == callId && callId.isNotEmpty)) {
+        return;
       }
+
+      _isCallScreenPushed = true;
+      _activeIncomingCallId = callId;
+      final callerUid = callData['callerUid'] as String? ?? '';
+      final callerName = callData['callerName'] as String? ?? 'Bilinmeyen Kullanıcı';
+      final callerAvatar = callData['callerAvatar'] as String?;
+      final callTypeStr = callData['callType'] as String? ?? 'voice';
+      final callType = callTypeStr == 'video' ? CallType.video : CallType.voice;
+
+      final callerUser = GhostUserModel(
+        uid: callerUid,
+        username: callerName.toLowerCase().replaceAll(' ', '_'),
+        fullName: callerName,
+        email: callData['callerEmail'] as String? ?? '$callerUid@ghostchat.im',
+        profileImageUrl: callerAvatar,
+        isOnline: true,
+      );
+
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CallScreen(
+            remoteUser: callerUser,
+            callType: callType,
+            isIncoming: true,
+            callId: callId,
+          ),
+        ),
+      ).then((_) {
+        _isCallScreenPushed = false;
+        _activeIncomingCallId = null;
+      });
     }
 
     _incomingCallSub = FirestoreService.listenToIncomingCallsStream(user.uid).listen(handleIncoming);
@@ -116,6 +127,53 @@ class _HomePageState extends State<HomePage> {
     setState(() => _selectedIndex = index);
   }
 
+  // Sekme sırası (indeksler başka kodlar tarafından kullanılabilir):
+  // 0: Ana Akış, 1: Sohbetler, 2: Sunucular, 3: Bildirimler, 4: Profil, 5: Ayarlar
+  static const List<_NavDestination> _primaryDestinations = [
+    _NavDestination(
+      index: 0,
+      label: 'Akış',
+      title: 'Ana Akış',
+      icon: Icons.home_outlined,
+      activeIcon: Icons.home_rounded,
+    ),
+    _NavDestination(
+      index: 1,
+      label: 'Sohbet',
+      title: 'Sohbetler',
+      icon: Icons.chat_bubble_outline_rounded,
+      activeIcon: Icons.chat_bubble_rounded,
+    ),
+    _NavDestination(
+      index: 2,
+      label: 'Sunucular',
+      title: 'Sunucular',
+      icon: Icons.dns_outlined,
+      activeIcon: Icons.dns_rounded,
+    ),
+    _NavDestination(
+      index: 3,
+      label: 'Bildirim',
+      title: 'Bildirimler',
+      icon: Icons.notifications_none_rounded,
+      activeIcon: Icons.notifications_rounded,
+    ),
+  ];
+
+  static const _NavDestination _profileDestination = _NavDestination(
+    index: 4,
+    label: 'Profil',
+    title: 'Profilim',
+    icon: Icons.person_outline_rounded,
+    activeIcon: Icons.person_rounded,
+  );
+
+  int _badgeFor(int index, AppDataService data, int unreadNotifs) {
+    if (index == 1) return data.totalUnreadMessages;
+    if (index == 3) return unreadNotifs;
+    return 0;
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -124,203 +182,33 @@ class _HomePageState extends State<HomePage> {
         final data = AppDataService.instance;
         final unreadNotifs = data.notifications.where((n) => !n.isRead).length;
 
-        // Okunmamış toplam direkt mesaj sayısı
-        final unreadChatCount = data.totalUnreadDirectMessagesCount;
-
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isDesktop = constraints.maxWidth >= 750;
+            final isNarrow = constraints.maxWidth < 750;
 
-            if (isDesktop) {
-              final List<Widget> desktopPages = [
-                FeedView(onOpenChat: () => _navigateToIndex(1)),
-                const DesktopChatView(),
-                const ServersView(),
-                const NotificationsView(),
-                const ProfileView(),
-                const SettingsView(),
-              ];
-
-              return Scaffold(
-                backgroundColor: AppColors.backgroundColor,
-                body: Row(
-                  children: [
-                    // Desktop Sidebar
-                    _buildDesktopSidebar(data, unreadNotifs),
-
-                    // Main View Content
-                    Expanded(
-                      child: desktopPages[_selectedIndex.clamp(0, desktopPages.length - 1)],
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            // ── MOBİL ARAYÜZ (4 Sekmeli Akış / Sohbet / Sunucular / Profil) ──
-            final List<Widget> mobilePages = [
+            final List<Widget> pages = [
               FeedView(onOpenChat: () => _navigateToIndex(1)),
-              const MobileChatView(),
+              isNarrow ? const MobileChatView() : DesktopChatView(narrowScreen: isNarrow),
               const ServersView(),
+              const NotificationsView(),
               const ProfileView(),
+              const SettingsView(),
             ];
 
-            final mobileIndex = _selectedIndex.clamp(0, mobilePages.length - 1);
+            final currentPage = pages[_selectedIndex.clamp(0, pages.length - 1)];
+
+            if (isNarrow) {
+              return _buildMobileShell(data, unreadNotifs, currentPage);
+            }
 
             return Scaffold(
-              backgroundColor: AppColors.backgroundColor,
-              appBar: mobileIndex == 1 // Sohbet sayfasının kendi özel başlığı var
-                  ? null
-                  : AppBar(
-                      backgroundColor: AppColors.surfaceColor,
-                      elevation: 0,
-                      title: Row(
-                        children: [
-                          const GhostLogo(size: 26, showText: false),
-                          const SizedBox(width: 8),
-                          ShaderMask(
-                            shaderCallback: (bounds) => AppColors.neonGradient.createShader(bounds),
-                            child: const Text(
-                              'GHOST CHAT',
-                              style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1.2,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        // Arama & Keşfet
-                        IconButton(
-                          icon: const Icon(Icons.search_rounded, color: Colors.white, size: 22),
-                          tooltip: 'Keşfet & Ara',
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => SearchView(
-                                  onOpenChat: () => _navigateToIndex(1),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        // Bildirimler
-                        IconButton(
-                          icon: Badge(
-                            isLabelVisible: unreadNotifs > 0,
-                            label: Text('$unreadNotifs'),
-                            backgroundColor: AppColors.primaryNeonPurple,
-                            child: const Icon(Icons.notifications_outlined, color: Colors.white, size: 22),
-                          ),
-                          tooltip: 'Bildirimler',
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => const NotificationsView()),
-                            );
-                          },
-                        ),
-                        // Ayarlar
-                        IconButton(
-                          icon: const Icon(Icons.settings_outlined, color: Colors.white, size: 22),
-                          tooltip: 'Ayarlar',
-                          onPressed: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => const SettingsView()),
-                            );
-                          },
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                    ),
-              body: mobilePages[mobileIndex],
-              bottomNavigationBar: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF16161A),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.4),
-                      blurRadius: 16,
-                      offset: const Offset(0, -4),
-                    ),
-                  ],
-                  border: Border(
-                    top: BorderSide(
-                      color: AppColors.primaryNeonPurple.withOpacity(0.18),
-                      width: 1.2,
-                    ),
-                  ),
-                ),
-                child: BottomNavigationBar(
-                  type: BottomNavigationBarType.fixed,
-                  currentIndex: mobileIndex,
-                  onTap: _navigateToIndex,
-                  selectedItemColor: AppColors.primaryNeonPurple,
-                  unselectedItemColor: AppColors.hintText,
-                  backgroundColor: Colors.transparent,
-                  selectedFontSize: 11.5,
-                  unselectedFontSize: 11,
-                  selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold),
-                  elevation: 0,
-                  items: [
-                    BottomNavigationBarItem(
-                      icon: const Padding(
-                        padding: EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.home_outlined),
-                      ),
-                      activeIcon: Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.home_rounded, color: AppColors.primaryNeonPurple),
-                      ),
-                      label: 'Akış',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Badge(
-                        isLabelVisible: unreadChatCount > 0,
-                        label: Text('$unreadChatCount'),
-                        backgroundColor: AppColors.primaryNeonPurple,
-                        child: const Padding(
-                          padding: EdgeInsets.only(bottom: 2),
-                          child: Icon(Icons.chat_bubble_outline_rounded),
-                        ),
-                      ),
-                      activeIcon: Badge(
-                        isLabelVisible: unreadChatCount > 0,
-                        label: Text('$unreadChatCount'),
-                        backgroundColor: AppColors.primaryNeonPurple,
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 2),
-                          child: Icon(Icons.chat_bubble_rounded, color: AppColors.primaryNeonPurple),
-                        ),
-                      ),
-                      label: 'Sohbet',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Padding(
-                        padding: EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.dns_outlined),
-                      ),
-                      activeIcon: Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.dns_rounded, color: AppColors.primaryNeonPurple),
-                      ),
-                      label: 'Sunucular',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: const Padding(
-                        padding: EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.person_outline_rounded),
-                      ),
-                      activeIcon: Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Icon(Icons.person_rounded, color: AppColors.primaryNeonPurple),
-                      ),
-                      label: 'Profil',
-                    ),
-                  ],
-                ),
+              backgroundColor: AppColors.background,
+              body: Row(
+                children: [
+                  _buildDesktopRail(data, unreadNotifs),
+                  Container(width: 1, color: AppColors.border),
+                  Expanded(child: currentPage),
+                ],
               ),
             );
           },
@@ -329,262 +217,324 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _buildDesktopSidebar(AppDataService data, int unreadNotifs) {
-    final osName = kIsWeb
-        ? 'WEB'
-        : Platform.isLinux
-            ? 'LINUX'
-            : Platform.isWindows
-                ? 'WINDOWS'
-                : 'DESKTOP';
+  // ------------------------------------------------------------------
+  // MOBİL KABUK
+  // ------------------------------------------------------------------
 
-    return Container(
-      width: 250,
-      decoration: BoxDecoration(
-        color: AppColors.surfaceColor,
-        border: Border(
-          right: BorderSide(color: AppColors.lightGray, width: 1),
-        ),
-      ),
-      child: Column(
-        children: [
-          // Logo & Brand Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  child: const GhostLogo(size: 44, showText: false),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildMobileShell(AppDataService data, int unreadNotifs, Widget currentPage) {
+    final destinations = [..._primaryDestinations, _profileDestination];
+    // Ayarlar (5) alt menüde yer almadığından, açıkken Profil sekmesi vurgulanır.
+    final navIndex = _selectedIndex.clamp(0, destinations.length - 1);
+
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(56),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border(bottom: BorderSide(color: AppColors.border)),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: SizedBox(
+              height: 56,
+              child: Padding(
+                padding: const EdgeInsets.only(left: AppSpacing.lg, right: AppSpacing.sm),
+                child: Row(
                   children: [
-                    ShaderMask(
-                      shaderCallback: (bounds) =>
-                          AppColors.neonGradient.createShader(bounds),
-                      child: const Text(
+                    const GhostLogo(size: 30, showText: false, glow: false),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
                         'GHOST CHAT',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
+                          color: AppColors.textPrimary,
                           fontSize: 16,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.2,
-                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.4,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Row(
-                      children: [
-                        Icon(Icons.circle, size: 6, color: AppColors.onlineIndicator),
-                        SizedBox(width: 5),
-                        Text(
-                          'Desktop',
-                          style: TextStyle(
-                            color: AppColors.hintText,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    GhostIconButton(
+                      icon: Icons.admin_panel_settings_outlined,
+                      tooltip: 'Yönetici Paneli',
+                      onPressed: () => AdminPanelView.openWithAuth(context),
+                    ),
+                    GhostIconButton(
+                      icon: _selectedIndex == 5 ? Icons.settings_rounded : Icons.settings_outlined,
+                      tooltip: 'Ayarlar',
+                      active: _selectedIndex == 5,
+                      onPressed: () => _navigateToIndex(5),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
-          Divider(color: AppColors.lightGray, height: 1),
-          const SizedBox(height: 12),
-
-          // Nav Items
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: [
-                _buildNavItem(
-                  index: 0,
-                  icon: Icons.home_rounded,
-                  label: 'Ana Akış',
-                ),
-                _buildNavItem(
-                  index: 1,
-                  icon: Icons.chat_bubble_rounded,
-                  label: 'Sohbetler',
-                ),
-                _buildNavItem(
-                  index: 2,
-                  icon: Icons.dns_rounded,
-                  label: 'Sunucular',
-                ),
-                _buildNavItem(
-                  index: 3,
-                  icon: Icons.notifications_rounded,
-                  label: 'Bildirimler',
-                  badgeCount: unreadNotifs,
-                ),
-                _buildNavItem(
-                  index: 4,
-                  icon: Icons.person_rounded,
-                  label: 'Profilim',
-                ),
-                _buildNavItem(
-                  index: 5,
-                  icon: Icons.settings_rounded,
-                  label: 'Ayarlar',
-                ),
-                Divider(color: AppColors.lightGray.withOpacity(0.4), height: 24),
-                ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.admin_panel_settings_rounded, color: Colors.amberAccent, size: 20),
-                  title: const Text('Yönetici Paneli', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  hoverColor: Colors.amberAccent.withOpacity(0.15),
-                  onTap: () => AdminPanelView.openWithAuth(context),
-                ),
-              ],
-            ),
+        ),
+      ),
+      body: currentPage,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: AppColors.border)),
+        ),
+        child: NavigationBarTheme(
+          data: NavigationBarThemeData(
+            backgroundColor: AppColors.surface,
+            surfaceTintColor: Colors.transparent,
+            indicatorColor: AppColors.accentSoft,
+            elevation: 0,
+            height: 64,
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            labelTextStyle: WidgetStateProperty.resolveWith((states) {
+              final selected = states.contains(WidgetState.selected);
+              return TextStyle(
+                fontSize: 11.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? AppColors.textPrimary : AppColors.textSecondary,
+              );
+            }),
+            iconTheme: WidgetStateProperty.resolveWith((states) {
+              final selected = states.contains(WidgetState.selected);
+              return IconThemeData(
+                size: 22,
+                color: selected ? AppColors.accent : AppColors.textSecondary,
+              );
+            }),
           ),
-
-          // User Card at Bottom of Sidebar
-          Container(
-            padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppColors.darkGray,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                  color: AppColors.lightGray.withOpacity(0.5)),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 18,
-                  backgroundColor: AppColors.primaryNeonPurple,
-                  child: Text(
-                    data.currentUser.fullName.isNotEmpty
-                        ? data.currentUser.fullName.substring(0, 1)
-                        : 'G',
-                    style: const TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
+          child: NavigationBar(
+            selectedIndex: navIndex,
+            onDestinationSelected: (i) => _navigateToIndex(destinations[i].index),
+            destinations: [
+              for (final d in destinations)
+                NavigationDestination(
+                  tooltip: d.title,
+                  label: d.label,
+                  icon: _withBadge(Icon(d.icon), _badgeFor(d.index, data, unreadNotifs)),
+                  selectedIcon: _withBadge(Icon(d.activeIcon), _badgeFor(d.index, data, unreadNotifs)),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        data.currentUser.fullName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                        ),
-                      ),
-                      Text(
-                        '@${data.currentUser.username}',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppColors.hintText,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: data.currentUser.isOnline
-                        ? AppColors.onlineIndicator
-                        : AppColors.offlineIndicator,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildNavItem({
-    required int index,
-    required IconData icon,
-    required String label,
-    String? badgeText,
-    int? badgeCount,
-  }) {
-    final isSelected = _selectedIndex == index;
+  Widget _withBadge(Widget icon, int count) {
+    if (count <= 0) return icon;
+    return Badge(
+      label: Text(count > 99 ? '99+' : '$count'),
+      backgroundColor: AppColors.errorColor,
+      textColor: Colors.white,
+      child: icon,
+    );
+  }
 
+  // ------------------------------------------------------------------
+  // MASAÜSTÜ NAVİGASYON RAYI
+  // ------------------------------------------------------------------
+
+  Widget _buildDesktopRail(AppDataService data, int unreadNotifs) {
+    final user = data.currentUser;
     return Container(
-      margin: const EdgeInsets.only(bottom: 4),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? AppColors.primaryNeonPurple.withOpacity(0.2)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: ListTile(
-        dense: true,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
-        leading: Icon(
-          icon,
-          color: isSelected
-              ? AppColors.primaryNeonPurple
-              : AppColors.secondaryText,
-          size: 22,
-        ),
-        title: Text(
-          label,
-          style: TextStyle(
-            color: isSelected ? Colors.white : AppColors.secondaryText,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            fontSize: 14,
-          ),
-        ),
-        trailing: badgeText != null
-            ? Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryNeonPurple,
-                  borderRadius: BorderRadius.circular(8),
+      width: 76,
+      color: AppColors.surface,
+      child: SafeArea(
+        right: false,
+        child: Column(
+          children: [
+            const SizedBox(height: AppSpacing.lg),
+            Tooltip(
+              message: 'GHOST CHAT',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => _navigateToIndex(0),
+                  child: const GhostLogo(size: 40, showText: false, glow: false),
                 ),
-                child: Text(
-                  badgeText,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Container(width: 32, height: 1, color: AppColors.border),
+            const SizedBox(height: AppSpacing.md),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final d in _primaryDestinations)
+                      _RailItem(
+                        icon: d.icon,
+                        activeIcon: d.activeIcon,
+                        tooltip: d.title,
+                        selected: _selectedIndex == d.index,
+                        badgeCount: _badgeFor(d.index, data, unreadNotifs),
+                        onTap: () => _navigateToIndex(d.index),
+                      ),
+                  ],
                 ),
-              )
-            : (badgeCount != null && badgeCount > 0)
-                ? Container(
-                    padding: const EdgeInsets.all(6),
-                    decoration: const BoxDecoration(
-                      color: Colors.redAccent,
+              ),
+            ),
+            _RailItem(
+              icon: Icons.admin_panel_settings_outlined,
+              activeIcon: Icons.admin_panel_settings_rounded,
+              tooltip: 'Yönetici Paneli',
+              selected: false,
+              onTap: () => AdminPanelView.openWithAuth(context),
+            ),
+            _RailItem(
+              icon: Icons.settings_outlined,
+              activeIcon: Icons.settings_rounded,
+              tooltip: 'Ayarlar',
+              selected: _selectedIndex == 5,
+              onTap: () => _navigateToIndex(5),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Tooltip(
+              message: user.fullName.isNotEmpty ? '${user.fullName} · Profilim' : 'Profilim',
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  onTap: () => _navigateToIndex(4),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                    ),
-                    child: Text(
-                      '$badgeCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
+                      border: Border.all(
+                        color: _selectedIndex == 4 ? AppColors.accent : Colors.transparent,
+                        width: 2,
                       ),
                     ),
-                  )
-                : null,
-        onTap: () => _navigateToIndex(index),
+                    child: ProfileAvatar(
+                      imageUrl: user.profileImageUrl,
+                      name: user.fullName,
+                      size: 38,
+                      isOnline: user.isOnline,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NavDestination {
+  final int index;
+  final String label;
+  final String title;
+  final IconData icon;
+  final IconData activeIcon;
+
+  const _NavDestination({
+    required this.index,
+    required this.label,
+    required this.title,
+    required this.icon,
+    required this.activeIcon,
+  });
+}
+
+/// Navigasyon rayındaki tek bir ikon: aktif göstergesi, rozet ve ipucu içerir.
+class _RailItem extends StatefulWidget {
+  final IconData icon;
+  final IconData activeIcon;
+  final String tooltip;
+  final bool selected;
+  final int badgeCount;
+  final VoidCallback onTap;
+
+  const _RailItem({
+    required this.icon,
+    required this.activeIcon,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+    this.badgeCount = 0,
+  });
+
+  @override
+  State<_RailItem> createState() => _RailItemState();
+}
+
+class _RailItemState extends State<_RailItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = widget.selected;
+    final bg = selected
+        ? AppColors.accentSoft
+        : (_hovered ? AppColors.surfaceHover.withOpacity(0.6) : Colors.transparent);
+    final fg = selected ? AppColors.accent : (_hovered ? AppColors.textPrimary : AppColors.textSecondary);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: SizedBox(
+        width: 76,
+        height: 48,
+        child: Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            // Sol aktif göstergesi
+            Positioned(
+              left: 0,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOut,
+                width: 4,
+                height: selected ? 24 : (_hovered ? 10 : 0),
+                decoration: BoxDecoration(
+                  color: selected ? AppColors.accent : AppColors.textSecondary,
+                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: widget.tooltip,
+              waitDuration: const Duration(milliseconds: 300),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                onEnter: (_) => setState(() => _hovered = true),
+                onExit: (_) => setState(() => _hovered = false),
+                child: GestureDetector(
+                  onTap: widget.onTap,
+                  behavior: HitTestBehavior.opaque,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(selected ? widget.activeIcon : widget.icon, color: fg, size: 22),
+                        if (widget.badgeCount > 0)
+                          Positioned(
+                            top: 4,
+                            right: 2,
+                            child: GhostBadge(count: widget.badgeCount),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

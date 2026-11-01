@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "654170735883-ebs4d7sq3elhdkjffkbp5o12vnig2kh1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ghostech.ghoschat",
+            "certificate_hash": "a131d2f06585e250bdf15baf5731d9eb57dad9bf"
+          }
+        },
+        {
           "client_id": "654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com",
           "client_type": 3
         }
@@ -56,6 +64,14 @@
           "android_info": {
             "package_name": "com.GHOSTECH.GHOSCHAT",
             "certificate_hash": "e19a4dde0eecdf5fe1a80c78ad0635fc899c3a3e"
+          }
+        },
+        {
+          "client_id": "654170735883-ebs4d7sq3elhdkjffkbp5o12vnig2kh1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.GHOSTECH.GHOSCHAT",
+            "certificate_hash": "a131d2f06585e250bdf15baf5731d9eb57dad9bf"
           }
         },
         {

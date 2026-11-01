@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'chat_page.dart';
 
 class MobileChatView extends StatefulWidget {
-  const MobileChatView({super.key});
+  final bool showAppBar;
+  const MobileChatView({super.key, this.showAppBar = false});
 
   @override
   State<MobileChatView> createState() => _MobileChatViewState();
@@ -18,29 +21,6 @@ class _MobileChatViewState extends State<MobileChatView> {
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  Color _avatarColor(String key) {
-    final colors = [
-      AppColors.primaryNeonPurple,
-      const Color(0xFF00F0FF),
-      const Color(0xFFFF007F),
-      const Color(0xFF6366F1),
-      const Color(0xFF10B981),
-      const Color(0xFFF59E0B),
-    ];
-    return colors[key.hashCode.abs() % colors.length];
-  }
-
-  String _formatTime(DateTime dt) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final msgDate = DateTime(dt.year, dt.month, dt.day);
-    if (today == msgDate) {
-      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-    }
-    if (today.difference(msgDate).inDays == 1) return 'Dün';
-    return '${dt.day}.${dt.month}';
   }
 
   void _openChatWith(BuildContext context, GhostUserModel user) {
@@ -61,197 +41,72 @@ class _MobileChatViewState extends State<MobileChatView> {
     );
   }
 
-  void _showNewChatModal(BuildContext context, AppDataService data) {
-    final searchCtrl = TextEditingController();
-    List<GhostUserModel> results = [];
-
-    showModalBottomSheet(
+  Future<void> _showNewChatModal(BuildContext context, AppDataService data) async {
+    final selected = await showModalBottomSheet<GhostUserModel>(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surfaceColor,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
       ),
       builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final mutualFriends = data.allUsers
-                .where((u) => u.uid != data.currentUser.uid && data.isMutualFollow(u.uid))
-                .toList();
-
-            return Padding(
-              padding: EdgeInsets.only(
-                top: 16,
-                left: 20,
-                right: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white24,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
+        return Padding(
+          padding: EdgeInsets.only(
+            top: 10,
+            left: 16,
+            right: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.veryLightGray,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Yeni Sohbet Başlat',
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Yeni Sohbet',
                         style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
                           color: AppColors.primaryText,
                         ),
                       ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppColors.hintText),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: searchCtrl,
-                    style: const TextStyle(color: Colors.white),
-                    onChanged: (val) async {
-                      if (val.trim().isEmpty) {
-                        setModalState(() => results = []);
-                        return;
-                      }
-                      final res = await data.searchUsers(val);
-                      setModalState(() => results = res);
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'Kullanıcı adı veya isim ile ara...',
-                      hintStyle: TextStyle(color: AppColors.hintText, fontSize: 14),
-                      prefixIcon: Icon(Icons.search_rounded, color: AppColors.primaryNeonPurple),
-                      filled: true,
-                      fillColor: AppColors.backgroundColor,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
-                      ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  if (results.isNotEmpty) ...[
-                    Text(
-                      'Arama Sonuçları',
-                      style: TextStyle(color: AppColors.secondaryText, fontSize: 13, fontWeight: FontWeight.bold),
+                    GhostIconButton(
+                      icon: Icons.close_rounded,
+                      size: 36,
+                      tooltip: 'Kapat',
+                      onPressed: () => Navigator.pop(ctx),
                     ),
-                    const SizedBox(height: 8),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 250),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: results.length,
-                        itemBuilder: (_, i) {
-                          final u = results[i];
-                          final isGT = data.isMutualFollow(u.uid);
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: CircleAvatar(
-                              backgroundColor: _avatarColor(u.username),
-                              backgroundImage: u.profileImageUrl != null
-                                  ? NetworkImage(u.profileImageUrl!)
-                                  : null,
-                              child: u.profileImageUrl == null
-                                  ? Text(u.fullName.isNotEmpty ? u.fullName[0].toUpperCase() : '?',
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))
-                                  : null,
-                            ),
-                            title: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(u.fullName,
-                                      style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.bold)),
-                                ),
-                                if (isGT)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF10B981).withOpacity(0.2),
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(color: const Color(0xFF10B981), width: 0.8),
-                                    ),
-                                    child: const Text('GT 🤝', style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.bold)),
-                                  ),
-                              ],
-                            ),
-                            subtitle: Text('@${u.username}', style: TextStyle(color: AppColors.hintText, fontSize: 12)),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _openChatWith(context, u);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ] else ...[
-                    Text(
-                      'Takipleştiğin Kişiler (GT)',
-                      style: TextStyle(color: AppColors.secondaryText, fontSize: 13, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    if (mutualFriends.isEmpty)
-                      Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24),
-                        child: Center(
-                          child: Text(
-                            'Henüz karşılıklı takipleştiğin (GT) kimse yok.\nKeşfet sekmesinden kullanıcıları takip et!',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppColors.hintText, fontSize: 13, height: 1.4),
-                          ),
-                        ),
-                      )
-                    else
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 220),
-                        child: ListView.builder(
-                          shrinkWrap: true,
-                          itemCount: mutualFriends.length,
-                          itemBuilder: (_, i) {
-                            final u = mutualFriends[i];
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: CircleAvatar(
-                                backgroundColor: _avatarColor(u.username),
-                                backgroundImage: u.profileImageUrl != null
-                                    ? NetworkImage(u.profileImageUrl!)
-                                    : null,
-                                child: u.profileImageUrl == null
-                                    ? Text(u.fullName.isNotEmpty ? u.fullName[0].toUpperCase() : '?',
-                                        style: const TextStyle(color: Colors.white))
-                                    : null,
-                              ),
-                              title: Text(u.fullName, style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.w600)),
-                              subtitle: Text('@${u.username}', style: TextStyle(color: AppColors.hintText, fontSize: 12)),
-                              trailing: Icon(Icons.arrow_forward_ios_rounded, color: AppColors.hintText, size: 14),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                _openChatWith(context, u);
-                              },
-                            );
-                          },
-                        ),
-                      ),
                   ],
-                ],
-              ),
-            );
-          },
+                ),
+                const SizedBox(height: 10),
+                ChatUserPicker(
+                  maxListHeight: 280,
+                  onSelected: (u) => Navigator.pop(ctx, u),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );
+    if (selected == null || !mounted) return;
+    _openChatWith(this.context, selected);
   }
 
   @override
@@ -268,8 +123,7 @@ class _MobileChatViewState extends State<MobileChatView> {
         final filtered = allContacts.where((u) {
           if (_activeTab == 1 && !data.isMutualFollow(u.uid)) return false;
           if (query.isEmpty) return true;
-          return u.fullName.toLowerCase().contains(query) ||
-              u.username.toLowerCase().contains(query);
+          return u.fullName.toLowerCase().contains(query) || u.username.toLowerCase().contains(query);
         }).toList();
 
         // Aktif sohbetleri son mesaj tarihine göre sırala
@@ -281,144 +135,113 @@ class _MobileChatViewState extends State<MobileChatView> {
           return timeB.compareTo(timeA);
         });
 
-        // Çevrimiçi / GT arkadaşlar strip'i
+        // Çevrimiçi / GT arkadaşlar şeridi
         final onlineMutuals = allContacts.where((u) => u.isOnline || data.isMutualFollow(u.uid)).toList();
 
         return Scaffold(
           backgroundColor: AppColors.backgroundColor,
-          appBar: AppBar(
-            backgroundColor: AppColors.surfaceColor,
-            elevation: 0,
-            title: ShaderMask(
-              shaderCallback: (bounds) => AppColors.neonGradient.createShader(bounds),
-              child: const Text(
-                'Sohbetler',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-            actions: [
-              IconButton(
-                icon: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.neonGradient,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.add, color: Colors.white, size: 20),
-                ),
-                tooltip: 'Yeni Sohbet',
-                onPressed: () => _showNewChatModal(context, data),
-              ),
-              const SizedBox(width: 8),
-            ],
+          floatingActionButton: FloatingActionButton(
+            backgroundColor: AppColors.primaryNeonPurple,
+            foregroundColor: Colors.white,
+            elevation: 2,
+            highlightElevation: 4,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg)),
+            tooltip: 'Yeni Sohbet',
+            onPressed: () => _showNewChatModal(context, data),
+            child: const Icon(Icons.edit_rounded, size: 22),
           ),
+          appBar: widget.showAppBar
+              ? AppBar(
+                  backgroundColor: AppColors.surfaceColor,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  scrolledUnderElevation: 0,
+                  shape: Border(bottom: BorderSide(color: AppColors.borderColor)),
+                  title: Text(
+                    'Sohbetler',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryText,
+                    ),
+                  ),
+                  actions: [
+                    GhostIconButton(
+                      icon: Icons.edit_square,
+                      tooltip: 'Yeni Sohbet',
+                      onPressed: () => _showNewChatModal(context, data),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                )
+              : null,
           body: Column(
             children: [
-              // Arama Çubuğu
+              // Arama çubuğu
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: TextField(
-                  controller: _searchCtrl,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Sohbetlerde veya kişilerde ara...',
-                    hintStyle: TextStyle(color: AppColors.hintText, fontSize: 13),
-                    prefixIcon: Icon(Icons.search_rounded, color: AppColors.hintText, size: 20),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.clear, color: AppColors.hintText, size: 18),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppColors.surfaceColor,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: AppColors.lightGray.withOpacity(0.5)),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Stack(
+                  alignment: Alignment.centerRight,
+                  children: [
+                    GhostSearchField(
+                      controller: _searchCtrl,
+                      hint: 'Sohbetlerde veya kişilerde ara',
+                      onChanged: (_) => setState(() {}),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: AppColors.lightGray.withOpacity(0.5)),
-                    ),
-                  ),
+                    if (_searchCtrl.text.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: GhostIconButton(
+                          icon: Icons.close_rounded,
+                          size: 32,
+                          tooltip: 'Temizle',
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() {});
+                          },
+                        ),
+                      ),
+                  ],
                 ),
               ),
 
-              // Instagram Tarzı Hikaye / Hızlı Sohbet Strip'i
-              if (onlineMutuals.isNotEmpty)
+              // Hızlı sohbet şeridi (çevrimiçi / GT)
+              if (onlineMutuals.isNotEmpty && query.isEmpty)
                 SizedBox(
-                  height: 95,
+                  height: 92,
                   child: ListView.builder(
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     itemCount: onlineMutuals.length,
                     itemBuilder: (_, i) {
                       final u = onlineMutuals[i];
                       final isGT = data.isMutualFollow(u.uid);
-                      return GestureDetector(
+                      final name = u.fullName.trim().isNotEmpty ? u.fullName : u.username;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
                         onTap: () => _openChatWith(context, u),
-                        child: Container(
-                          width: 68,
-                          margin: const EdgeInsets.only(right: 12),
+                        child: SizedBox(
+                          width: 66,
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Stack(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(2.5),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      gradient: isGT
-                                          ? AppColors.neonGradient
-                                          : const LinearGradient(colors: [Color(0xFF3B82F6), Color(0xFF10B981)]),
-                                    ),
-                                    child: CircleAvatar(
-                                      radius: 24,
-                                      backgroundColor: AppColors.surfaceColor,
-                                      backgroundImage: u.profileImageUrl != null
-                                          ? NetworkImage(u.profileImageUrl!)
-                                          : null,
-                                      child: u.profileImageUrl == null
-                                          ? Text(
-                                              u.fullName.isNotEmpty ? u.fullName[0].toUpperCase() : '?',
-                                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                                            )
-                                          : null,
-                                    ),
-                                  ),
-                                  if (u.isOnline)
-                                    Positioned(
-                                      right: 2,
-                                      bottom: 2,
-                                      child: Container(
-                                        width: 12,
-                                        height: 12,
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFF10B981),
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: AppColors.backgroundColor, width: 2),
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                              GhostAvatar(
+                                imageUrl: u.profileImageUrl,
+                                name: name,
+                                size: 50,
+                                showRing: isGT,
+                                isOnline: u.isOnline ? true : null,
                               ),
-                              const SizedBox(height: 5),
+                              const SizedBox(height: 6),
                               Text(
-                                u.fullName.split(' ').first,
+                                name.split(' ').first,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: AppColors.primaryText, fontSize: 11, fontWeight: FontWeight.w500),
+                                style: TextStyle(
+                                  color: AppColors.secondaryText,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ],
                           ),
@@ -428,202 +251,59 @@ class _MobileChatViewState extends State<MobileChatView> {
                   ),
                 ),
 
-              // Sekme Seçici: [Tümü] | [Takipleşenler (GT)]
+              // Sekme seçici: [Tümü] | [Takipleşenler (GT)]
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
                 child: Row(
                   children: [
-                    _buildFilterChip('Tüm Sohbetler', 0),
+                    _buildFilterChip('Tümü', 0),
                     const SizedBox(width: 8),
-                    _buildFilterChip('🤝 Takipleşenler (GT)', 1),
+                    _buildFilterChip('Takipleşenler (GT)', 1),
                   ],
                 ),
               ),
 
-              // Sohbet Listesi
+              // Sohbet listesi
               Expanded(
                 child: filtered.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              query.isNotEmpty ? Icons.search_off_rounded : Icons.chat_bubble_outline_rounded,
-                              size: 56,
-                              color: AppColors.hintText.withOpacity(0.5),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              query.isNotEmpty ? '"$query" sohbetlerde bulunamadı' : 'Henüz sohbet bulunmuyor',
-                              style: TextStyle(color: AppColors.secondaryText, fontSize: 16, fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 8),
-                            if (query.isNotEmpty)
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primaryNeonPurple,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                                ),
-                                icon: const Icon(Icons.person_search_rounded, size: 18),
-                                label: const Text('Yeni Kişi Ara ve Sohbet Et'),
+                    ? GhostEmptyState(
+                        icon: query.isNotEmpty ? Icons.search_off_rounded : Icons.chat_bubble_outline_rounded,
+                        title: query.isNotEmpty ? 'Sonuç bulunamadı' : 'Henüz sohbet yok',
+                        message: query.isNotEmpty
+                            ? '"${_searchCtrl.text.trim()}" sohbetlerinde bulunamadı.'
+                            : (_activeTab == 1
+                                ? 'Karşılıklı takipleştiğin kimse yok. Keşfet sekmesinden kullanıcıları takip edebilirsin.'
+                                : 'Yeni bir sohbet başlatmak için sağ alttaki butona dokun.'),
+                        action: query.isNotEmpty
+                            ? GhostButton(
+                                label: 'Yeni Kişi Ara',
+                                icon: Icons.person_search_rounded,
+                                compact: true,
                                 onPressed: () => _showNewChatModal(context, data),
                               )
-                            else
-                              Text(
-                                'Yeni bir sohbet başlatmak için sağ üstteki (+) butonuna dokun.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: AppColors.hintText, fontSize: 13),
-                              ),
-                          ],
-                        ),
+                            : null,
                       )
-                    : ListView.separated(
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 96),
                         itemCount: filtered.length,
-                        separatorBuilder: (_, __) => Divider(
-                          height: 1,
-                          color: AppColors.lightGray.withOpacity(0.3),
-                          indent: 74,
-                        ),
                         itemBuilder: (context, index) {
                           final user = filtered[index];
                           final messages = data.getMessagesForUser(user.uid);
                           final lastMsg = messages.isNotEmpty ? messages.last : null;
-                          final unreadCount = messages.where((m) => m.senderUid == user.uid && !m.isRead).length;
                           final isGT = data.isMutualFollow(user.uid);
+                          final preview = lastMsg != null ? chatPreviewText(lastMsg, myUid) : '';
 
-                          return InkWell(
+                          return ChatConversationTile(
+                            user: user,
+                            avatarSize: 50,
+                            preview: preview.isNotEmpty
+                                ? preview
+                                : (isGT ? 'Karşılıklı takipleşiyorsunuz · Mesaj yaz' : 'Mesajlaşmak için dokun'),
+                            previewIsPlaceholder: preview.isEmpty,
+                            time: lastMsg != null ? chatListTime(lastMsg.timestamp) : '',
+                            unread: data.unreadCount(user.uid),
+                            isMutual: isGT,
                             onTap: () => _openChatWith(context, user),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              child: Row(
-                                children: [
-                                  // Avatar
-                                  Stack(
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 26,
-                                        backgroundColor: _avatarColor(user.username),
-                                        backgroundImage: user.profileImageUrl != null
-                                            ? NetworkImage(user.profileImageUrl!)
-                                            : null,
-                                        child: user.profileImageUrl == null
-                                            ? Text(
-                                                user.fullName.isNotEmpty ? user.fullName[0].toUpperCase() : '?',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 18,
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                      if (user.isOnline)
-                                        Positioned(
-                                          right: 0,
-                                          bottom: 0,
-                                          child: Container(
-                                            width: 14,
-                                            height: 14,
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFF10B981),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(color: AppColors.surfaceColor, width: 2),
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(width: 14),
-
-                                  // İsim ve Son Mesaj
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Expanded(
-                                              child: Row(
-                                                children: [
-                                                  Flexible(
-                                                    child: Text(
-                                                      user.fullName,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: AppColors.primaryText,
-                                                        fontSize: 16,
-                                                        fontWeight: unreadCount > 0 ? FontWeight.bold : FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  if (isGT) ...[
-                                                    const SizedBox(width: 6),
-                                                    Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                                      decoration: BoxDecoration(
-                                                        color: const Color(0xFF10B981).withOpacity(0.15),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                      ),
-                                                      child: const Text('GT', style: TextStyle(color: Color(0xFF10B981), fontSize: 9, fontWeight: FontWeight.bold)),
-                                                    ),
-                                                  ],
-                                                ],
-                                              ),
-                                            ),
-                                            if (lastMsg != null)
-                                              Text(
-                                                _formatTime(lastMsg.timestamp),
-                                                style: TextStyle(
-                                                  color: unreadCount > 0 ? AppColors.primaryNeonPurple : AppColors.hintText,
-                                                  fontSize: 12,
-                                                  fontWeight: unreadCount > 0 ? FontWeight.bold : FontWeight.normal,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: Text(
-                                                lastMsg != null
-                                                    ? (lastMsg.text.isNotEmpty
-                                                        ? lastMsg.text
-                                                        : (lastMsg.imageUrl != null ? '📷 Fotoğraf' : ''))
-                                                    : (isGT ? 'Karşılıklı takipleşiyorsunuz • Mesaj yaz 💬' : 'Mesajlaşmak için dokun'),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: unreadCount > 0 ? Colors.white : AppColors.secondaryText,
-                                                  fontSize: 13,
-                                                  fontWeight: unreadCount > 0 ? FontWeight.w600 : FontWeight.normal,
-                                                ),
-                                              ),
-                                            ),
-                                            if (unreadCount > 0)
-                                              Container(
-                                                margin: const EdgeInsets.only(left: 8),
-                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  gradient: AppColors.neonGradient,
-                                                  borderRadius: BorderRadius.circular(10),
-                                                ),
-                                                child: Text(
-                                                  '$unreadCount',
-                                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           );
                         },
                       ),
@@ -637,24 +317,24 @@ class _MobileChatViewState extends State<MobileChatView> {
 
   Widget _buildFilterChip(String label, int index) {
     final isSelected = _activeTab == index;
-    return GestureDetector(
-      onTap: () => setState(() => _activeTab = index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryNeonPurple : AppColors.surfaceColor,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? AppColors.primaryNeonPurple : AppColors.lightGray.withOpacity(0.4),
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: isSelected ? Colors.white : AppColors.secondaryText,
-            fontSize: 12,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+    return Material(
+      color: isSelected ? AppColors.accentSoft : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        side: BorderSide(color: isSelected ? Colors.transparent : AppColors.borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: isSelected ? AppColors.primaryNeonPurple : AppColors.secondaryText,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ),

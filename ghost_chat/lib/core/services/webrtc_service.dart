@@ -1,582 +1,836 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import 'call_foreground_service.dart';
 import 'call_signaling_service.dart';
 
+/// Karşı tarafın medya durumu (kamera açık mı, ekran paylaşıyor mu, mikrofon kapalı mı).
+class RemoteMediaState {
+  final bool video;
+  final bool screen;
+  final bool muted;
+  final int ts;
+
+  const RemoteMediaState({
+    this.video = false,
+    this.screen = false,
+    this.muted = false,
+    this.ts = 0,
+  });
+
+  bool get showsVideo => video || screen;
+
+  Map<String, dynamic> toMap() => {'video': video, 'screen': screen, 'muted': muted, 'ts': ts};
+
+  static RemoteMediaState? fromMap(dynamic raw) {
+    if (raw is! Map) return null;
+    return RemoteMediaState(
+      video: raw['video'] == true,
+      screen: raw['screen'] == true,
+      muted: raw['muted'] == true,
+      ts: (raw['ts'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+/// Bire bir sesli / görüntülü arama için WebRTC motoru.
+///
+/// Tasarım ilkeleri:
+/// * Ses ve video için iki sabit transceiver kullanılır. Video transceiver
+///   sesli aramada da `sendrecv` olarak açılır; böylece kamera açma veya
+///   ekran paylaşımı yeniden SDP pazarlığı gerektirmeden
+///   `RTCRtpSender.replaceTrack` ile yapılır.
+/// * Medya durumu (kamera / ekran / mikrofon) hem DataChannel hem de sinyal
+///   kanalı üzerinden karşı tarafa bildirilir.
+/// * Uzak ICE adayları uzak SDP ayarlanana kadar kuyrukta bekletilir.
+///
+/// SES KALİTESİ OPTİMİZASYONLARI:
+/// * AEC (Acoustic Echo Cancellation), ANS (Automatic Noise Suppression),
+///   AGC (Automatic Gain Control) varsayılan olarak açıktır (openLocalMedia).
+/// * Opus codec ayarları: FEC (Forward Error Correction) paket kaybını telafi
+///   eder, DTX (Discontinuous Transmission) sessizlik sırasında bant genişliği
+///   tasarrufu sağlar, bitrate 32-40kbps sohbet için idealdir.
+///   NOT: Flutter WebRTC bu ayarları doğrudan API olarak sunmaz; sunucu/SDP
+///   seviyesinde yapılandırılmalıdır.
+/// * Jitter Buffer: WebRTC'nin otomatik jitter buffer'ı kullanılır, manuel
+///   ayar gerekli değildir.
+///
+/// AĞ GEÇİŞİ VE TURN GEREKSİNİMLERİ:
+/// * Aşağıdaki STUN/TURN sunucuları farklı ağlar arası (farklı şehirler,
+///   mobil veri ↔ Wi-Fi) güvenilir bağlantı için YETERLİ DEĞİLDİR.
+/// * Üretim ortamında TURN sunucusu (Coturn/Twilio/Metered ücretli/LiveKit)
+///   yapılandırılmalıdır.
+/// * TCP fallback NAT/güvenlik duvarı kısıtlamalarına karşı önerilir.
 class WebRTCService {
-  RTCPeerConnection? _peerConnection;
-  MediaStream? _localStream;
-  MediaStream? _remoteStream;
+  /// ============================================================================
+  /// ICE SUNUCULARI - ÜRETİM İÇİN GÜNCELLEME GEREKLİ!
+  /// ============================================================================
+  /// UYARI: Aşağıdaki ücretsiz TURN sunucuları test içindir.
+  /// Farklı ağlardaki kullanıcılar (mobil veri ↔ ev Wi-Fi'si, farklı şehirler)
+  /// için güvenilir bağlantı, KENDİ TURN sunucunuzu (Coturn, Metered ücretli,
+  /// Twilio, LiveKit Cloud vb.) eklemenizi gerektirir.
+  /// 
+  /// Önerilen yapılandırma:
+  /// 1. Coturn sunucusunu VPS'te kurun (UDP + TCP)
+  /// 2. TCP fallback ekleyin (güvenlik duvarı kısıtlamaları için)
+  /// 3. turn:your-turn-server.com:3478 (UDP)
+  /// 4. turn:your-turn-server.com:3478?transport=tcp (TCP fallback)
+  /// ============================================================================
+  static List<Map<String, dynamic>> iceServers = [
+    {
+      'urls': [
+        'stun:stun.l.google.com:19302',
+        'stun:stun1.l.google.com:19302',
+        'stun:stun.cloudflare.com:3478',
+      ],
+    },
+    {
+      'urls': [
+        'turn:openrelay.metered.ca:80',
+        'turn:openrelay.metered.ca:443',
+        'turn:openrelay.metered.ca:443?transport=tcp',
+      ],
+      'username': 'openrelayproject',
+      'credential': 'openrelayproject',
+    },
+  ];
+
+  RTCPeerConnection? _pc;
+  RTCDataChannel? _dc;
+  RTCRtpSender? _audioSender;
+  RTCRtpSender? _videoSender;
+
+  MediaStream? _micStream;
+  MediaStream? _cameraStream;
   MediaStream? _screenStream;
-  bool _isScreenSharing = false;
+  MediaStream? _remoteStream;
+  MediaStream? _remoteFallbackStream;
 
-  MediaStream? get localStream => _localStream;
+  String? _callId;
+  bool _isCaller = false;
+  bool _remoteDescriptionSet = false;
+  bool _offerHandled = false;
+  bool _answerHandled = false;
+  bool _closed = false;
+  final List<Map<String, dynamic>> _pendingRemoteIce = [];
+
+  bool _micEnabled = true;
+  bool _screenSharing = false;
+  String _facingMode = 'user';
+
+  RemoteMediaState _remoteState = const RemoteMediaState();
+  bool _remoteStateKnown = false;
+
+  final _remoteStreamCtrl = StreamController<MediaStream>.broadcast();
+  final _remoteStateCtrl = StreamController<RemoteMediaState>.broadcast();
+  final _connectionCtrl = StreamController<RTCPeerConnectionState>.broadcast();
+  final _localChangedCtrl = StreamController<void>.broadcast();
+
+  // ---------------- Okuma API'si ----------------
+  Stream<MediaStream> get remoteStreamUpdates => _remoteStreamCtrl.stream;
+  Stream<RemoteMediaState> get remoteStateUpdates => _remoteStateCtrl.stream;
+  Stream<RTCPeerConnectionState> get connectionStateUpdates => _connectionCtrl.stream;
+
+  /// Yerel önizleme / durum değiştiğinde tetiklenir.
+  Stream<void> get localChanges => _localChangedCtrl.stream;
+
   MediaStream? get remoteStream => _remoteStream;
+  MediaStream? get cameraStream => _cameraStream;
   MediaStream? get screenStream => _screenStream;
-  bool get isScreenSharing => _isScreenSharing;
-  
-  final List<RTCIceCandidate> _iceCandidateQueue = [];
-  bool _isRemoteDescriptionSet = false;
-  
-  final _remoteStreamController = StreamController<MediaStream>.broadcast();
-  Stream<MediaStream> get remoteStreamUpdates => _remoteStreamController.stream;
+  RemoteMediaState get remoteState => _remoteState;
+  bool get remoteStateKnown => _remoteStateKnown;
+  bool get isMicEnabled => _micEnabled;
+  bool get isCameraEnabled => _cameraStream?.getVideoTracks().isNotEmpty ?? false;
+  bool get isScreenSharing => _screenSharing;
+  bool get hasMicrophone => _micStream?.getAudioTracks().isNotEmpty ?? false;
+  bool get isFrontCamera => _facingMode == 'user';
 
-  Function(RTCPeerConnectionState)? onConnectionStateChanged;
-  Function(RTCIceConnectionState)? onIceConnectionStateChanged;
+  static bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  static bool get isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
-  // STUN/TURN sunucuları (4G/5G Hücresel Veri ve Simetrik NAT aşımı için OpenRelay TURN)
-  final Map<String, dynamic> _configuration = {
-    'iceServers': [
-      {'urls': 'stun:stun.l.google.com:19302'},
-      {'urls': 'stun:stun1.l.google.com:19302'},
-      {'urls': 'stun:stun2.l.google.com:19302'},
-      {'urls': 'stun:stun3.l.google.com:19302'},
-      {'urls': 'stun:stun4.l.google.com:19302'},
-      {'urls': 'stun:stun.cloudflare.com:3478'},
-      {'urls': 'stun:global.stun.twilio.com:3478'},
-      {
-        'urls': [
-          'turn:openrelay.metered.ca:80',
-          'turn:openrelay.metered.ca:443',
-          'turn:openrelay.metered.ca:443?transport=tcp',
-          'turns:openrelay.metered.ca:443?transport=tcp',
-        ],
-        'username': 'openrelayproject',
-        'credential': 'openrelayproject',
+  /// Ekran paylaşımı bu platformda destekleniyor mu?
+  static bool get screenShareSupported => !kIsWeb && !Platform.isIOS;
+
+  // =====================================================================
+  // YEREL MEDYA
+  // =====================================================================
+
+  /// Mikrofonu (zorunlu) ve isteğe bağlı olarak kamerayı açar.
+  /// Mikrofon açılamazsa istisna fırlatır. Kamera açılamazsa sesli devam eder.
+  Future<void> openLocalMedia({required bool video}) async {
+    _micStream = await _getUserMediaWithFallback(
+      primary: {
+        'audio': {
+          'echoCancellation': true,
+          'noiseSuppression': true,
+          'autoGainControl': true,
+        },
+        'video': false,
       },
-    ],
-    'sdpSemantics': 'unified-plan',
-  };
+      fallback: {'audio': true, 'video': false},
+    );
 
-  final Map<String, dynamic> _constraints = {
-    'mandatory': {},
-    'optional': [
-      {'DtlsSrtpKeyAgreement': true},
-    ],
-  };
+    if (video) {
+      try {
+        _cameraStream = await _openCamera();
+      } catch (e) {
+        debugPrint('WebRTC: Kamera açılamadı, sesli devam ediliyor: $e');
+        _cameraStream = null;
+      }
+    }
+    if (_closed) {
+      // Arama, medya açılırken kapatıldı: donanımı hemen serbest bırak.
+      await _disposeStream(_micStream);
+      await _disposeStream(_cameraStream);
+      _micStream = null;
+      _cameraStream = null;
+      throw StateError('Arama kapatıldı');
+    }
+    _emitLocal();
+  }
 
-  /// Get local media stream (audio and/or video)
-  Future<MediaStream?> getLocalStream({
-    required bool audio,
-    required bool video,
+  Future<MediaStream> _getUserMediaWithFallback({
+    required Map<String, dynamic> primary,
+    required Map<String, dynamic> fallback,
   }) async {
     try {
-      final Map<String, dynamic> mediaConstraints = {
-        'audio': audio
-            ? {
-                'echoCancellation': true,
-                'noiseSuppression': true,
-                'autoGainControl': true,
-                'highpassFilter': true,
-              }
-            : false,
-        'video': video
-            ? {
-                'facingMode': 'user',
-                'optional': [],
-              }
-            : false,
-      };
-
-      _localStream = await navigator.mediaDevices.getUserMedia(mediaConstraints);
-      return _localStream;
+      return await navigator.mediaDevices.getUserMedia(primary);
     } catch (e) {
-      debugPrint('Error getting local stream: $e');
-      if (video) {
-        try {
-          debugPrint('WebRTC: Kamera açılamadı, ses odaklı yedek stream başlatılıyor...');
-          final audioOnlyConstraints = {
-            'audio': audio ? {
-              'echoCancellation': true,
-              'noiseSuppression': true,
-              'autoGainControl': true,
-              'highpassFilter': true,
-            } : true,
-            'video': false,
-          };
-          _localStream = await navigator.mediaDevices.getUserMedia(audioOnlyConstraints);
-          return _localStream;
-        } catch (e2) {
-          debugPrint('Error getting audio fallback stream: $e2');
-        }
-      }
-      return null;
+      debugPrint('WebRTC: getUserMedia birincil kısıtlar başarısız ($e), yedek deneniyor');
+      return await navigator.mediaDevices.getUserMedia(fallback);
     }
   }
 
-  /// Initialize peer connection and set up listeners
-  Future<bool> initializePeerConnection({
-    required String callId,
-    required bool isOffer,
-  }) async {
+  Future<MediaStream> _openCamera({String? deviceId}) {
+    final Map<String, dynamic> videoConstraints = deviceId != null
+        ? {
+            'deviceId': deviceId,
+            'width': {'ideal': 1280},
+            'height': {'ideal': 720},
+            'frameRate': {'ideal': 30},
+          }
+        : {
+            'facingMode': _facingMode,
+            'width': {'ideal': 1280},
+            'height': {'ideal': 720},
+            'frameRate': {'ideal': 30},
+          };
+    return _getUserMediaWithFallback(
+      primary: {'audio': false, 'video': videoConstraints},
+      fallback: {'audio': false, 'video': true},
+    );
+  }
+
+  // =====================================================================
+  // PEER CONNECTION
+  // =====================================================================
+
+  Future<void> createPeer({required String callId, required bool isCaller}) async {
+    if (_closed) throw StateError('Arama kapatıldı');
+    _callId = callId;
+    _isCaller = isCaller;
+
+    final created = await createPeerConnection({
+      'iceServers': iceServers,
+      'sdpSemantics': 'unified-plan',
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
+      'iceCandidatePoolSize': 2,
+    });
+
+    if (_closed) {
+      await created.close();
+      throw StateError('Arama kapatıldı');
+    }
+    _pc = created;
+    final pc = created;
+
+    pc.onIceCandidate = (candidate) {
+      if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
+      CallSignalingService.instance.sendIceCandidate(
+        callId,
+        {
+          'candidate': candidate.candidate,
+          'sdpMid': candidate.sdpMid,
+          'sdpMLineIndex': candidate.sdpMLineIndex,
+        },
+        isCaller: isCaller,
+      );
+    };
+
+    pc.onTrack = _onRemoteTrack;
+
+    pc.onConnectionState = (state) {
+      debugPrint('WebRTC: bağlantı durumu $state');
+      if (!_connectionCtrl.isClosed) _connectionCtrl.add(state);
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _applyBitrateLimits();
+        _sendMediaState();
+      }
+    };
+
+    pc.onIceConnectionState = (state) {
+      debugPrint('WebRTC: ICE durumu $state');
+      // Bazı platformlarda onConnectionState tetiklenmez; ICE durumundan türet.
+      if (_connectionCtrl.isClosed) return;
+      if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _connectionCtrl.add(RTCPeerConnectionState.RTCPeerConnectionStateConnected);
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _connectionCtrl.add(RTCPeerConnectionState.RTCPeerConnectionStateFailed);
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+        _connectionCtrl.add(RTCPeerConnectionState.RTCPeerConnectionStateDisconnected);
+      }
+    };
+
+    // Medya durumu için önceden pazarlıklı (negotiated) DataChannel.
     try {
-      _peerConnection = await createPeerConnection(_configuration, _constraints);
-
-      // Add local stream tracks to peer connection
-      if (_localStream != null) {
-        _localStream!.getTracks().forEach((track) {
-          track.enabled = true;
-          _peerConnection!.addTrack(track, _localStream!);
-        });
-      }
-
-      // Unified Plan video transceiver ekle (sesli aramadan anında görüntülüye veya ekran paylaşımına geçiş için)
-      final hasLocalVideo = _localStream?.getVideoTracks().isNotEmpty ?? false;
-      if (!hasLocalVideo) {
+      final init = RTCDataChannelInit()
+        ..negotiated = true
+        ..id = 7
+        ..ordered = true;
+      _dc = await pc.createDataChannel('ghost-state', init);
+      _dc!.onDataChannelState = (state) {
+        if (state == RTCDataChannelState.RTCDataChannelOpen) _sendMediaState();
+      };
+      _dc!.onMessage = (msg) {
         try {
-          await _peerConnection!.addTransceiver(
-            kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
-            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
-          );
-        } catch (e) {
-          debugPrint('WebRTC: Video transceiver ön yükleme uyarısı: $e');
-        }
+          final map = jsonDecode(msg.text) as Map<String, dynamic>;
+          if (map['type'] == 'state') applyRemoteState(map);
+        } catch (_) {}
+      };
+    } catch (e) {
+      debugPrint('WebRTC: DataChannel oluşturulamadı (sinyal kanalı kullanılacak): $e');
+    }
+
+    if (isCaller) {
+      // Sabit sıra: önce ses, sonra video. Video sesli aramada da sendrecv.
+      final streams = _micStream != null ? [_micStream!] : <MediaStream>[];
+      final audioTrack = _micStream?.getAudioTracks().firstOrNull;
+      final audioInit = RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv, streams: streams);
+      final audioTx = audioTrack != null
+          ? await pc.addTransceiver(track: audioTrack, kind: RTCRtpMediaType.RTCRtpMediaTypeAudio, init: audioInit)
+          : await pc.addTransceiver(kind: RTCRtpMediaType.RTCRtpMediaTypeAudio, init: audioInit);
+      _audioSender = audioTx.sender;
+
+      final camTrack = _cameraStream?.getVideoTracks().firstOrNull;
+      final videoInit = RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv, streams: streams);
+      final videoTx = camTrack != null
+          ? await pc.addTransceiver(track: camTrack, kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit)
+          : await pc.addTransceiver(kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit);
+      _videoSender = videoTx.sender;
+    }
+  }
+
+  Future<void> _onRemoteTrack(RTCTrackEvent event) async {
+    if (_closed) return;
+    debugPrint('WebRTC: uzak track geldi (${event.track.kind}), streams=${event.streams.length}');
+    MediaStream? stream = event.streams.isNotEmpty ? event.streams.first : null;
+    if (stream == null) {
+      try {
+        _remoteFallbackStream ??= await createLocalMediaStream('ghost_remote_${DateTime.now().millisecondsSinceEpoch}');
+        await _remoteFallbackStream!.addTrack(event.track);
+        stream = _remoteFallbackStream;
+      } catch (e) {
+        debugPrint('WebRTC: uzak track yedek akışa eklenemedi: $e');
       }
+    }
+    if (stream == null) return;
+    _remoteStream = stream;
+    if (!_remoteStreamCtrl.isClosed) _remoteStreamCtrl.add(stream);
+  }
 
-      // Listen for remote stream tracks (Unified Plan)
-      _peerConnection!.onTrack = (RTCTrackEvent event) {
-        debugPrint('WebRTC: onTrack called (kind: ${event.track.kind})');
-        event.track.enabled = true;
-        if (event.streams.isNotEmpty) {
-          _remoteStream = event.streams[0];
-          _remoteStreamController.add(_remoteStream!);
-        } else if (_remoteStream != null) {
-          _remoteStream!.addTrack(event.track);
-          _remoteStreamController.add(_remoteStream!);
-        }
-      };
+  // =====================================================================
+  // SDP
+  // =====================================================================
 
-      // Legacy/Plan-B fallback listener
-      _peerConnection!.onAddStream = (MediaStream stream) {
-        debugPrint('WebRTC: onAddStream called');
-        for (var track in stream.getTracks()) {
-          track.enabled = true;
-        }
-        _remoteStream = stream;
-        _remoteStreamController.add(stream);
-      };
+  /// Arayan taraf: offer üretir ve sinyal kanalına gönderir.
+  Future<void> makeOffer() async {
+    final pc = _pc;
+    if (pc == null || _callId == null) throw StateError('Peer connection hazır değil');
+    final offer = await pc.createOffer({});
+    await pc.setLocalDescription(offer);
+    await CallSignalingService.instance.sendOffer(_callId!, {'type': offer.type, 'sdp': offer.sdp});
+    debugPrint('WebRTC: offer gönderildi');
+  }
 
-      // Listen for ICE candidates
-      _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
-        debugPrint('WebRTC: ICE candidate generated: ${candidate.candidate}');
-        _handleIceCandidate(callId, candidate, isOffer);
-      };
+  /// Aranan taraf: offer'ı uygular, yerel track'leri bağlar, answer gönderir.
+  Future<bool> handleOffer(Map<String, dynamic> data) async {
+    final pc = _pc;
+    final sdp = data['sdp']?.toString() ?? '';
+    if (pc == null || _callId == null || sdp.isEmpty || _offerHandled) return false;
+    _offerHandled = true;
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, data['type']?.toString() ?? 'offer'));
+      _remoteDescriptionSet = true;
 
-      // Connection state monitoring
-      _peerConnection!.onConnectionState = (RTCPeerConnectionState state) {
-        debugPrint('WebRTC: Connection state: $state');
-        onConnectionStateChanged?.call(state);
-      };
+      await _attachLocalTracksAfterOffer(sdp);
 
-      _peerConnection!.onIceConnectionState = (RTCIceConnectionState state) {
-        debugPrint('WebRTC: ICE connection state: $state');
-        onIceConnectionStateChanged?.call(state);
-      };
+      final answer = await pc.createAnswer({});
+      await pc.setLocalDescription(answer);
+      await CallSignalingService.instance.sendAnswer(_callId!, {'type': answer.type, 'sdp': answer.sdp});
+      debugPrint('WebRTC: answer gönderildi');
 
+      await _flushPendingIce();
       return true;
     } catch (e) {
-      debugPrint('Error initializing peer connection: $e');
+      debugPrint('WebRTC: offer işlenemedi: $e');
+      _offerHandled = false;
       return false;
     }
   }
 
-  /// Create offer (caller side)
-  Future<RTCSessionDescription?> createOffer(String callId, {bool isVideo = true}) async {
-    if (_peerConnection == null) {
-      debugPrint('Error: Peer connection not initialized');
-      return null;
-    }
+  /// Offer sonrası oluşan transceiver'lara yerel ses/video track'lerini bağlar
+  /// ve yönlerini sendrecv yapar (sonradan kamera / ekran paylaşımı için).
+  Future<void> _attachLocalTracksAfterOffer(String offerSdp) async {
+    final pc = _pc!;
+    final midKinds = _parseMidKinds(offerSdp);
+    final transceivers = await pc.getTransceivers();
+    final streams = _micStream != null ? [_micStream!] : <MediaStream>[];
 
-    try {
-      RTCSessionDescription offer = await _peerConnection!.createOffer({
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': true,
-      });
-
-      await _peerConnection!.setLocalDescription(offer);
-      
-      final offerPayload = {
-        'type': offer.type,
-        'sdp': offer.sdp,
-      };
-
-      // Write offer to CallSignalingService (LAN + MQTT + Firestore)
-      await CallSignalingService.instance.sendOffer(callId, offerPayload);
-
-      debugPrint('WebRTC: Offer created and sent');
-      return offer;
-    } catch (e) {
-      debugPrint('Error creating offer: $e');
-      return null;
-    }
-  }
-
-  /// Create answer (receiver side)
-  Future<RTCSessionDescription?> createAnswer(
-    String callId,
-    Map<String, dynamic> offerData, {
-    bool isVideo = true,
-  }) async {
-    if (_peerConnection == null) {
-      debugPrint('Error: Peer connection not initialized');
-      return null;
-    }
-
-    try {
-      RTCSessionDescription offer = RTCSessionDescription(
-        offerData['sdp']?.toString(),
-        offerData['type']?.toString(),
-      );
-
-      await _peerConnection!.setRemoteDescription(offer);
-      _isRemoteDescriptionSet = true;
-
-      // Process queued ICE candidates
-      await _processQueuedIceCandidates();
-
-      RTCSessionDescription answer = await _peerConnection!.createAnswer({
-        'offerToReceiveAudio': true,
-        'offerToReceiveVideo': true,
-      });
-
-      await _peerConnection!.setLocalDescription(answer);
-
-      final answerPayload = {
-        'type': answer.type,
-        'sdp': answer.sdp,
-      };
-
-      // Write answer to CallSignalingService (LAN + MQTT + Firestore)
-      await CallSignalingService.instance.sendAnswer(callId, answerPayload);
-
-      debugPrint('WebRTC: Answer created and sent');
-      return answer;
-    } catch (e) {
-      debugPrint('Error creating answer: $e');
-      return null;
-    }
-  }
-
-  /// Set remote description (caller receives answer)
-  Future<void> setRemoteDescription(Map<String, dynamic> answerData) async {
-    if (_peerConnection == null) {
-      debugPrint('Error: Peer connection not initialized');
-      return;
-    }
-
-    try {
-      RTCSessionDescription answer = RTCSessionDescription(
-        answerData['sdp']?.toString(),
-        answerData['type']?.toString(),
-      );
-
-      await _peerConnection!.setRemoteDescription(answer);
-      _isRemoteDescriptionSet = true;
-
-      // Process queued ICE candidates
-      await _processQueuedIceCandidates();
-
-      debugPrint('WebRTC: Remote description set (answer)');
-    } catch (e) {
-      debugPrint('Error setting remote description: $e');
-    }
-  }
-
-  /// Add ICE candidate
-  Future<void> addIceCandidate(Map<String, dynamic> candidateData) async {
-    if (_peerConnection == null) {
-      debugPrint('Error: Peer connection not initialized');
-      return;
-    }
-
-    try {
-      final sdpMLineIndex = candidateData['sdpMLineIndex'] is num
-          ? (candidateData['sdpMLineIndex'] as num).toInt()
-          : (candidateData['sdpMLineIndex'] != null
-              ? int.tryParse(candidateData['sdpMLineIndex'].toString())
-              : null);
-
-      RTCIceCandidate candidate = RTCIceCandidate(
-        candidateData['candidate']?.toString(),
-        candidateData['sdpMid']?.toString(),
-        sdpMLineIndex,
-      );
-
-      if (_isRemoteDescriptionSet) {
-        await _peerConnection!.addCandidate(candidate);
-        debugPrint('WebRTC: ICE candidate added');
-      } else {
-        // Queue candidate until remote description is set
-        _iceCandidateQueue.add(candidate);
-        debugPrint('WebRTC: ICE candidate queued');
+    for (final t in transceivers) {
+      String? kind = midKinds[t.mid];
+      kind ??= t.receiver.track?.kind;
+      if (kind == 'audio' && _audioSender == null) {
+        final track = _micStream?.getAudioTracks().firstOrNull;
+        _audioSender = await _bindTransceiver(t, track, streams);
+      } else if (kind == 'video' && _videoSender == null) {
+        final track = _cameraStream?.getVideoTracks().firstOrNull;
+        _videoSender = await _bindTransceiver(t, track, streams);
       }
-    } catch (e) {
-      debugPrint('Error adding ICE candidate: $e');
+    }
+
+    // Beklenmedik durumda (transceiver eşlenemedi) klasik addTrack'e geri dön.
+    if (_audioSender == null) {
+      final track = _micStream?.getAudioTracks().firstOrNull;
+      if (track != null) _audioSender = await pc.addTrack(track, _micStream!);
+    }
+    if (_videoSender == null) {
+      final track = _cameraStream?.getVideoTracks().firstOrNull;
+      if (track != null) _videoSender = await pc.addTrack(track, _cameraStream!);
     }
   }
 
-  /// Process queued ICE candidates
-  Future<void> _processQueuedIceCandidates() async {
-    if (_iceCandidateQueue.isEmpty) return;
-
-    debugPrint('WebRTC: Processing ${_iceCandidateQueue.length} queued ICE candidates');
-    
-    for (var candidate in _iceCandidateQueue) {
+  Future<RTCRtpSender> _bindTransceiver(
+    RTCRtpTransceiver t,
+    MediaStreamTrack? track,
+    List<MediaStream> streams,
+  ) async {
+    try {
+      await t.setDirection(TransceiverDirection.SendRecv);
+    } catch (e) {
+      debugPrint('WebRTC: setDirection uyarısı: $e');
+    }
+    if (track != null) {
+      await t.sender.replaceTrack(track);
+    }
+    if (streams.isNotEmpty) {
       try {
-        await _peerConnection!.addCandidate(candidate);
+        await t.sender.setStreams(streams);
       } catch (e) {
-        debugPrint('Error adding queued candidate: $e');
+        debugPrint('WebRTC: setStreams uyarısı: $e');
       }
     }
-    
-    _iceCandidateQueue.clear();
+    return t.sender;
   }
 
-  /// Handle ICE candidate generation
-  void _handleIceCandidate(
-    String callId,
-    RTCIceCandidate candidate,
-    bool isOffer,
-  ) {
-    if (candidate.candidate == null) return;
+  Map<String, String> _parseMidKinds(String sdp) {
+    final result = <String, String>{};
+    String? currentKind;
+    for (final raw in sdp.split('\n')) {
+      final line = raw.trim();
+      if (line.startsWith('m=')) {
+        currentKind = line.substring(2).split(' ').first;
+      } else if (line.startsWith('a=mid:') && currentKind != null) {
+        result[line.substring(6)] = currentKind;
+      }
+    }
+    return result;
+  }
 
-    final candidateData = {
-      'candidate': candidate.candidate,
-      'sdpMid': candidate.sdpMid,
-      'sdpMLineIndex': candidate.sdpMLineIndex,
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
+  /// Arayan taraf: answer'ı uygular.
+  Future<bool> handleAnswer(Map<String, dynamic> data) async {
+    final pc = _pc;
+    final sdp = data['sdp']?.toString() ?? '';
+    if (pc == null || sdp.isEmpty || _answerHandled || !_isCaller) return false;
+    _answerHandled = true;
+    try {
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, data['type']?.toString() ?? 'answer'));
+      _remoteDescriptionSet = true;
+      await _flushPendingIce();
+      debugPrint('WebRTC: answer uygulandı');
+      return true;
+    } catch (e) {
+      debugPrint('WebRTC: answer uygulanamadı: $e');
+      _answerHandled = false;
+      return false;
+    }
+  }
+
+  Future<void> addRemoteIce(Map<String, dynamic> data) async {
+    if (_closed) return;
+    if (_pc == null || !_remoteDescriptionSet) {
+      _pendingRemoteIce.add(data);
+      return;
+    }
+    await _addIce(data);
+  }
+
+  Future<void> _flushPendingIce() async {
+    final list = List<Map<String, dynamic>>.from(_pendingRemoteIce);
+    _pendingRemoteIce.clear();
+    for (final c in list) {
+      await _addIce(c);
+    }
+  }
+
+  Future<void> _addIce(Map<String, dynamic> data) async {
+    try {
+      final idx = data['sdpMLineIndex'];
+      await _pc?.addCandidate(RTCIceCandidate(
+        data['candidate']?.toString(),
+        data['sdpMid']?.toString(),
+        idx is num ? idx.toInt() : int.tryParse('$idx'),
+      ));
+    } catch (e) {
+      debugPrint('WebRTC: ICE adayı eklenemedi: $e');
+    }
+  }
+
+  // =====================================================================
+  // MEDYA KONTROLLERİ
+  // =====================================================================
+
+  void setMicEnabled(bool enabled) {
+    _micEnabled = enabled;
+    for (final t in _micStream?.getAudioTracks() ?? <MediaStreamTrack>[]) {
+      t.enabled = enabled;
+    }
+    _sendMediaState();
+    _emitLocal();
+  }
+
+  /// Kamerayı açar / kapatır. Kapatıldığında donanım tamamen serbest bırakılır.
+  Future<bool> setCameraEnabled(bool enabled, {String? deviceId}) async {
+    try {
+      if (enabled) {
+        if (!isCameraEnabled || deviceId != null) {
+          final old = _cameraStream;
+          _cameraStream = await _openCamera(deviceId: deviceId);
+          await _disposeStream(old);
+        }
+        if (!_screenSharing) {
+          await _videoSender?.replaceTrack(_cameraStream!.getVideoTracks().first);
+        }
+      } else {
+        if (!_screenSharing) await _videoSender?.replaceTrack(null);
+        await _disposeStream(_cameraStream);
+        _cameraStream = null;
+      }
+      await _updateForegroundService();
+      _sendMediaState();
+      _emitLocal();
+      return true;
+    } catch (e) {
+      debugPrint('WebRTC: kamera değiştirilemedi: $e');
+      _emitLocal();
+      return false;
+    }
+  }
+
+  Future<void> switchCamera() async {
+    final track = _cameraStream?.getVideoTracks().firstOrNull;
+    if (track == null) return;
+    try {
+      await Helper.switchCamera(track);
+      _facingMode = _facingMode == 'user' ? 'environment' : 'user';
+      _emitLocal();
+    } catch (e) {
+      debugPrint('WebRTC: kamera çevrilemedi: $e');
+    }
+  }
+
+  Future<void> setSpeakerphoneOn(bool on) async {
+    if (!isMobile) return;
+    try {
+      await Helper.setSpeakerphoneOn(on);
+    } catch (e) {
+      debugPrint('WebRTC: hoparlör ayarlanamadı: $e');
+    }
+  }
+
+  Future<List<MediaDeviceInfo>> enumerateDevices() async {
+    try {
+      return await navigator.mediaDevices.enumerateDevices();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> selectAudioInput(String deviceId) async {
+    try {
+      await Helper.selectAudioInput(deviceId);
+    } catch (e) {
+      debugPrint('WebRTC: mikrofon seçilemedi: $e');
+    }
+  }
+
+  Future<void> selectAudioOutput(String deviceId) async {
+    try {
+      await Helper.selectAudioOutput(deviceId);
+    } catch (e) {
+      debugPrint('WebRTC: hoparlör seçilemedi: $e');
+    }
+  }
+
+  // ---------------- Ekran paylaşımı ----------------
+
+  /// Masaüstünde paylaşılabilir ekran / pencere kaynaklarını döndürür.
+  Future<List<DesktopCapturerSource>> getScreenSources() async {
+    if (!isDesktop) return [];
+    try {
+      return await desktopCapturer.getSources(
+        types: [SourceType.Screen, SourceType.Window],
+        thumbnailSize: ThumbnailSize(320, 180),
+      );
+    } catch (e) {
+      debugPrint('WebRTC: ekran kaynakları alınamadı: $e');
+      return [];
+    }
+  }
+
+  /// Ekran paylaşımını başlatır. Kullanıcı iptal ederse `false` döner;
+  /// gerçek bir hata olursa açıklayıcı bir istisna fırlatır.
+  Future<bool> startScreenShare({DesktopCapturerSource? source}) async {
+    if (_screenSharing) return true;
+    if (!screenShareSupported) {
+      throw UnsupportedError('Ekran paylaşımı bu cihazda desteklenmiyor.');
+    }
+    if (_videoSender == null) {
+      throw StateError('Bağlantı henüz hazır değil, lütfen birkaç saniye sonra tekrar deneyin.');
+    }
+
+    // Linux xdg-desktop-portal kontrolü (sadece uyarı, crash etme)
+    if (!kIsWeb && Platform.isLinux) {
+      debugPrint('WebRTC: Linux ekran paylaşımı için xdg-desktop-portal gereklidir.');
+    }
+
+    MediaStream stream;
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        // 1) Kullanıcı onayı (MediaProjection izni)
+        final granted = await Helper.requestCapturePermission();
+        if (!granted) {
+          debugPrint('WebRTC: Ekran paylaşım izni reddedildi');
+          return false;
+        }
+        // 2) mediaProjection tipinde ön plan servisi — Android 10+ için ZORUNLU.
+        final ok = await CallForegroundService.start(
+          types: CallForegroundService.typeMicrophone |
+              CallForegroundService.typeMediaProjection |
+              (isCameraEnabled ? CallForegroundService.typeCamera : 0),
+          text: 'Ekranınız paylaşılıyor',
+        );
+        if (!ok) {
+          throw StateError('Ekran paylaşımı servisi başlatılamadı.');
+        }
+        stream = await navigator.mediaDevices.getDisplayMedia({'audio': false, 'video': true});
+      } else {
+        final Map<String, dynamic> video = source != null
+            ? {
+                'deviceId': {'exact': source.id},
+                'mandatory': {'frameRate': 15.0},
+              }
+            : <String, dynamic>{};
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          'audio': false,
+          'video': video.isEmpty ? true : video,
+        });
+      }
+    } catch (e) {
+      debugPrint('WebRTC: Ekran paylaşımı stream oluşturulamadı: $e');
+      await _updateForegroundService();
+      rethrow;
+    }
+
+    final track = stream.getVideoTracks().firstOrNull;
+    if (track == null) {
+      debugPrint('WebRTC: Ekran paylaşımı track bulunamadı');
+      await _disposeStream(stream);
+      await _updateForegroundService();
+      return false;
+    }
+
+    debugPrint('WebRTC: Ekran paylaşımı track oluşturuldu: ${track.id}');
+    _screenStream = stream;
+    _screenSharing = true;
+    track.onEnded = () {
+      debugPrint('WebRTC: Ekran paylaşımı track sonlandı');
+      if (_screenSharing) stopScreenShare();
     };
+    
+    try {
+      await _videoSender!.replaceTrack(track);
+      debugPrint('WebRTC: Video sender track değiştirildi (ekran paylaşımı)');
+    } catch (e) {
+      debugPrint('WebRTC: Video sender track değiştirilemedi: $e');
+      _screenSharing = false;
+      await _disposeStream(_screenStream);
+      _screenStream = null;
+      await _updateForegroundService();
+      rethrow;
+    }
+    
+    _applyBitrateLimits();
+    _sendMediaState();
+    _emitLocal();
+    return true;
+  }
 
-    // Write to CallSignalingService (LAN + MQTT + Firestore)
-    CallSignalingService.instance.sendIceCandidate(
-      callId,
-      candidateData,
-      isCaller: isOffer,
+  Future<void> stopScreenShare() async {
+    if (!_screenSharing && _screenStream == null) return;
+    _screenSharing = false;
+    try {
+      final cam = _cameraStream?.getVideoTracks().firstOrNull;
+      if (!_closed) await _videoSender?.replaceTrack(cam);
+    } catch (e) {
+      debugPrint('WebRTC: video track geri alınamadı: $e');
+    }
+    final s = _screenStream;
+    _screenStream = null;
+    await _disposeStream(s);
+    if (!_closed) {
+      await _updateForegroundService();
+      _applyBitrateLimits();
+      _sendMediaState();
+      _emitLocal();
+    }
+  }
+
+  // =====================================================================
+  // MEDYA DURUMU
+  // =====================================================================
+
+  RemoteMediaState get localMediaState => RemoteMediaState(
+        video: isCameraEnabled,
+        screen: _screenSharing,
+        muted: !_micEnabled,
+        ts: DateTime.now().millisecondsSinceEpoch,
+      );
+
+  void _sendMediaState() {
+    if (_closed || _callId == null) return;
+    final state = localMediaState;
+    final dc = _dc;
+    if (dc != null && dc.state == RTCDataChannelState.RTCDataChannelOpen) {
+      try {
+        dc.send(RTCDataChannelMessage(jsonEncode({'type': 'state', ...state.toMap()})));
+      } catch (_) {}
+    }
+    CallSignalingService.instance.sendMediaState(_callId!, state.toMap(), isCaller: _isCaller);
+  }
+
+  /// DataChannel veya sinyal kanalından gelen uzak durumu uygular (en yenisi kazanır).
+  void applyRemoteState(dynamic raw) {
+    final s = RemoteMediaState.fromMap(raw);
+    if (s == null) return;
+    if (_remoteStateKnown && s.ts != 0 && s.ts < _remoteState.ts) return;
+    _remoteState = s;
+    _remoteStateKnown = true;
+    if (!_remoteStateCtrl.isClosed) _remoteStateCtrl.add(s);
+  }
+
+  // =====================================================================
+  // YARDIMCILAR
+  // =====================================================================
+
+  Future<void> _applyBitrateLimits() async {
+    final sender = _videoSender;
+    if (sender == null || _closed) return;
+    try {
+      final params = sender.parameters;
+      final encodings = params.encodings;
+      if (encodings == null || encodings.isEmpty) return;
+      for (final e in encodings) {
+        e.maxBitrate = _screenSharing ? 2500 * 1000 : 1500 * 1000;
+        e.active = true;
+      }
+      await sender.setParameters(params);
+    } catch (e) {
+      debugPrint('WebRTC: bitrate ayarlanamadı: $e');
+    }
+  }
+
+  /// Android ön plan servisinin tiplerini mevcut duruma göre günceller.
+  Future<void> _updateForegroundService() async {
+    if (kIsWeb || !Platform.isAndroid || _closed) return;
+    var types = CallForegroundService.typeMicrophone;
+    if (isCameraEnabled) types |= CallForegroundService.typeCamera;
+    if (_screenSharing) types |= CallForegroundService.typeMediaProjection;
+    await CallForegroundService.start(
+      types: types,
+      text: _screenSharing ? 'Ekranınız paylaşılıyor' : 'Arama devam ediyor',
     );
   }
 
-  /// Toggle local audio
-  void toggleAudio(bool enabled) {
-    if (_localStream == null) return;
-    
-    _localStream!.getAudioTracks().forEach((track) {
-      track.enabled = enabled;
-    });
-  }
+  /// Arama bağlandığında Android'de arka planda mikrofonun kesilmemesi için çağrılır.
+  Future<void> startCallForegroundService() => _updateForegroundService();
 
-  /// Toggle local video
-  void toggleVideo(bool enabled) {
-    if (_localStream == null) return;
-    
-    _localStream!.getVideoTracks().forEach((track) {
-      track.enabled = enabled;
-    });
-  }
-
-  /// Toggle speakerphone (mobil: Android & iOS hoparlör / ahize geçişi)
-  void setSpeakerphoneOn(bool enable) {
-    try {
-      Helper.setSpeakerphoneOn(enable);
-    } catch (e) {
-      debugPrint('Speakerphone ayarlama hatası: $e');
+  Future<void> _disposeStream(MediaStream? s) async {
+    if (s == null) return;
+    for (final t in s.getTracks()) {
+      try {
+        await t.stop();
+      } catch (_) {}
     }
+    try {
+      await s.dispose();
+    } catch (_) {}
   }
 
-  /// Switch camera (front/back)
-  Future<void> switchCamera() async {
-    if (_localStream == null) return;
+  void _emitLocal() {
+    if (!_localChangedCtrl.isClosed) _localChangedCtrl.add(null);
+  }
+
+  /// Tüm kaynakları serbest bırakır. Birden fazla kez çağrılması güvenlidir.
+  Future<void> dispose() async {
+    if (_closed) return;
+    _closed = true;
+    _screenSharing = false;
+
+    await _disposeStream(_screenStream);
+    await _disposeStream(_cameraStream);
+    await _disposeStream(_micStream);
+    _screenStream = null;
+    _cameraStream = null;
+    _micStream = null;
 
     try {
-      final videoTrack = _localStream!.getVideoTracks().first;
-      await Helper.switchCamera(videoTrack);
-    } catch (e) {
-      debugPrint('Error switching camera: $e');
-    }
-  }
-
-  /// Ekran Paylaşımı Başlat (Masaüstü & Mobil)
-  Future<MediaStream?> startScreenShare() async {
+      await _dc?.close();
+    } catch (_) {}
     try {
-      final Map<String, dynamic> mediaConstraints = {
-        'audio': false,
-        'video': {
-          'mandatory': {
-            'minFrameRate': 30,
-            'maxFrameRate': 60,
-          },
-          'optional': [
-            {'googCpuOveruseDetection': true},
-          ],
-        },
-      };
-      final stream = await navigator.mediaDevices.getDisplayMedia(mediaConstraints);
-      _screenStream = stream;
-      _isScreenSharing = true;
-
-      // Peer connection üzerindeki video track'i ekran paylaşımı ile değiştir
-      if (_peerConnection != null && stream.getVideoTracks().isNotEmpty) {
-        final screenTrack = stream.getVideoTracks().first;
-        final senders = await _peerConnection!.getSenders();
-        RTCRtpSender? videoSender;
-        for (final sender in senders) {
-          if (sender.track?.kind == 'video') {
-            videoSender = sender;
-            break;
-          }
-        }
-
-        if (videoSender != null) {
-          await videoSender.replaceTrack(screenTrack);
-        } else {
-          await _peerConnection!.addTrack(screenTrack, stream);
-        }
-        await optimizeBitrate(maxBitrateKbps: 2500);
-      }
-
-      // Kullanıcı işletim sisteminden ekran paylaşımını durdurursa
-      if (stream.getVideoTracks().isNotEmpty) {
-        stream.getVideoTracks().first.onEnded = () {
-          stopScreenShare();
-        };
-      }
-
-      return stream;
-    } catch (e) {
-      debugPrint('WebRTC: Ekran paylaşımı başlatılamadı: $e');
-      _isScreenSharing = false;
-      _screenStream = null;
-      return null;
-    }
-  }
-
-  /// Adaptif Bitrate ve Donanım Hızlandırma Optimizasyonu
-  /// Ağ durumuna göre ses ve görüntü kalitesini dinamik olarak ayarlar.
-  Future<void> optimizeBitrate({int maxBitrateKbps = 1500}) async {
-    if (_peerConnection == null) return;
+      await _pc?.close();
+    } catch (_) {}
     try {
-      final senders = await _peerConnection!.getSenders();
-      for (final sender in senders) {
-        final params = sender.parameters;
-        if (params.encodings != null && params.encodings!.isNotEmpty) {
-          for (final encoding in params.encodings!) {
-            encoding.maxBitrate = maxBitrateKbps * 1000;
-          }
-          await sender.setParameters(params);
-        }
-      }
-      debugPrint('⚡ WebRTC: Adaptif bitrate ayarlandı ($maxBitrateKbps kbps)');
-    } catch (e) {
-      debugPrint('WebRTC optimizeBitrate uyarısı: $e');
-    }
-  }
-
-  /// Ekran Paylaşımını Durdur
-  Future<void> stopScreenShare() async {
+      await _pc?.dispose();
+    } catch (_) {}
     try {
-      if (_screenStream != null) {
-        for (final track in _screenStream!.getTracks()) {
-          await track.stop();
-        }
-        await _screenStream!.dispose();
-        _screenStream = null;
-      }
-      _isScreenSharing = false;
+      await _remoteFallbackStream?.dispose();
+    } catch (_) {}
+    _pc = null;
+    _dc = null;
+    _remoteStream = null;
+    _pendingRemoteIce.clear();
 
-      // Peer connection video track'ini kameraya (veya null'a) geri döndür
-      if (_peerConnection != null) {
-        final senders = await _peerConnection!.getSenders();
-        RTCRtpSender? videoSender;
-        for (final sender in senders) {
-          if (sender.track?.kind == 'video') {
-            videoSender = sender;
-            break;
-          }
-        }
+    await CallForegroundService.stop();
 
-        if (videoSender != null) {
-          final cameraTrack = (_localStream != null && _localStream!.getVideoTracks().isNotEmpty)
-              ? _localStream!.getVideoTracks().first
-              : null;
-          await videoSender.replaceTrack(cameraTrack);
-        }
-      }
-    } catch (e) {
-      debugPrint('WebRTC: Ekran paylaşımı durdurma hatası: $e');
-    }
-  }
-
-  /// Sesli aramada anında kamerayı açıp video yayını başlatma
-  Future<MediaStream?> enableCamera() async {
-    try {
-      if (_localStream != null && _localStream!.getVideoTracks().isNotEmpty) {
-        for (final track in _localStream!.getVideoTracks()) {
-          track.enabled = true;
-        }
-        return _localStream;
-      }
-
-      final cameraStream = await navigator.mediaDevices.getUserMedia({
-        'audio': false,
-        'video': {'facingMode': 'user'},
-      });
-
-      if (cameraStream.getVideoTracks().isNotEmpty) {
-        final videoTrack = cameraStream.getVideoTracks().first;
-        if (_localStream != null) {
-          _localStream!.addTrack(videoTrack);
-        } else {
-          _localStream = cameraStream;
-        }
-
-        if (_peerConnection != null) {
-          final senders = await _peerConnection!.getSenders();
-          RTCRtpSender? videoSender;
-          for (final sender in senders) {
-            if (sender.track?.kind == 'video') {
-              videoSender = sender;
-              break;
-            }
-          }
-
-          if (videoSender != null) {
-            await videoSender.replaceTrack(videoTrack);
-          } else {
-            await _peerConnection!.addTrack(videoTrack, _localStream!);
-          }
-        }
-      }
-      return _localStream;
-    } catch (e) {
-      debugPrint('WebRTC: Kamera açma hatası: $e');
-      return null;
-    }
-  }
-
-  /// Close connection and clean up
-  Future<void> closeConnection() async {
-    try {
-      await stopScreenShare();
-      await _localStream?.dispose();
-      await _remoteStream?.dispose();
-      await _peerConnection?.close();
-      
-      _localStream = null;
-      _remoteStream = null;
-      _screenStream = null;
-      _peerConnection = null;
-      _isRemoteDescriptionSet = false;
-      _isScreenSharing = false;
-      _iceCandidateQueue.clear();
-      
-      debugPrint('WebRTC: Connection closed and cleaned up');
-    } catch (e) {
-      debugPrint('Error closing connection: $e');
-    }
-  }
-
-  /// Dispose the service
-  void dispose() {
-    closeConnection();
-    _remoteStreamController.close();
+    await _remoteStreamCtrl.close();
+    await _remoteStateCtrl.close();
+    await _connectionCtrl.close();
+    await _localChangedCtrl.close();
   }
 }

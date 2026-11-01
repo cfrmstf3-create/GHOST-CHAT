@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
 
 class AdminPanelView extends StatefulWidget {
   const AdminPanelView({super.key});
@@ -12,91 +13,87 @@ class AdminPanelView extends StatefulWidget {
     bool obscure = true;
     String? errorText;
 
+    void submit(BuildContext ctx, StateSetter setDs) {
+      final input = pwdCtrl.text.trim();
+      // Süper Yönetici Şifresi: Sm107138uu
+      if (input == 'Sm107138uu') {
+        Navigator.pop(ctx);
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const AdminPanelView()),
+        );
+      } else {
+        setDs(() => errorText = 'Şifre hatalı. Erişim reddedildi.');
+      }
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDs) => AlertDialog(
-          backgroundColor: AppColors.surfaceColor,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: AppColors.primaryNeonPurple.withOpacity(0.6), width: 1.5),
-          ),
           title: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(8),
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: AppColors.primaryNeonPurple.withOpacity(0.2),
-                  shape: BoxShape.circle,
+                  color: AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                 ),
-                child: const Icon(Icons.admin_panel_settings_rounded,
-                    color: Colors.redAccent, size: 24),
+                child: Icon(Icons.admin_panel_settings_outlined, color: AppColors.accent, size: 20),
               ),
-              const SizedBox(width: 10),
-              const Text(
-                'Süper Yönetici Girişi',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-              ),
+              const SizedBox(width: 12),
+              const Expanded(child: Text('Yönetici Girişi')),
             ],
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Bu panel sistem seviyesinde kullanıcı yönetimi, mavi tik onaylama ve yetki rozetlerini içerir. Devam etmek için yönetici ana şifresini girin.',
-                style: TextStyle(color: AppColors.secondaryText, fontSize: 13, height: 1.4),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: pwdCtrl,
-                obscureText: obscure,
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                decoration: InputDecoration(
-                  labelText: 'Yönetici Şifresi',
-                  labelStyle: TextStyle(color: AppColors.hintText),
-                  errorText: errorText,
-                  prefixIcon: const Icon(Icons.key_rounded, color: Colors.redAccent),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      obscure ? Icons.visibility : Icons.visibility_off,
-                      color: Colors.white70,
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Bu panel kullanıcı yönetimi, doğrulama rozeti ve yetki işlemlerini içerir. Devam etmek için yönetici şifresini girin.',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.45),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: pwdCtrl,
+                  obscureText: obscure,
+                  autofocus: true,
+                  onSubmitted: (_) => submit(ctx, setDs),
+                  style: TextStyle(color: AppColors.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Yönetici şifresi',
+                    errorText: errorText,
+                    prefixIcon: const Icon(Icons.key_outlined, size: 20),
+                    suffixIcon: IconButton(
+                      tooltip: obscure ? 'Göster' : 'Gizle',
+                      icon: Icon(
+                        obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                        size: 18,
+                      ),
+                      onPressed: () => setDs(() => obscure = !obscure),
                     ),
-                    onPressed: () => setDs(() => obscure = !obscure),
                   ),
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text('İptal', style: TextStyle(color: AppColors.hintText)),
+              ],
             ),
-            ElevatedButton(
-              onPressed: () {
-                final input = pwdCtrl.text.trim();
-                // Süper Yönetici Şifresi: Sm107138uu
-                if (input == 'Sm107138uu') {
-                  Navigator.pop(ctx);
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const AdminPanelView()),
-                  );
-                } else {
-                  setDs(() => errorText = 'Hatalı Yönetici Şifresi! Erişim Reddedildi.');
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.redAccent,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Konsolu Aç 🛡️', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          actions: [
+            GhostButton.ghost(label: 'İptal', compact: true, onPressed: () => Navigator.pop(ctx)),
+            GhostButton(
+              label: 'Konsolu Aç',
+              compact: true,
+              onPressed: () => submit(ctx, setDs),
             ),
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      // Diyalog kapanış animasyonu bittikten sonra serbest bırak.
+      Future.delayed(const Duration(milliseconds: 400), pwdCtrl.dispose);
+    });
   }
 
   @override
@@ -108,6 +105,7 @@ class _AdminPanelViewState extends State<AdminPanelView> {
   String _searchQuery = '';
   int _activeTab = 0; // 0: Kullanıcılar, 1: Güvenlik Tehdit Logları
 
+  // Not: Bu değerler kullanıcı kayıtlarında saklandığı için birebir korunmalıdır.
   final List<String> _availableBadges = [
     '👑 KURUCU / ADMIN',
     '🛡️ MODERATÖR',
@@ -149,133 +147,144 @@ class _AdminPanelViewState extends State<AdminPanelView> {
 
         final bannedCount = users.where((u) => u.isBanned).length;
         final verifiedCount = users.where((u) => u.isVerified).length;
+        final threatCount = GhostGuardService.threatHistory.length;
 
         return Scaffold(
-          backgroundColor: AppColors.backgroundColor,
+          backgroundColor: AppColors.background,
           appBar: AppBar(
-            backgroundColor: AppColors.surfaceColor,
-            elevation: 0,
             leading: IconButton(
-              icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+              tooltip: 'Geri',
+              icon: const Icon(Icons.arrow_back_rounded),
               onPressed: () => Navigator.of(context).pop(),
             ),
-            title: Row(
+            titleSpacing: 0,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.redAccent.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.shield_rounded, color: Colors.redAccent, size: 20),
-                ),
-                const SizedBox(width: 10),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'SÜPER YÖNETİCİ PANELİ',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1,
-                        color: Colors.white,
-                      ),
-                    ),
-                    Text(
-                      'Root Erişim Yetkisi: Aktif (Sm107138uu)',
-                      style: TextStyle(color: AppColors.successColor, fontSize: 11),
-                    ),
-                  ],
+                const Text('Yönetici Paneli'),
+                Text(
+                  'Yetkili oturum açık',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w400),
                 ),
               ],
             ),
           ),
           body: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // İstatistik Kartları Grid
-                Row(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1080),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildStatCard('Toplam Kullanıcı', '${users.length}', Icons.people_rounded,
-                        AppColors.primaryNeonPurple),
-                    const SizedBox(width: 12),
-                    _buildStatCard('Mavi Tikli', '$verifiedCount', Icons.verified_rounded,
-                        const Color(0xFF00E5FF)),
-                    const SizedBox(width: 12),
-                    _buildStatCard(
-                        'Banlanan', '$bannedCount', Icons.block_rounded, Colors.redAccent),
+                    // İstatistik kartları
+                    LayoutBuilder(
+                      builder: (context, c) {
+                        final cols = c.maxWidth >= 760 ? 4 : 2;
+                        const gap = AppSpacing.md;
+                        final w = (c.maxWidth - gap * (cols - 1)) / cols;
+                        return Wrap(
+                          spacing: gap,
+                          runSpacing: gap,
+                          children: [
+                            SizedBox(
+                              width: w,
+                              child: _StatCard(
+                                label: 'Toplam kullanıcı',
+                                value: '${users.length}',
+                                icon: Icons.people_outline_rounded,
+                                color: AppColors.accent,
+                              ),
+                            ),
+                            SizedBox(
+                              width: w,
+                              child: _StatCard(
+                                label: 'Doğrulanmış',
+                                value: '$verifiedCount',
+                                icon: Icons.verified_outlined,
+                                color: AppColors.infoColor,
+                              ),
+                            ),
+                            SizedBox(
+                              width: w,
+                              child: _StatCard(
+                                label: 'Yasaklı',
+                                value: '$bannedCount',
+                                icon: Icons.block_rounded,
+                                color: AppColors.errorColor,
+                              ),
+                            ),
+                            SizedBox(
+                              width: w,
+                              child: _StatCard(
+                                label: 'Engellenen tehdit',
+                                value: '$threatCount',
+                                icon: Icons.shield_outlined,
+                                color: AppColors.warningColor,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: AppSpacing.xl),
+
+                    // Sekmeler
+                    _SegmentedTabs(
+                      selected: _activeTab,
+                      labels: const ['Kullanıcılar', 'Güvenlik Kayıtları'],
+                      icons: const [Icons.manage_accounts_outlined, Icons.security_outlined],
+                      onChanged: (i) => setState(() => _activeTab = i),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+
+                    if (_activeTab == 0) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: GhostSearchField(
+                              controller: _searchCtrl,
+                              hint: 'Kullanıcı adı, isim, e-posta veya rozet ara',
+                              onChanged: (val) => setState(() => _searchQuery = val),
+                            ),
+                          ),
+                        ],
+                      ),
+                      GhostSectionHeader(
+                        title: 'Kullanıcılar',
+                        trailing: Text(
+                          '${filteredUsers.length} sonuç',
+                          style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                        ),
+                      ),
+                      if (filteredUsers.isEmpty)
+                        const GhostCard(
+                          child: GhostEmptyState(
+                            icon: Icons.person_search_outlined,
+                            title: 'Kullanıcı bulunamadı',
+                            message: 'Arama ölçütlerini değiştirip tekrar deneyin.',
+                          ),
+                        )
+                      else
+                        GhostCard(
+                          padding: EdgeInsets.zero,
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < filteredUsers.length; i++) ...[
+                                if (i > 0) Divider(color: AppColors.border, height: 1),
+                                _buildUserRow(context, filteredUsers[i], data),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ] else ...[
+                      _buildSecurityLogsTab(),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 18),
-
-                // Sekmeler
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceColor,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _buildTabButton(0, '👥 Kullanıcı Yönetimi', Icons.manage_accounts_rounded),
-                      ),
-                      Expanded(
-                        child: _buildTabButton(1, '🛡️ Ghost Guard Güvenlik Logları', Icons.security_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-
-                if (_activeTab == 0) ...[
-                  // Arama Kutusu
-                  TextField(
-                    controller: _searchCtrl,
-                    onChanged: (val) => setState(() => _searchQuery = val),
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText: 'Kullanıcı adı, isim veya rozet ara...',
-                      hintStyle: TextStyle(color: AppColors.hintText, fontSize: 13),
-                      prefixIcon: Icon(Icons.search_rounded, color: AppColors.lightNeonPurple),
-                      filled: true,
-                      fillColor: AppColors.surfaceColor,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Kullanıcı Listesi
-                  Text(
-                    'Kullanıcılar (${filteredUsers.length})',
-                    style: TextStyle(
-                      color: AppColors.primaryText,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  ListView.separated(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: filteredUsers.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final u = filteredUsers[index];
-                      return _buildUserManagementCard(context, u, data);
-                    },
-                  ),
-                ] else ...[
-                  _buildSecurityLogsTab(),
-                ],
-              ],
+              ),
             ),
           ),
         );
@@ -283,250 +292,135 @@ class _AdminPanelViewState extends State<AdminPanelView> {
     );
   }
 
-  Widget _buildTabButton(int index, String label, IconData icon) {
-    final isSelected = _activeTab == index;
-    return GestureDetector(
-      onTap: () => setState(() => _activeTab = index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryNeonPurple : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 16, color: isSelected ? Colors.white : AppColors.hintText),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                color: isSelected ? Colors.white : AppColors.secondaryText,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                fontSize: 12,
-              ),
-            ),
-          ],
-        ),
-      ),
+  Future<void> _confirmToggleBan(GhostUserModel u, AppDataService data) async {
+    final isBanned = u.isBanned;
+    final ok = await showGhostConfirm(
+      context,
+      title: isBanned ? 'Yasak kaldırılsın mı?' : 'Kullanıcı yasaklansın mı?',
+      message: isBanned
+          ? '@${u.username} yeniden uygulamayı kullanabilecek.'
+          : '@${u.username} uygulamaya erişemeyecek. Bu işlemi daha sonra geri alabilirsiniz.',
+      confirmLabel: isBanned ? 'Yasağı Kaldır' : 'Yasakla',
+      destructive: !isBanned,
     );
+    if (!ok) return;
+    data.toggleUserBan(u.uid);
   }
 
-  Widget _buildStatCard(String label, String value, IconData icon, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceColor,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withOpacity(0.3)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(icon, color: color, size: 20),
-                Text(
-                  value,
-                  style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildUserManagementCard(
-    BuildContext context,
-    GhostUserModel u,
-    AppDataService data,
-  ) {
+  Widget _buildUserRow(BuildContext context, GhostUserModel u, AppDataService data) {
     final isBanned = u.isBanned;
     final isVerified = u.isVerified;
     final hasBadge = u.badge.isNotEmpty;
+    final shortUid = u.uid.length > 8 ? '${u.uid.substring(0, 8)}…' : u.uid;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceColor,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isBanned
-              ? Colors.redAccent.withOpacity(0.7)
-              : AppColors.lightGray.withOpacity(0.4),
-          width: isBanned ? 1.5 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final info = Row(
+      children: [
+        GhostAvatar(imageUrl: u.profileImageUrl, name: u.fullName, size: 40),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Avatar
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: AppColors.darkGray,
-                child: Text(
-                  u.fullName.isNotEmpty ? u.fullName[0].toUpperCase() : 'G',
-                  style: TextStyle(
-                    color: AppColors.primaryNeonPurple,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-
-              // Bilgiler
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            u.fullName,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (isVerified) ...[
-                          const SizedBox(width: 4),
-                          const Icon(Icons.verified_rounded, color: Color(0xFF00E5FF), size: 16),
-                        ],
-                        if (isBanned) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Colors.redAccent.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: Colors.redAccent, width: 0.8),
-                            ),
-                            child: const Text(
-                              'BANLANDI',
-                              style: TextStyle(color: Colors.redAccent, fontSize: 9, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '@${u.username} · UID: ${u.uid.length > 8 ? u.uid.substring(0, 8) : u.uid}...',
-                      style: TextStyle(color: AppColors.hintText, fontSize: 11),
-                    ),
-                    if (hasBadge) ...[
-                      const SizedBox(height: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryNeonPurple.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.5), width: 0.8),
-                        ),
-                        child: Text(
-                          u.badge,
-                          style: TextStyle(
-                            color: AppColors.lightNeonPurple,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      u.fullName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14.5,
                       ),
-                    ],
+                    ),
+                  ),
+                  if (isVerified) ...[
+                    const SizedBox(width: 4),
+                    const Icon(Icons.verified_rounded, color: AppColors.infoColor, size: 16),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '@${u.username} · $shortUid',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+              ),
+              if (hasBadge || isBanned) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    if (isBanned) const GhostChip(label: 'Yasaklı', color: AppColors.errorColor),
+                    if (hasBadge) GhostChip(label: u.badge),
                   ],
                 ),
-              ),
+              ],
             ],
           ),
-          const SizedBox(height: 12),
-          const Divider(color: Colors.white10, height: 1),
-          const SizedBox(height: 10),
+        ),
+      ],
+    );
 
-          // Yönetici Eylemleri
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+    final actions = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      alignment: WrapAlignment.end,
+      children: [
+        GhostButton.secondary(
+          label: isVerified ? 'Doğrulamayı Kaldır' : 'Doğrula',
+          icon: isVerified ? Icons.remove_done_rounded : Icons.verified_outlined,
+          compact: true,
+          onPressed: () => data.toggleUserVerification(u.uid),
+        ),
+        GhostButton.secondary(
+          label: 'Rozet',
+          icon: Icons.workspace_premium_outlined,
+          compact: true,
+          onPressed: () => _showBadgeDialog(context, u, data),
+        ),
+        isBanned
+            ? GhostButton.secondary(
+                label: 'Yasağı Kaldır',
+                icon: Icons.lock_open_rounded,
+                compact: true,
+                onPressed: () => _confirmToggleBan(u, data),
+              )
+            : GhostButton.danger(
+                label: 'Yasakla',
+                icon: Icons.block_rounded,
+                compact: true,
+                onPressed: () => _confirmToggleBan(u, data),
+              ),
+      ],
+    );
+
+    return Container(
+      color: isBanned ? AppColors.errorColor.withOpacity(0.04) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          if (c.maxWidth < 680) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                info,
+                const SizedBox(height: AppSpacing.md),
+                Align(alignment: Alignment.centerLeft, child: actions),
+              ],
+            );
+          }
+          return Row(
             children: [
-              // Mavi Tik Ver / Kaldır
-              OutlinedButton.icon(
-                onPressed: () => data.toggleUserVerification(u.uid),
-                icon: Icon(
-                  isVerified ? Icons.cancel_outlined : Icons.verified_rounded,
-                  color: isVerified ? Colors.white60 : const Color(0xFF00E5FF),
-                  size: 14,
-                ),
-                label: Text(
-                  isVerified ? 'Mavi Tiki Kaldır' : 'Mavi Tik Ver',
-                  style: TextStyle(
-                    color: isVerified ? Colors.white60 : const Color(0xFF00E5FF),
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(
-                    color: isVerified ? Colors.white24 : const Color(0xFF00E5FF),
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                ),
-              ),
-
-              // Yetki / Rozet Ver
-              ElevatedButton.icon(
-                onPressed: () => _showBadgeDialog(context, u, data),
-                icon: const Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 14),
-                label: const Text(
-                  'Rozet & Yetki Ver',
-                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryNeonPurple,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                ),
-              ),
-
-              // Banla / Banı Aç
-              ElevatedButton.icon(
-                onPressed: () => data.toggleUserBan(u.uid),
-                icon: Icon(
-                  isBanned ? Icons.check_circle_outline : Icons.block_rounded,
-                  color: Colors.white,
-                  size: 14,
-                ),
-                label: Text(
-                  isBanned ? 'Banı Kaldır' : 'Kullanıcıyı Banla',
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isBanned ? AppColors.successColor : Colors.redAccent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                ),
-              ),
+              Expanded(child: info),
+              const SizedBox(width: AppSpacing.lg),
+              actions,
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -536,101 +430,138 @@ class _AdminPanelViewState extends State<AdminPanelView> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppColors.surfaceColor,
+      backgroundColor: AppColors.surface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
       ),
       builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '👑 ${u.fullName} için Rozet Seç',
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+        padding: EdgeInsets.fromLTRB(20, 12, 20, MediaQuery.of(ctx).viewInsets.bottom + 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Önceden tanımlı resmi rozetlerden birini seçin veya özel bir unvan girin:',
-              style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
-            ),
-            const SizedBox(height: 14),
-
-            // Rozet Chip Listesi
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _availableBadges.map((badge) {
-                final isSelected = u.badge == badge;
-                return ChoiceChip(
-                  label: Text(
-                    badge,
-                    style: TextStyle(
-                      color: isSelected ? Colors.white : AppColors.secondaryText,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Rozet ata: ${u.fullName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
                     ),
                   ),
-                  selected: isSelected,
-                  selectedColor: AppColors.primaryNeonPurple,
-                  backgroundColor: AppColors.darkGray,
-                  onSelected: (selected) {
-                    data.setUserBadge(u.uid, selected ? badge : '');
-                    Navigator.pop(ctx);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('✅ ${u.fullName} kullanıcısına "$badge" rozeti tanımlandı!'),
-                        backgroundColor: AppColors.primaryNeonPurple,
-                      ),
-                    );
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 16),
+                  GhostIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Kapat',
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Hazır rozetlerden birini seçin veya özel bir unvan girin.',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
 
-            // Özel Rozet Girişi
-            TextField(
-              controller: customCtrl,
-              style: const TextStyle(color: Colors.white),
-              decoration: InputDecoration(
-                labelText: 'Özel Rozet / Ünvan Yaz',
-                labelStyle: TextStyle(color: AppColors.hintText),
-                suffixIcon: IconButton(
-                  icon: Icon(Icons.check_circle_rounded, color: AppColors.primaryNeonPurple),
+              // Rozet listesi
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _availableBadges.map((badge) {
+                  final isSelected = u.badge == badge;
+                  return ChoiceChip(
+                    label: Text(
+                      badge,
+                      style: TextStyle(
+                        color: isSelected ? Colors.white : AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    selected: isSelected,
+                    showCheckmark: false,
+                    selectedColor: AppColors.accent,
+                    backgroundColor: AppColors.surfaceAlt,
+                    side: BorderSide(color: isSelected ? AppColors.accent : AppColors.border),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+                    onSelected: (selected) {
+                      data.setUserBadge(u.uid, selected ? badge : '');
+                      Navigator.pop(ctx);
+                      showGhostToast(
+                        context,
+                        '${u.fullName} kullanıcısına "$badge" rozeti tanımlandı.',
+                        type: GhostToastType.success,
+                      );
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 20),
+
+              // Özel rozet
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: GhostTextField(
+                      controller: customCtrl,
+                      label: 'Özel rozet / unvan',
+                      hint: 'Örn. Topluluk Moderatörü',
+                      onSubmitted: (_) {
+                        final text = customCtrl.text.trim();
+                        data.setUserBadge(u.uid, text);
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GhostButton(
+                    label: 'Kaydet',
+                    onPressed: () {
+                      final text = customCtrl.text.trim();
+                      data.setUserBadge(u.uid, text);
+                      Navigator.pop(ctx);
+                    },
+                  ),
+                ],
+              ),
+              if (u.badge.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                GhostButton.ghost(
+                  label: 'Mevcut rozeti kaldır',
+                  icon: Icons.delete_outline_rounded,
+                  compact: true,
                   onPressed: () {
-                    final text = customCtrl.text.trim();
-                    data.setUserBadge(u.uid, text);
+                    data.setUserBadge(u.uid, '');
                     Navigator.pop(ctx);
                   },
                 ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (u.badge.isNotEmpty)
-              TextButton.icon(
-                onPressed: () {
-                  data.setUserBadge(u.uid, '');
-                  Navigator.pop(ctx);
-                },
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 16),
-                label: const Text('Mevcut Rozeti Kaldır', style: TextStyle(color: Colors.redAccent)),
-              ),
-          ],
+              ],
+            ],
+          ),
         ),
       ),
-    );
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 400), customCtrl.dispose);
+    });
   }
 
   // 2. Güvenlik Logları Sekmesi
@@ -638,36 +569,37 @@ class _AdminPanelViewState extends State<AdminPanelView> {
     final threats = GhostGuardService.threatHistory;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F1B14),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFF00FF66).withOpacity(0.5)),
-          ),
+        GhostCard(
           child: Row(
             children: [
-              const Icon(Icons.verified_user_rounded, color: Color(0xFF00FF66), size: 28),
-              const SizedBox(width: 14),
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppColors.successColor.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                ),
+                child: const Icon(Icons.verified_user_outlined, color: AppColors.successColor, size: 22),
+              ),
+              const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'GHOST GUARD v2.0 ÇEKİRDEK GÜVENLİK KONSOLU',
+                    Text(
+                      'GHOST Guard izleme',
                       style: TextStyle(
-                        color: Color(0xFF00FF66),
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
-                        letterSpacing: 0.8,
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14.5,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
-                      'Oltalama tespiti, XSS sanitizasyonu, DDoS rate-limiter ve E2EE anahtar doğrulaması canlı olarak izlenmektedir.',
-                      style: TextStyle(color: AppColors.secondaryText, fontSize: 11),
+                      'Oltalama tespiti, XSS temizleme, hız sınırlama ve E2EE anahtar doğrulaması canlı olarak izlenir.',
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
                     ),
                   ],
                 ),
@@ -675,88 +607,184 @@ class _AdminPanelViewState extends State<AdminPanelView> {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-
-        Text(
-          'Engellenen Son Tehditler (${threats.length})',
-          style: TextStyle(
-            color: AppColors.primaryText,
-            fontWeight: FontWeight.bold,
-            fontSize: 15,
+        GhostSectionHeader(
+          title: 'Engellenen son tehditler',
+          trailing: Text(
+            '${threats.length} kayıt',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12),
           ),
         ),
-        const SizedBox(height: 10),
-
         if (threats.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceColor,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Center(
-              child: Column(
-                children: [
-                  const Icon(Icons.check_circle_rounded, color: Color(0xFF00FF66), size: 36),
-                  const SizedBox(height: 8),
-                  const Text('Şu an aktif bir tehdit bulunmuyor.',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text('Ghost Guard kalkanı tüm mesajları ve bağlantıları denetliyor.',
-                      style: TextStyle(color: AppColors.secondaryText, fontSize: 12)),
-                ],
-              ),
+          const GhostCard(
+            child: GhostEmptyState(
+              icon: Icons.check_circle_outline_rounded,
+              title: 'Aktif tehdit yok',
+              message: 'GHOST Guard tüm mesajları ve bağlantıları denetliyor.',
             ),
           )
         else
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: threats.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final t = threats[index];
-              return Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceColor,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.redAccent.withOpacity(0.4)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.warning_amber_rounded, color: Colors.redAccent, size: 20),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            t.targetUrl,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'monospace',
-                              fontSize: 12,
-                            ),
-                          ),
-                          Text(
-                            t.reason,
-                            style: const TextStyle(color: Colors.redAccent, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      '${t.timestamp.hour.toString().padLeft(2, '0')}:${t.timestamp.minute.toString().padLeft(2, '0')}',
-                      style: TextStyle(color: AppColors.hintText, fontSize: 11),
-                    ),
-                  ],
-                ),
-              );
-            },
+          GhostCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < threats.length; i++) ...[
+                  if (i > 0) Divider(color: AppColors.border, height: 1),
+                  _buildThreatRow(threats[i]),
+                ],
+              ],
+            ),
           ),
       ],
+    );
+  }
+
+  Widget _buildThreatRow(GhostThreatLog t) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded, color: AppColors.errorColor, size: 20),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.targetUrl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  t.reason,
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Text(
+            '${t.timestamp.hour.toString().padLeft(2, '0')}:${t.timestamp.minute.toString().padLeft(2, '0')}',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12, fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _StatCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GhostCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                ),
+              ),
+              Icon(icon, color: color, size: 18),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            value,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 26,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SegmentedTabs extends StatelessWidget {
+  final int selected;
+  final List<String> labels;
+  final List<IconData> icons;
+  final ValueChanged<int> onChanged;
+
+  const _SegmentedTabs({
+    required this.selected,
+    required this.labels,
+    required this.icons,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < labels.length; i++)
+              Material(
+                color: selected == i ? AppColors.surfaceAlt : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  onTap: () => onChanged(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icons[i],
+                            size: 16, color: selected == i ? AppColors.textPrimary : AppColors.textMuted),
+                        const SizedBox(width: 8),
+                        Text(
+                          labels[i],
+                          style: TextStyle(
+                            color: selected == i ? AppColors.textPrimary : AppColors.textSecondary,
+                            fontWeight: selected == i ? FontWeight.w600 : FontWeight.w500,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

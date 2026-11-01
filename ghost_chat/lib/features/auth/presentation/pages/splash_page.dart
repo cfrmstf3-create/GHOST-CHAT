@@ -4,6 +4,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../home/presentation/pages/home_page.dart';
+import '../../../home/presentation/pages/intro_view.dart';
 import 'login_page.dart';
 
 class SplashPage extends StatefulWidget {
@@ -33,11 +34,11 @@ class _SplashPageState extends State<SplashPage>
     );
 
     _scaleAnimation = Tween<double>(
-      begin: 0.5,
+      begin: 0.94,
       end: 1.0,
     ).animate(CurvedAnimation(
       parent: _animationController,
-      curve: Curves.elasticOut,
+      curve: Curves.easeOutCubic,
     ));
 
     _opacityAnimation = Tween<double>(
@@ -45,7 +46,7 @@ class _SplashPageState extends State<SplashPage>
       end: 1.0,
     ).animate(CurvedAnimation(
       parent: _animationController,
-      curve: Curves.easeIn,
+      curve: Curves.easeOut,
     ));
 
     _animationController.forward();
@@ -59,6 +60,18 @@ class _SplashPageState extends State<SplashPage>
     if (AppDataService.instance.isAuthenticated) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (context) => const HomePage()),
+      );
+    } else if (!AppDataService.instance.hasSeenIntro) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (context) => IntroView(
+            onComplete: () {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (context) => const LoginPage()),
+              );
+            },
+          ),
+        ),
       );
     } else {
       Navigator.of(context).pushReplacement(
@@ -82,61 +95,68 @@ class _SplashPageState extends State<SplashPage>
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () async {
         await AppDataService.instance.ready;
         _navigate();
       },
       child: Scaffold(
-        body: Container(
-          decoration: BoxDecoration(
-            gradient: AppColors.darkGradient,
-          ),
-          child: Center(
-            child: AnimatedBuilder(
-              animation: _animationController,
-              builder: (context, child) {
-                return Opacity(
-                  opacity: _opacityAnimation.value,
-                  child: Transform.scale(
-                    scale: _scaleAnimation.value,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        // GhostTech Spartan Logo
-                        const GhostLogo(size: 150, showText: false),
-                        
-                        const SizedBox(height: 24),
-                        
-                        // App Name
-                        ShaderMask(
-                          shaderCallback: (bounds) => AppColors.neonGradient
-                              .createShader(bounds),
-                          child: Text(
-                            AppConstants.appName,
-                            style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 2,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        
-                        const SizedBox(height: 40),
-                        
-                        // Loading indicator
-                        Container(
-                          padding: const EdgeInsets.all(20),
-                          child: CircularProgressIndicator(
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              AppColors.primaryNeonPurple,
-                            ),
-                          ),
-                        ),
-                      ],
+        backgroundColor: AppColors.background,
+        body: SafeArea(
+          child: AnimatedBuilder(
+            animation: _animationController,
+            builder: (context, child) => Opacity(
+              opacity: _opacityAnimation.value,
+              child: Transform.scale(scale: _scaleAnimation.value, child: child),
+            ),
+            child: Column(
+              children: [
+                const Spacer(flex: 5),
+                const GhostLogo(size: 88, showText: false, glow: false),
+                const SizedBox(height: 24),
+                Text(
+                  AppConstants.appName,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Güvenli ve hızlı iletişim',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 14,
+                  ),
+                ),
+                const Spacer(flex: 4),
+                SizedBox(
+                  width: 120,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      minHeight: 3,
+                      backgroundColor: AppColors.surfaceAlt,
+                      valueColor: AlwaysStoppedAnimation<Color>(AppColors.accent),
                     ),
                   ),
-                );
-              },
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'GHOSTECH',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 2,
+                  ),
+                ),
+                const SizedBox(height: 32),
+              ],
             ),
           ),
         ),

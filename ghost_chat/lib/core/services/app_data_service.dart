@@ -333,6 +333,7 @@ class GhostServer {
   final int memberCount;
   final int onlineCount;
   final String? imageUrl;
+  final String? bannerUrl; // Discord tarzı sunucu kapağı / banner fotoğrafı
   final bool isVerified;
   final List<String> tags;
 
@@ -348,6 +349,7 @@ class GhostServer {
     this.memberCount = 1,
     this.onlineCount = 1,
     this.imageUrl,
+    this.bannerUrl,
     this.isVerified = false,
     this.tags = const [],
   });
@@ -364,6 +366,7 @@ class GhostServer {
         'memberCount': memberCount,
         'onlineCount': onlineCount,
         'imageUrl': imageUrl,
+        'bannerUrl': bannerUrl,
         'isVerified': isVerified,
         'tags': tags,
       };
@@ -386,6 +389,7 @@ class GhostServer {
             ? json['onlineCount']
             : (int.tryParse(json['onlineCount']?.toString() ?? '') ?? 1),
         imageUrl: json['imageUrl'] as String?,
+        bannerUrl: json['bannerUrl'] as String?,
         isVerified: json['isVerified'] == true,
         tags: (json['tags'] as List?)?.map((e) => e.toString()).toList() ??
             const [],
@@ -1286,6 +1290,10 @@ class AppDataService extends ChangeNotifier {
                 iconEmoji: '${s['iconEmoji'] ?? '👾'}',
                 ownerId: '${s['ownerId'] ?? ''}',
                 description: '${s['description'] ?? ''}',
+                category: '${s['category'] ?? 'Topluluk'}',
+                imageUrl: s['imageUrl'] as String?,
+                bannerUrl: s['bannerUrl'] as String?,
+                code: '${s['code'] ?? ''}',
                 createdAt: _dt(s['createdAt']),
               ))
           .toList();
@@ -1963,6 +1971,15 @@ class AppDataService extends ChangeNotifier {
     return msgs.where((m) => !m.isRead && m.senderUid == otherUid).length;
   }
 
+  /// Toplam okunmamış direkt mesaj sayısını döndürür (Rozet gösterimi için)
+  int get totalUnreadMessages {
+    int total = 0;
+    for (final entry in _chatMessages.entries) {
+      total += entry.value.where((m) => !m.isRead && m.senderUid == entry.key).length;
+    }
+    return total;
+  }
+
   // --- BİLDİRİM İŞLEMLERİ ---
   void addNotification(String title, String body, {String type = 'system'}) {
     _notifications.insert(
@@ -2120,6 +2137,7 @@ class AppDataService extends ChangeNotifier {
     String? category,
     String? code,
     String? imageUrl,
+    String? bannerUrl,
     List<String>? tags,
     List<Map<String, String>>? customChannels,
   }) {
@@ -2141,6 +2159,7 @@ class AppDataService extends ChangeNotifier {
       memberCount: 1,
       onlineCount: 1,
       imageUrl: imageUrl,
+      bannerUrl: bannerUrl,
       tags: tags ?? const [],
     );
     _servers.add(server);
@@ -2184,6 +2203,9 @@ class AppDataService extends ChangeNotifier {
         iconEmoji: iconEmoji,
         description: description.trim(),
         ownerId: user.uid,
+        imageUrl: imageUrl,
+        bannerUrl: bannerUrl,
+        category: category ?? 'Topluluk',
       );
     } catch (_) {}
 

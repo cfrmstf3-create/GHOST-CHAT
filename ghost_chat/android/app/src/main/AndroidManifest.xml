@@ -24,10 +24,28 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     
+    <!-- Ekran Paylaşımı & WebRTC Ön Plan Servisi (Android 10 - Android 14+ / API 34-36) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
-        android:label="GHOST CHAT V1"
+        android:label="GHOST CHAT V2"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        
+        <!-- WebRTC Ekran Paylaşımı Ön Plan Servisi -->
+        <!-- Arama + ekran paylaşımı ön plan servisi (bkz. CallForegroundService.kt).
+             flutter_webrtc kendi servisini SAĞLAMAZ; Android 10+ ekran yakalama
+             için bu servis çalışmıyorsa uygulama SecurityException ile çöker. -->
+        <service
+            android:name=".CallForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera|mediaProjection" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

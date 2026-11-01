@@ -1,16 +1,30 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
+
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/webrtc_service.dart';
-import '../../../../core/services/call_signaling_service.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../widgets/screen_source_picker.dart';
 
 enum CallType { voice, video }
 
-enum CallState { ringing, connecting, inCall, ended }
+enum CallState { ringing, connecting, inCall, reconnecting, ended }
 
+/// Bire bir sesli / görüntülü arama ekranı.
+///
+/// Akış:
+/// * Giden arama: davet gönderilir → yerel medya + offer → answer beklenir.
+/// * Gelen arama: kullanıcı "Kabul et"e basınca yerel medya açılır,
+///   offer alınır ve answer gönderilir.
 class CallScreen extends StatefulWidget {
   final GhostUserModel remoteUser;
   final CallType callType;
@@ -29,1340 +43,1182 @@ class CallScreen extends StatefulWidget {
   State<CallScreen> createState() => _CallScreenState();
 }
 
-class _CallScreenState extends State<CallScreen>
-    with SingleTickerProviderStateMixin {
-  CallState _callState = CallState.ringing;
-  String _customStatusMessage = '';
-  bool _isMuted = false;
-  late bool _isCameraOff;
-  bool _isSpeakerOn = true;
-  bool _isScreenSharing = false;
-  bool _remoteHasVideo = false;
-  Duration _callDuration = Duration.zero;
+class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateMixin {
+  late final String _callId;
+  late final bool _isCaller;
+  final WebRTCService _rtc = WebRTCService();
 
-  Timer? _callTimer;
-  Timer? _ringingTimeoutTimer;
-
-  StreamSubscription? _callSub;
-  StreamSubscription? _offerSub;
-  StreamSubscription? _answerSub;
-  StreamSubscription? _callerIceSub;
-  StreamSubscription? _answererIceSub;
-  StreamSubscription? _remoteStreamSub;
-
-  late String _callId;
-  bool _remoteAccepted = false; // Karşı taraf açtı mı?
-  bool _answerProcessed = false;
-  bool _offerProcessed = false;
-  Timer? _disconnectGraceTimer;
-
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
-  // WebRTC components
-  final WebRTCService _webrtcService = WebRTCService();
   final RTCVideoRenderer _localRenderer = RTCVideoRenderer();
   final RTCVideoRenderer _remoteRenderer = RTCVideoRenderer();
-  bool _webrtcInitialized = false;
-  bool _webrtcFailed = false;
-  String? _webrtcError;
+  late final Future<void> _renderersReady;
 
-  // Ses & Aygıt Seçim Ayarları
-  String _selectedInputDevice = 'Dahili Mikrofon (Varsayılan)';
-  String _selectedOutputDevice = 'Ana Hoparlör (Stereo)';
-  bool _noiseSuppressionEnabled = true;
-  bool _echoCancellationEnabled = true;
+  CallState _state = CallState.ringing;
+  String _endReason = '';
+  bool _hangingUp = false;
+
+  Duration _duration = Duration.zero;
+  Timer? _durationTimer;
+  Timer? _ringTimeout;
+  Timer? _connectTimeout;
+  Timer? _reconnectTimer;
+  Timer? _hideControlsTimer;
+
+  bool _speakerOn = true;
+  bool _controlsVisible = true;
+  bool _busy = false; // ekran paylaşımı / kamera geçişi sürerken
+  Offset? _pipOffset;
+
+  bool _mirrorLocal = false; // Sağa çevirince sağa, sola çevirince sola (doğal yön)
+
+  final List<StreamSubscription> _subs = [];
+
+  late final AnimationController _pulse;
+
+  bool get _isVideoCall => widget.callType == CallType.video;
+  String get _remoteName =>
+      widget.remoteUser.fullName.isNotEmpty ? widget.remoteUser.fullName : widget.remoteUser.username;
+
+  // =====================================================================
+  // YAŞAM DÖNGÜSÜ
+  // =====================================================================
 
   @override
   void initState() {
     super.initState();
+    if (WebRTCService.isMobile) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+      ]);
+    }
+    _isCaller = !widget.isIncoming;
+    _callId = widget.callId ?? 'call_${DateTime.now().millisecondsSinceEpoch}_${AppDataService.instance.currentUser.uid}';
+    _speakerOn = _isVideoCall;
 
-    _callId = widget.callId ?? 'call_${DateTime.now().millisecondsSinceEpoch}';
-    _isCameraOff = widget.callType == CallType.voice;
+    _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+    _renderersReady = Future.wait([_localRenderer.initialize(), _remoteRenderer.initialize()]);
 
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
+    _listenCallUpdates();
 
-    _pulseAnimation = Tween<double>(begin: 0.92, end: 1.08).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-
-    if (widget.isIncoming) {
-      // Gelen arama: kullanıcı "Kabul Et"e basana kadar sadece çalar
-      _setupIncomingCallListener();
+    if (_isCaller) {
+      _startOutgoing();
     } else {
-      // Giden arama: çağrıyı başlat ve karşı tarafın açmasını bekle
-      _startOutgoingCall();
+      _state = CallState.ringing;
+      _ringTimeout = Timer(const Duration(seconds: 45), () {
+        if (_state == CallState.ringing) _hangUp(reason: 'Cevapsız arama');
+      });
     }
   }
 
-  // ==================== GİDEN ARAMA (OUTGOING) ====================
+  @override
+  void dispose() {
+    if (WebRTCService.isMobile) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+    _cancelTimers();
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _pulse.dispose();
+    _localRenderer.srcObject = null;
+    _remoteRenderer.srcObject = null;
+    _localRenderer.dispose();
+    _remoteRenderer.dispose();
+    _rtc.dispose();
+    CallSignalingService.instance.cleanupCall(_callId);
+    FirestoreService.cleanupCallSignaling(_callId);
+    super.dispose();
+  }
 
-  Future<void> _startOutgoingCall() async {
-    final currentUser = AppDataService.instance.currentUser;
+  void _cancelTimers() {
+    _durationTimer?.cancel();
+    _ringTimeout?.cancel();
+    _connectTimeout?.cancel();
+    _reconnectTimer?.cancel();
+    _hideControlsTimer?.cancel();
+  }
 
-    // 1. Sinyal ve Durum Dinleyicilerini HEMEN en başta başlat (hiçbir olayı kaçırma)
-    _callSub = CallSignalingService.instance.listenToCallUpdates(_callId).listen((callData) {
-      if (!mounted) return;
-      final status = callData['status']?.toString();
+  // =====================================================================
+  // SİNYALLEŞME
+  // =====================================================================
+
+  void _listenCallUpdates() {
+    _subs.add(CallSignalingService.instance.listenToCallUpdates(_callId).listen((data) {
+      if (!mounted || _state == CallState.ended) return;
+      final status = data['status']?.toString();
 
       if (status == 'rejected') {
-        _ringingTimeoutTimer?.cancel();
-        setState(() {
-          _customStatusMessage = 'Çağrı Reddedildi';
-        });
-        _endCall(remoteTriggered: true);
-      } else if (status == 'ended' || status == 'cancelled') {
-        _ringingTimeoutTimer?.cancel();
-        setState(() {
-          _customStatusMessage = 'Arama Sona Erdi';
-        });
-        _endCall(remoteTriggered: true);
-      } else if ((status == 'inCall' || status == 'accepted') && !_remoteAccepted) {
-        // KARŞI TARAF TELEFONU AÇTI!
-        _remoteAccepted = true;
-        _ringingTimeoutTimer?.cancel();
-
-        // Karşı taraf açtıysa en fazla 2.5 sn içinde inCall ekranına ve süre sayacına geç
-        Timer(const Duration(milliseconds: 2500), () {
-          if (mounted && _callState != CallState.inCall && _callState != CallState.ended) {
-            setState(() {
-              _callState = CallState.inCall;
-              _customStatusMessage = '';
-            });
-            _startCallTimer();
-          }
-        });
-
-        // Answer SDP varsa al ve hemen inCall durumuna geç
-        if (callData.containsKey('answer') && !_answerProcessed) {
-          _answerProcessed = true;
-          final answer = Map<String, dynamic>.from(callData['answer'] as Map);
-          _webrtcService.setRemoteDescription(answer);
-          if (mounted) {
-            setState(() {
-              _callState = CallState.inCall;
-              _customStatusMessage = '';
-            });
-            _startCallTimer();
-          }
-        } else {
-          if (mounted) {
-            setState(() {
-              _callState = CallState.connecting;
-              _customStatusMessage = 'Karşı taraf açtı, ses bağlanıyor...';
-            });
-          }
-        }
+        _hangUp(remote: true, reason: _isCaller ? 'Arama reddedildi' : 'Arama sonlandı');
+        return;
+      }
+      if (status == 'ended' || status == 'cancelled') {
+        _hangUp(remote: true, reason: _isCaller ? 'Arama sonlandı' : 'Arayan kapattı');
+        return;
       }
 
-      // Answer sonradan geldiyse hemen işle
-      if (_remoteAccepted && callData.containsKey('answer') && !_answerProcessed) {
-        _answerProcessed = true;
-        final answer = Map<String, dynamic>.from(callData['answer'] as Map);
-        _webrtcService.setRemoteDescription(answer);
-        if (mounted) {
-          setState(() {
-            _callState = CallState.inCall;
-            _customStatusMessage = '';
-          });
-          _startCallTimer();
-        }
+      if (_isCaller && (status == 'inCall' || status == 'accepted') && _state == CallState.ringing) {
+        _ringTimeout?.cancel();
+        setState(() => _state = CallState.connecting);
+        _armConnectTimeout();
       }
-    });
 
-    _listenForAnswer();
-    _listenForAnswererIceCandidates();
-
-    // 2. 45 saniyelik çalma zaman aşımı
-    _ringingTimeoutTimer = Timer(const Duration(seconds: 45), () {
-      if (mounted && !_remoteAccepted && _callState == CallState.ringing) {
-        setState(() {
-          _customStatusMessage = 'Cevap Verilmedi';
-        });
-        _endCall(remoteTriggered: true);
+      if (_isCaller && data['answer'] is Map) {
+        _rtc.handleAnswer(Map<String, dynamic>.from(data['answer'] as Map));
       }
-    });
 
-    // 3. Çağrıyı çoklu kanaldan (LAN UDP + MQTT + Firestore) başlat
+      final remoteMedia = _isCaller ? data['answererMedia'] : data['callerMedia'];
+      if (remoteMedia != null) _rtc.applyRemoteState(remoteMedia);
+    }));
+  }
+
+  Future<bool> _ensurePermissions() async {
+    if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return true;
+    try {
+      final mic = await Permission.microphone.request();
+      if (!mic.isGranted && !mic.isLimited) return false;
+      if (_isVideoCall) {
+        // Kamera izni reddedilse bile sesli devam edilebilir.
+        await Permission.camera.request();
+      }
+      if (Platform.isAndroid) {
+        // Arama bildirimi için (isteğe bağlı, reddedilirse sorun değil).
+        unawaited(Permission.notification.request());
+      }
+      return true;
+    } catch (e) {
+      debugPrint('İzin hatası: $e');
+      return true;
+    }
+  }
+
+  Future<bool> _prepareMedia() async {
+    try {
+      await _rtc.openLocalMedia(video: _isVideoCall);
+    } catch (e) {
+      if (_state == CallState.ended) return false;
+      debugPrint('Yerel medya açılamadı: $e');
+      final msg = e.toString();
+      String reason = 'Mikrofona erişilemedi';
+      if (msg.contains('NotFound')) reason = 'Mikrofon bulunamadı';
+      if (msg.contains('NotReadable')) reason = 'Mikrofon başka bir uygulama tarafından kullanılıyor';
+      _hangUp(reason: reason);
+      return false;
+    }
+    await _renderersReady;
+    if (!mounted) return false;
+    _localRenderer.srcObject = _rtc.cameraStream;
+    await _rtc.setSpeakerphoneOn(_speakerOn);
+
+    _subs.add(_rtc.remoteStreamUpdates.listen((stream) {
+      if (!mounted) return;
+      setState(() => _remoteRenderer.srcObject = stream);
+      _rtc.setSpeakerphoneOn(_speakerOn);
+    }));
+    _subs.add(_rtc.remoteStateUpdates.listen((_) {
+      if (mounted) setState(() {});
+    }));
+    _subs.add(_rtc.localChanges.listen((_) {
+      if (!mounted) return;
+      setState(() => _localRenderer.srcObject = _rtc.cameraStream);
+    }));
+    _subs.add(_rtc.connectionStateUpdates.listen(_onConnectionState));
+    return true;
+  }
+
+  Future<void> _startOutgoing() async {
+    if (!await _ensurePermissions()) {
+      _hangUp(reason: 'Mikrofon izni gerekli');
+      return;
+    }
+
+    _subs.add(CallSignalingService.instance.listenToAnswer(_callId).listen((answer) {
+      if (answer.isEmpty) return;
+      _ringTimeout?.cancel();
+      if (mounted && _state == CallState.ringing) {
+        setState(() => _state = CallState.connecting);
+        _armConnectTimeout();
+      }
+      _rtc.handleAnswer(answer);
+    }));
+    _subs.add(CallSignalingService.instance
+        .listenToIceCandidates(_callId, isCaller: false)
+        .listen((c) => c.isNotEmpty ? _rtc.addRemoteIce(c) : null));
+
+    final me = AppDataService.instance.currentUser;
     await CallSignalingService.instance.initiateCall(
       callId: _callId,
-      callerUid: currentUser.uid,
-      callerName: currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username,
-      callerAvatar: currentUser.profileImageUrl,
-      callerEmail: currentUser.email,
+      callerUid: me.uid,
+      callerName: me.fullName.isNotEmpty ? me.fullName : me.username,
+      callerAvatar: me.profileImageUrl,
+      callerEmail: me.email,
       receiverUid: widget.remoteUser.uid,
-      callType: widget.callType == CallType.video ? 'video' : 'voice',
+      callType: _isVideoCall ? 'video' : 'voice',
     );
+    if (!mounted || _state == CallState.ended) return;
 
-    // 4. WebRTC donanımını başlat ve Offer SDP'si üret
-    await _initWebRTC(isCaller: true);
-  }
-
-  // ==================== GELEN ARAMA (INCOMING) ====================
-
-  void _setupIncomingCallListener() {
-    // Arayan kişi vazgeçerse çağrı anında kapanır
-    _callSub = CallSignalingService.instance.listenToCallUpdates(_callId).listen((callData) {
-      if (!mounted) return;
-      final status = callData['status']?.toString();
-      if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
-        setState(() {
-          _customStatusMessage = 'Arayan Kapattı';
-        });
-        _endCall(remoteTriggered: true);
-      }
-    });
-  }
-
-  Future<void> _acceptCall() async {
-    setState(() {
-      _callState = CallState.connecting;
-      _customStatusMessage = 'Bağlantı kuruluyor...';
+    _ringTimeout = Timer(const Duration(seconds: 45), () {
+      if (_state == CallState.ringing) _hangUp(reason: 'Cevap verilmedi');
     });
 
-    // 1. Dinleyicileri hemen aç
-    _listenForOfferAndAnswer();
-    _listenForCallerIceCandidates();
-
-    // 2. Çoklu kanaldan çağrıyı kabul et (LAN + MQTT + Firestore)
-    await CallSignalingService.instance.acceptCall(_callId);
-
-    // 3. Karşı tarafla el sıkışılırken kullanıcının ekranı beklemesin, 2 saniyede inCall'a geç
-    Timer(const Duration(milliseconds: 2000), () {
-      if (mounted && _callState != CallState.inCall && _callState != CallState.ended) {
-        setState(() {
-          _callState = CallState.inCall;
-          _customStatusMessage = '';
-        });
-        _startCallTimer();
-      }
-    });
-
-    // 4. WebRTC başlat (Receiver olarak)
-    await _initWebRTC(isCaller: false);
-  }
-
-  // ==================== WEBRTC BAŞLATMA & SİNYALLEŞME ====================
-
-  void _handleDisconnectedState() {
-    if (_disconnectGraceTimer != null && _disconnectGraceTimer!.isActive) return;
-    if (mounted) {
-      setState(() {
-        _customStatusMessage = 'Ağ zayıf, yeniden bağlanılıyor...';
-      });
-    }
-    // Ani ağ kopmalarında hemen kapatma, 12 saniye süre tanı
-    _disconnectGraceTimer = Timer(const Duration(seconds: 12), () {
-      if (mounted && (_callState == CallState.inCall || _callState == CallState.connecting)) {
-        setState(() {
-          _customStatusMessage = 'Bağlantı Koptu';
-        });
-        _endCall(remoteTriggered: true);
-      }
-    });
-  }
-
-  void _cancelDisconnectGraceTimer() {
-    _disconnectGraceTimer?.cancel();
-    _disconnectGraceTimer = null;
-    if (mounted && _customStatusMessage.contains('yeniden bağlanılıyor')) {
-      setState(() {
-        _customStatusMessage = '';
-      });
-    }
-  }
-
-  Future<void> _initWebRTC({required bool isCaller}) async {
+    if (!await _prepareMedia()) return;
     try {
-      await _localRenderer.initialize();
-      await _remoteRenderer.initialize();
-
-      // Kamera / Mikrofon stream'i al
-      final stream = await _webrtcService.getLocalStream(
-        audio: true,
-        video: widget.callType == CallType.video,
-      );
-
-      if (stream == null) {
-        throw Exception('Kamera veya mikrofona erişilemedi. Lütfen izinleri kontrol edin.');
-      }
-
-      if (mounted) {
-        setState(() {
-          _localRenderer.srcObject = stream;
-          _webrtcInitialized = true;
-        });
-        _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
-      }
-
-      // WebRTC bağlantı durumlarını dinle
-      _webrtcService.onConnectionStateChanged = (state) {
-        debugPrint('WebRTC onConnectionStateChanged: $state');
-        if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
-          _cancelDisconnectGraceTimer();
-          if (mounted && (_remoteAccepted || widget.isIncoming)) {
-            setState(() {
-              _callState = CallState.inCall;
-              _customStatusMessage = '';
-            });
-            _startCallTimer();
-          }
-        } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
-            state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-          _handleDisconnectedState();
-        }
-      };
-
-      _webrtcService.onIceConnectionStateChanged = (state) {
-        debugPrint('WebRTC onIceConnectionStateChanged: $state');
-        if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
-            state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
-          _cancelDisconnectGraceTimer();
-          if (mounted && (_remoteAccepted || widget.isIncoming)) {
-            setState(() {
-              _callState = CallState.inCall;
-              _customStatusMessage = '';
-            });
-            _startCallTimer();
-          }
-        } else if (state == RTCIceConnectionState.RTCIceConnectionStateDisconnected ||
-            state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-          _handleDisconnectedState();
-        }
-      };
-
-      // Remote stream geldiğinde
-      _remoteStreamSub = _webrtcService.remoteStreamUpdates.listen((remoteStream) {
-        _cancelDisconnectGraceTimer();
-        final hasVideo = remoteStream.getVideoTracks().isNotEmpty;
-        if (mounted) {
-          setState(() {
-            _remoteRenderer.srcObject = remoteStream;
-            _remoteHasVideo = hasVideo;
-            _callState = CallState.inCall;
-            _customStatusMessage = '';
-          });
-          _startCallTimer();
-        }
-        // Uzak ses akışını etkinleştir ve hoparlöre aktar
-        for (final track in remoteStream.getAudioTracks()) {
-          track.enabled = true;
-        }
-        _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
-      });
-
-      // Peer connection oluştur
-      final success = await _webrtcService.initializePeerConnection(
-        callId: _callId,
-        isOffer: isCaller,
-      );
-
-      if (!success) {
-        throw Exception('WebRTC Peer Connection başlatılamadı');
-      }
-
-      if (isCaller) {
-        // Arayan taraf: Offer üret ve Firestore'a yaz
-        await _webrtcService.createOffer(_callId, isVideo: widget.callType == CallType.video);
-      }
+      await _rtc.createPeer(callId: _callId, isCaller: true);
+      await _rtc.makeOffer();
     } catch (e) {
-      debugPrint('WebRTC başlatma hatası: $e');
-      if (mounted) {
-        setState(() {
-          _webrtcFailed = true;
-          _webrtcError = e.toString();
-        });
-      }
+      debugPrint('Offer oluşturulamadı: $e');
+      _hangUp(reason: 'Bağlantı başlatılamadı');
     }
   }
 
-  void _listenForOfferAndAnswer() {
-    _offerSub = CallSignalingService.instance.listenToOffer(_callId).listen((offerData) async {
-      if (offerData.isNotEmpty && !_offerProcessed) {
-        _offerProcessed = true;
-        debugPrint('WebRTC: Offer alındı, Answer oluşturuluyor...');
-        await _webrtcService.createAnswer(
-          _callId,
-          offerData,
-          isVideo: widget.callType == CallType.video,
-        );
-        if (mounted) {
-          setState(() {
-            _callState = CallState.inCall;
-            _customStatusMessage = '';
+  Future<void> _accept({bool withVideo = true}) async {
+    if (_state != CallState.ringing) return;
+    _ringTimeout?.cancel();
+    setState(() => _state = CallState.connecting);
+
+    if (!await _ensurePermissions()) {
+      _hangUp(reason: 'Mikrofon izni gerekli');
+      return;
+    }
+    if (!await _prepareMedia()) return;
+    if (!withVideo && _rtc.isCameraEnabled) await _rtc.setCameraEnabled(false);
+
+    try {
+      await _rtc.createPeer(callId: _callId, isCaller: false);
+    } catch (e) {
+      debugPrint('Peer oluşturulamadı: $e');
+      _hangUp(reason: 'Bağlantı başlatılamadı');
+      return;
+    }
+
+    _subs.add(CallSignalingService.instance.listenToOffer(_callId).listen((offer) {
+      if (offer.isNotEmpty) _rtc.handleOffer(offer);
+    }));
+    _subs.add(CallSignalingService.instance
+        .listenToIceCandidates(_callId, isCaller: true)
+        .listen((c) => c.isNotEmpty ? _rtc.addRemoteIce(c) : null));
+
+    await CallSignalingService.instance.acceptCall(_callId);
+    _armConnectTimeout();
+  }
+
+  void _armConnectTimeout() {
+    _connectTimeout?.cancel();
+    _connectTimeout = Timer(const Duration(seconds: 35), () {
+      if (_state == CallState.connecting) {
+        _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
+      }
+    });
+  }
+
+  void _onConnectionState(RTCPeerConnectionState s) {
+    if (!mounted || _state == CallState.ended) return;
+    switch (s) {
+      case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+        _connectTimeout?.cancel();
+        _reconnectTimer?.cancel();
+        _ringTimeout?.cancel();
+        if (_state != CallState.inCall) {
+          setState(() => _state = CallState.inCall);
+          _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+            if (mounted) setState(() => _duration += const Duration(seconds: 1));
           });
-          _startCallTimer();
+          _rtc.startCallForegroundService();
+          _scheduleHideControls();
         }
-      }
-    });
-  }
-
-  void _listenForAnswer() {
-    _answerSub = CallSignalingService.instance.listenToAnswer(_callId).listen((answerData) {
-      if (answerData.isNotEmpty && !_answerProcessed) {
-        _answerProcessed = true;
-        _remoteAccepted = true;
-        _ringingTimeoutTimer?.cancel();
-        _cancelDisconnectGraceTimer();
-        debugPrint('WebRTC: Answer alındı, setRemoteDescription yapılıyor...');
-        _webrtcService.setRemoteDescription(answerData);
-        if (mounted) {
-          setState(() {
-            _callState = CallState.inCall;
-            _customStatusMessage = '';
+        break;
+      case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+      case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+        if (_state == CallState.inCall) {
+          setState(() => _state = CallState.reconnecting);
+          _reconnectTimer?.cancel();
+          _reconnectTimer = Timer(const Duration(seconds: 25), () {
+            if (_state == CallState.reconnecting) _hangUp(reason: 'Bağlantı koptu');
           });
-          _startCallTimer();
         }
-      }
-    });
+        break;
+      default:
+        break;
+    }
   }
 
-  void _listenForCallerIceCandidates() {
-    _callerIceSub = CallSignalingService.instance.listenToIceCandidates(_callId, isCaller: true).listen((candidateData) {
-      if (candidateData.isNotEmpty) {
-        _webrtcService.addIceCandidate(candidateData);
-      }
-    });
-  }
+  /// Aramayı sonlandırır. Birden çok kez çağrılması güvenlidir.
+  void _hangUp({bool remote = false, String reason = 'Arama sonlandı'}) {
+    if (_hangingUp) return;
+    _hangingUp = true;
+    final wasRinging = _state == CallState.ringing;
+    _cancelTimers();
 
-  void _listenForAnswererIceCandidates() {
-    _answererIceSub = CallSignalingService.instance.listenToIceCandidates(_callId, isCaller: false).listen((candidateData) {
-      if (candidateData.isNotEmpty) {
-        _webrtcService.addIceCandidate(candidateData);
-      }
-    });
-  }
-
-  // ==================== ZAMANLAYICI & BİTİRME ====================
-
-  void _startCallTimer() {
-    if (_callTimer != null && _callTimer!.isActive) return;
-    _callTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) {
-        setState(() => _callDuration += const Duration(seconds: 1));
-      }
-    });
-  }
-
-  void _endCall({bool remoteTriggered = false}) {
-    _ringingTimeoutTimer?.cancel();
-    _disconnectGraceTimer?.cancel();
-    _callTimer?.cancel();
-    _callSub?.cancel();
-    _offerSub?.cancel();
-    _answerSub?.cancel();
-    _callerIceSub?.cancel();
-    _answererIceSub?.cancel();
-    _remoteStreamSub?.cancel();
-
-    if (!remoteTriggered) {
-      if (widget.isIncoming && _callState == CallState.ringing) {
+    if (!remote) {
+      if (widget.isIncoming && wasRinging) {
         CallSignalingService.instance.rejectCall(_callId);
       } else {
         CallSignalingService.instance.endCall(_callId);
       }
     }
 
-    CallSignalingService.instance.cleanupCall(_callId);
+    // Medyayı hemen bırak (kamera ışığı / mikrofon anında kapansın).
+    _rtc.dispose();
 
     if (mounted) {
-      setState(() => _callState = CallState.ended);
+      setState(() {
+        _state = CallState.ended;
+        _endReason = reason;
+        _controlsVisible = true;
+      });
     }
-
-    Future.delayed(const Duration(milliseconds: 1600), () {
-      if (mounted) Navigator.of(context).pop();
+    Future.delayed(const Duration(milliseconds: 1400), () {
+      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
     });
   }
 
-  String _formatDuration(Duration d) {
-    final min = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final sec = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$min:$sec';
-  }
+  // =====================================================================
+  // KONTROLLER
+  // =====================================================================
 
-  @override
-  void dispose() {
-    _ringingTimeoutTimer?.cancel();
-    _disconnectGraceTimer?.cancel();
-    _callTimer?.cancel();
-    _callSub?.cancel();
-    _offerSub?.cancel();
-    _answerSub?.cancel();
-    _callerIceSub?.cancel();
-    _answererIceSub?.cancel();
-    _remoteStreamSub?.cancel();
-    _pulseController.dispose();
-    _localRenderer.dispose();
-    _remoteRenderer.dispose();
-    _webrtcService.closeConnection();
-    // Çağrı bittiğinde signaling kayıtlarını temizle
-    FirestoreService.cleanupCallSignaling(_callId);
-    super.dispose();
-  }
-
-  // ==================== ARAYÜZ (UI) ====================
-
-  @override
-  Widget build(BuildContext context) {
-    final hasRemoteVideo = _remoteHasVideo ||
-        (_remoteRenderer.srcObject != null &&
-            _remoteRenderer.srcObject!.getVideoTracks().isNotEmpty);
-    final hasLocalVideo = _localRenderer.srcObject != null &&
-        (!_isCameraOff || _isScreenSharing);
-    final isVideoCallActive = _callState == CallState.inCall &&
-        (hasRemoteVideo || hasLocalVideo);
-
-    if (isVideoCallActive) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        body: _buildFullscreenVideoCall(
-          hasRemoteVideo: hasRemoteVideo,
-          hasLocalVideo: hasLocalVideo,
-        ),
-      );
-    }
-
-    return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF090A14),
-              Color(0xFF140C24),
-              Color(0xFF0A0618),
-            ],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              const SizedBox(height: 36),
-              _buildCallTypeChip(),
-              const Spacer(),
-              _buildAvatarDisplay(),
-              const SizedBox(height: 24),
-              Text(
-                widget.remoteUser.fullName.isNotEmpty
-                    ? widget.remoteUser.fullName
-                    : widget.remoteUser.username,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.5,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '@${widget.remoteUser.username}',
-                style: TextStyle(
-                  color: AppColors.secondaryText,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _buildStatusText(),
-              if (_webrtcFailed && _webrtcError != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-                  child: Text(
-                    'Uyarı: $_webrtcError',
-                    style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              const Spacer(),
-              _buildControlButtons(),
-              const SizedBox(height: 36),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFullscreenVideoCall({
-    required bool hasRemoteVideo,
-    required bool hasLocalVideo,
-  }) {
-    final isLocalSharing = _isScreenSharing;
-
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // 1. Ana Video Görüntüsü (Remote varsa remote, yoksa kullanıcının kendi kamerası/ekranı)
-        if (hasRemoteVideo)
-          RTCVideoView(
-            _remoteRenderer,
-            mirror: false,
-            objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-          )
-        else if (hasLocalVideo)
-          RTCVideoView(
-            _localRenderer,
-            mirror: !isLocalSharing,
-            objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-          ),
-
-        // 2. Üst Karartma & Katılımcı Bilgi Barı
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 48, 20, 24),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.black.withOpacity(0.85),
-                  Colors.transparent,
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.primaryNeonPurple.withOpacity(0.4),
-                  child: Text(
-                    widget.remoteUser.fullName.isNotEmpty
-                        ? widget.remoteUser.fullName[0].toUpperCase()
-                        : '?',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      widget.remoteUser.fullName.isNotEmpty
-                          ? widget.remoteUser.fullName
-                          : widget.remoteUser.username,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        const Icon(Icons.lock_rounded, color: AppColors.onlineIndicator, size: 12),
-                        const SizedBox(width: 4),
-                        Text(
-                          '${_formatDuration(_callDuration)} • E2EE Güvenli',
-                          style: const TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                if (!hasRemoteVideo && hasLocalVideo)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.black54,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white24),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.videocam_off_rounded, color: Colors.amberAccent, size: 14),
-                        SizedBox(width: 6),
-                        Text(
-                          'Karşı Taraf Bekleniyor',
-                          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-
-        // 3. Köşe Resim İçinde Resim (PiP) Kartı
-        if (hasRemoteVideo && hasLocalVideo)
-          Positioned(
-            top: 110,
-            right: 18,
-            child: Container(
-              width: 115,
-              height: 160,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: isLocalSharing ? AppColors.onlineIndicator : AppColors.primaryNeonPurple,
-                  width: 2,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.6),
-                    blurRadius: 16,
-                    spreadRadius: 2,
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    RTCVideoView(
-                      _localRenderer,
-                      mirror: !isLocalSharing,
-                      objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                    ),
-                    Positioned(
-                      bottom: 4,
-                      left: 4,
-                      right: 4,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        color: Colors.black54,
-                        child: Text(
-                          isLocalSharing ? 'Ekranınız' : 'Kameranız',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-        // 4. Alt Karartma & Kontrol Butonları Dock'u
-        Positioned(
-          bottom: 0,
-          left: 0,
-          right: 0,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(16, 24, 16, 36),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.transparent,
-                  Colors.black.withOpacity(0.85),
-                  Colors.black.withOpacity(0.95),
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            ),
-            child: _buildControlButtons(),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCallTypeChip() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.primaryNeonPurple.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppColors.primaryNeonPurple.withOpacity(0.5),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            widget.callType == CallType.video
-                ? Icons.videocam_rounded
-                : Icons.call_rounded,
-            color: AppColors.lightNeonPurple,
-            size: 16,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            widget.callType == CallType.video ? 'Görüntülü Arama' : 'Sesli Arama',
-            style: TextStyle(
-              color: AppColors.lightNeonPurple,
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
+  void _toggleMic() {
+    _rtc.setMicEnabled(!_rtc.isMicEnabled);
+    setState(() {});
   }
 
   Future<void> _toggleCamera() async {
-    if (_isCameraOff) {
-      final stream = await _webrtcService.enableCamera();
-      if (stream != null && mounted) {
-        _localRenderer.srcObject = stream;
-      }
-      _webrtcService.toggleVideo(true);
-      if (mounted) {
-        setState(() => _isCameraOff = false);
-      }
-    } else {
-      _webrtcService.toggleVideo(false);
-      if (mounted) {
-        setState(() => _isCameraOff = true);
+    if (_busy) return;
+    if (!_rtc.isCameraEnabled && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+      final cam = await Permission.camera.request();
+      if (!cam.isGranted) {
+        if (mounted) showGhostToast(context, 'Kamera izni verilmedi', type: GhostToastType.warning);
+        return;
       }
     }
+    setState(() => _busy = true);
+    final ok = await _rtc.setCameraEnabled(!_rtc.isCameraEnabled);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) showGhostToast(context, 'Kamera açılamadı', type: GhostToastType.error);
   }
 
   Future<void> _toggleScreenShare() async {
-    if (_isScreenSharing) {
-      await _webrtcService.stopScreenShare();
-      if (mounted) {
-        setState(() {
-          _isScreenSharing = false;
-          _localRenderer.srcObject = _webrtcService.localStream;
-        });
-      }
-    } else {
-      try {
-        final screenStream = await _webrtcService.startScreenShare();
-        if (screenStream != null && mounted) {
-          setState(() {
-            _isScreenSharing = true;
-            _localRenderer.srcObject = screenStream;
-          });
-          if (screenStream.getVideoTracks().isNotEmpty) {
-            screenStream.getVideoTracks().first.onEnded = () {
-              if (mounted && _isScreenSharing) {
-                _toggleScreenShare();
-              }
-            };
-          }
-        } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Ekran paylaşımı başlatılamadı veya iptal edildi.')),
-          );
-        }
-      } catch (e) {
-        debugPrint('Ekran paylaşımı hatası: $e');
+    if (_busy) return;
+    if (_rtc.isScreenSharing) {
+      setState(() => _busy = true);
+      await _rtc.stopScreenShare();
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (_state != CallState.inCall) {
+      showGhostToast(context, 'Ekran paylaşımı için arama bağlanmalı', type: GhostToastType.warning);
+      return;
+    }
+
+    DesktopCapturerSource? source;
+    if (WebRTCService.isDesktop) {
+      final sources = await _rtc.getScreenSources();
+      if (!mounted) return;
+      if (sources.isNotEmpty) {
+        source = await showScreenSourcePicker(context, sources);
+        if (source == null) return; // kullanıcı vazgeçti
       }
     }
+
+    setState(() => _busy = true);
+    try {
+      final started = await _rtc.startScreenShare(source: source);
+      if (mounted && started) {
+        showGhostToast(context, 'Ekranınız paylaşılıyor', type: GhostToastType.success);
+      }
+    } catch (e) {
+      debugPrint('Ekran paylaşımı hatası: $e');
+      if (mounted) {
+        final msg = e is UnsupportedError || e is StateError
+            ? (e is UnsupportedError ? e.message : (e as StateError).message)
+            : 'Ekran paylaşımı başlatılamadı';
+        showGhostToast(context, msg ?? 'Ekran paylaşımı başlatılamadı', type: GhostToastType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleSpeaker() async {
+    setState(() => _speakerOn = !_speakerOn);
+    await _rtc.setSpeakerphoneOn(_speakerOn);
   }
 
   Future<void> _switchCamera() async {
-    await _webrtcService.switchCamera();
+    await _rtc.switchCamera();
+    if (mounted) setState(() {});
   }
 
-  Widget _buildAvatarDisplay() {
-    return ScaleTransition(
-      scale: _callState == CallState.ringing ? _pulseAnimation : const AlwaysStoppedAnimation(1.0),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (_callState == CallState.ringing || _callState == CallState.inCall)
-            Container(
-              width: 140,
-              height: 140,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: AppColors.primaryNeonPurple.withOpacity(0.35),
-                  width: 3,
-                ),
-              ),
-            ),
-          Container(
-            width: 114,
-            height: 114,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: AppColors.neonGradient,
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primaryNeonPurple.withOpacity(0.5),
-                  blurRadius: 28,
-                  spreadRadius: 8,
-                ),
-              ],
-            ),
-            child: widget.remoteUser.profileImageUrl != null &&
-                    widget.remoteUser.profileImageUrl!.isNotEmpty
-                ? ClipOval(
-                    child: Center(
-                      child: Text(
-                        widget.remoteUser.profileImageUrl!,
-                        style: const TextStyle(fontSize: 44),
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: Text(
-                      widget.remoteUser.fullName.isNotEmpty
-                          ? widget.remoteUser.fullName[0].toUpperCase()
-                          : (widget.remoteUser.username.isNotEmpty
-                              ? widget.remoteUser.username[0].toUpperCase()
-                              : '?'),
-                      style: const TextStyle(
-                        fontSize: 44,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatusText() {
-    String statusText;
-    Color statusColor;
-
-    if (_customStatusMessage.isNotEmpty) {
-      statusText = _customStatusMessage;
-      statusColor = _customStatusMessage.contains('Reddedildi') ||
-              _customStatusMessage.contains('Kapattı') ||
-              _customStatusMessage.contains('Verilmedi')
-          ? Colors.redAccent
-          : Colors.amberAccent;
-    } else {
-      switch (_callState) {
-        case CallState.ringing:
-          statusText = widget.isIncoming ? '📞 Gelen Arama...' : '📡 Çalıyor... (Açması Bekleniyor)';
-          statusColor = AppColors.lightNeonPurple;
-          break;
-        case CallState.connecting:
-          statusText = '🔄 Ses ve Bağlantı Kuruluyor...';
-          statusColor = Colors.amberAccent;
-          break;
-        case CallState.inCall:
-          statusText = '⏱ ${_formatDuration(_callDuration)}';
-          statusColor = AppColors.onlineIndicator;
-          break;
-        case CallState.ended:
-          statusText = '📵 Arama Sona Erdi';
-          statusColor = Colors.redAccent;
-          break;
+  void _scheduleHideControls() {
+    _hideControlsTimer?.cancel();
+    if (!_showRemoteVideo) return;
+    _hideControlsTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && _showRemoteVideo && _state == CallState.inCall) {
+        setState(() => _controlsVisible = false);
       }
-    }
+    });
+  }
 
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 250),
-      child: Text(
-        statusText,
-        key: ValueKey(statusText),
-        style: TextStyle(
-          color: statusColor,
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.5,
-        ),
+  void _onSurfaceTap() {
+    setState(() => _controlsVisible = !_controlsVisible);
+    if (_controlsVisible) _scheduleHideControls();
+  }
+
+  Future<void> _showDeviceSettings() async {
+    final devices = await _rtc.enumerateDevices();
+    if (!mounted) return;
+    final inputs = devices.where((d) => d.kind == 'audioinput').toList();
+    final outputs = devices.where((d) => d.kind == 'audiooutput').toList();
+    final cams = devices.where((d) => d.kind == 'videoinput').toList();
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => _DeviceSettingsDialog(
+        inputs: inputs,
+        outputs: outputs,
+        cameras: cams,
+        onInput: _rtc.selectAudioInput,
+        onOutput: _rtc.selectAudioOutput,
+        onCamera: (id) => _rtc.setCameraEnabled(true, deviceId: id),
       ),
     );
   }
 
-  Widget _buildControlButtons() {
-    if (_callState == CallState.ended) {
-      return Center(
-        child: Text(
-          'Arama kapatılıyor...',
-          style: TextStyle(color: AppColors.secondaryText),
-        ),
-      );
-    }
-
-    // Gelen arama ve henüz kabul edilmemiş: [Reddet] ve [Kabul Et]
-    if (_callState == CallState.ringing && widget.isIncoming) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _buildRoundButton(
-            icon: Icons.call_end_rounded,
-            color: Colors.redAccent,
-            label: 'Reddet',
-            onPressed: () => _endCall(),
-            size: 68,
-          ),
-          _buildRoundButton(
-            icon: Icons.call_rounded,
-            color: AppColors.onlineIndicator,
-            label: 'Kabul Et',
-            onPressed: _acceptCall,
-            size: 68,
-          ),
-        ],
-      );
-    }
-
-    // Arayan taraf henüz açılmadıysa veya görüşme devam ediyorsa
-    return Column(
-      children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const SizedBox(width: 12),
-              _buildRoundButton(
-                icon: _isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                color: _isMuted
-                    ? Colors.redAccent.withOpacity(0.85)
-                    : AppColors.surfaceColor,
-                label: _isMuted ? 'Mikrofon Kapalı' : 'Sessize Al',
-                onPressed: () {
-                  setState(() => _isMuted = !_isMuted);
-                  _webrtcService.toggleAudio(!_isMuted);
-                },
-              ),
-              const SizedBox(width: 16),
-              _buildRoundButton(
-                icon: _isCameraOff
-                    ? Icons.videocam_off_rounded
-                    : Icons.videocam_rounded,
-                color: _isCameraOff
-                    ? AppColors.surfaceColor
-                    : AppColors.primaryNeonPurple.withOpacity(0.85),
-                label: _isCameraOff ? 'Kamera Kapalı' : 'Kamera Açık',
-                onPressed: _toggleCamera,
-              ),
-              const SizedBox(width: 16),
-              _buildRoundButton(
-                icon: _isScreenSharing
-                    ? Icons.stop_screen_share_rounded
-                    : Icons.screen_share_rounded,
-                color: _isScreenSharing
-                    ? AppColors.onlineIndicator
-                    : AppColors.surfaceColor,
-                label: _isScreenSharing ? 'Paylaşımı Durdur' : 'Ekran Paylaş',
-                onPressed: _toggleScreenShare,
-              ),
-              if (!_isCameraOff) ...[
-                const SizedBox(width: 16),
-                _buildRoundButton(
-                  icon: Icons.flip_camera_ios_rounded,
-                  color: AppColors.surfaceColor,
-                  label: 'Kamera Çevir',
-                  onPressed: _switchCamera,
-                ),
-              ],
-              const SizedBox(width: 16),
-              _buildRoundButton(
-                icon: _isSpeakerOn
-                    ? Icons.volume_up_rounded
-                    : Icons.volume_off_rounded,
-                color: _isSpeakerOn
-                    ? AppColors.primaryNeonPurple.withOpacity(0.5)
-                    : AppColors.surfaceColor,
-                label: _isSpeakerOn ? 'Hoparlör Açık' : 'Hoparlör',
-                onPressed: () {
-                  setState(() => _isSpeakerOn = !_isSpeakerOn);
-                  _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
-                },
-              ),
-              const SizedBox(width: 16),
-              _buildRoundButton(
-                icon: Icons.tune_rounded,
-                color: AppColors.surfaceColor,
-                label: 'Aygıt & Ses',
-                onPressed: _showDeviceSettingsModal,
-              ),
-              const SizedBox(width: 12),
-            ],
-          ),
-        ),
-        const SizedBox(height: 28),
-        _buildRoundButton(
-          icon: Icons.call_end_rounded,
-          color: Colors.redAccent,
-          label: 'Aramayı Kapat',
-          onPressed: () => _endCall(),
-          size: 70,
-        ),
-      ],
+  Future<bool> _confirmLeave() async {
+    if (_state == CallState.ended) return true;
+    final ok = await showGhostConfirm(
+      context,
+      title: 'Aramayı sonlandır?',
+      message: '$_remoteName ile olan arama kapatılacak.',
+      confirmLabel: 'Sonlandır',
+      destructive: true,
     );
+    if (ok) _hangUp();
+    return false;
   }
 
-  Widget _buildRoundButton({
-    required IconData icon,
-    required Color color,
-    required String label,
-    required VoidCallback onPressed,
-    double size = 58,
-  }) {
-    return Column(
-      children: [
-        GestureDetector(
-          onTap: onPressed,
-          child: Container(
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              color: color,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: color.withOpacity(0.4),
-                  blurRadius: 14,
-                  spreadRadius: 2,
-                ),
-              ],
-            ),
-            child: Icon(icon, color: Colors.white, size: size * 0.44),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          label,
-          style: TextStyle(
-            color: AppColors.secondaryText,
-            fontSize: 11,
-          ),
-        ),
-      ],
-    );
+  // =====================================================================
+  // ARAYÜZ
+  // =====================================================================
+
+  bool get _remoteHasVideoTrack =>
+      _remoteRenderer.srcObject?.getVideoTracks().isNotEmpty ?? false;
+
+  bool get _showRemoteVideo {
+    if (_state != CallState.inCall && _state != CallState.reconnecting) return false;
+    if (!_remoteHasVideoTrack) return false;
+    if (_rtc.remoteStateKnown) return _rtc.remoteState.showsVideo;
+    return _isVideoCall; // durum bilgisi henüz gelmediyse arama tipine göre tahmin et
   }
 
-  void _showDeviceSettingsModal() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final inputDevices = [
-            'Dahili Mikrofon (Varsayılan)',
-            'USB Kulaklık Mikrofonu (Studio HD)',
-            'Bluetooth Kablosuz Mikrofon (HFP)',
-            'Gürültü Önleyici Mikrofon Dizisi',
-          ];
+  String get _statusText {
+    switch (_state) {
+      case CallState.ringing:
+        return widget.isIncoming
+            ? (_isVideoCall ? 'Görüntülü arama geliyor' : 'Sesli arama geliyor')
+            : 'Aranıyor…';
+      case CallState.connecting:
+        return 'Bağlanıyor…';
+      case CallState.inCall:
+        return _formatDuration(_duration);
+      case CallState.reconnecting:
+        return 'Yeniden bağlanıyor…';
+      case CallState.ended:
+        return _endReason;
+    }
+  }
 
-          final outputDevices = [
-            'Ana Hoparlör (Stereo)',
-            'Ahize / Kulaklık Çıkışı',
-            'Bluetooth Kulaklık / Hoparlör',
-          ];
+  String _formatDuration(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  }
 
-          return Container(
-            decoration: BoxDecoration(
-              color: AppColors.surfaceColor,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-              border: Border.all(color: AppColors.primaryNeonPurple.withOpacity(0.3)),
-            ),
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    final showVideo = _showRemoteVideo;
+    return PopScope(
+      canPop: _state == CallState.ended,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.light,
+        child: Scaffold(
+          backgroundColor: const Color(0xFF07080B),
+          body: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: showVideo ? _onSurfaceTap : null,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                Center(
-                  child: Container(
-                    width: 44,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
+                if (showVideo) _buildRemoteVideo() else _buildAudioBackdrop(),
+                if (showVideo)
+                  // Okunabilirlik için üst/alt karartma
+                  IgnorePointer(
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: AppColors.primaryNeonPurple.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.tune_rounded, color: Colors.cyanAccent, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Görüşme & Ses Aygıtı Ayarları',
-                            style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            'Mikrofon, hoparlör ve AI ses filtrelerini yapılandırın',
-                            style: TextStyle(color: Colors.grey, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-
-                // Canlı Mikrofon Seviyesi (VU Meter)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.black26,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white10),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.mic, color: Colors.greenAccent, size: 18),
-                      const SizedBox(width: 10),
-                      const Text('Giriş Seviyesi:', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: _isMuted ? 0.0 : 0.72,
-                            backgroundColor: Colors.white12,
-                            valueColor: AlwaysStoppedAnimation(
-                              _isMuted ? Colors.redAccent : Colors.greenAccent,
-                            ),
-                            minHeight: 8,
-                          ),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withOpacity(_controlsVisible ? 0.55 : 0),
+                            Colors.transparent,
+                            Colors.transparent,
+                            Colors.black.withOpacity(_controlsVisible ? 0.6 : 0),
+                          ],
+                          stops: const [0, 0.22, 0.7, 1],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        _isMuted ? 'MUTE' : 'CANLI',
-                        style: TextStyle(
-                          color: _isMuted ? Colors.redAccent : Colors.greenAccent,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                SafeArea(
+                  child: Column(
+                    children: [
+                      _AnimatedVisibility(
+                        visible: _controlsVisible || !showVideo,
+                        child: _buildTopBar(showVideo),
+                      ),
+                      Expanded(child: showVideo ? const SizedBox() : _buildCallerInfo()),
+                      if (_rtc.isScreenSharing) _buildScreenShareBanner(),
+                      _AnimatedVisibility(
+                        visible: _controlsVisible || !showVideo,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                          child: _state == CallState.ringing && widget.isIncoming
+                              ? _buildIncomingActions()
+                              : _buildControlBar(),
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
-
-                // 1. Giriş Aygıtı (Mikrofon)
-                const Text(
-                  '🎙️ Giriş Aygıtı (Mikrofon)',
-                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.black38,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedInputDevice,
-                      isExpanded: true,
-                      dropdownColor: AppColors.surfaceColor,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      items: inputDevices.map((d) {
-                        return DropdownMenuItem(
-                          value: d,
-                          child: Text(d),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _selectedInputDevice = val);
-                          setModalState(() => _selectedInputDevice = val);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('🎙️ Mikrofon seçildi: $val'),
-                              duration: const Duration(seconds: 1),
-                              backgroundColor: AppColors.primaryNeonPurple,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 2. Çıkış Aygıtı (Hoparlör)
-                const Text(
-                  '🔊 Çıkış Aygıtı (Hoparlör & Kulaklık)',
-                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.black38,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedOutputDevice,
-                      isExpanded: true,
-                      dropdownColor: AppColors.surfaceColor,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                      items: outputDevices.map((d) {
-                        return DropdownMenuItem(
-                          value: d,
-                          child: Text(d),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() {
-                            _selectedOutputDevice = val;
-                            _isSpeakerOn = val.contains('Hoparlör');
-                          });
-                          setModalState(() => _selectedOutputDevice = val);
-                          _webrtcService.setSpeakerphoneOn(_isSpeakerOn);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('🔊 Çıkış yönlendirildi: $val'),
-                              duration: const Duration(seconds: 1),
-                              backgroundColor: AppColors.primaryNeonPurple,
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // 3. AI Gelişmiş Filtreler
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: const Text('AI Akıllı Gürültü Engelleme (RNNoise)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: const Text('Arka plan klavye, fan ve çevre seslerini filtreler', style: TextStyle(color: Colors.grey, fontSize: 11)),
-                  value: _noiseSuppressionEnabled,
-                  activeColor: AppColors.primaryNeonPurple,
-                  onChanged: (val) {
-                    setState(() => _noiseSuppressionEnabled = val);
-                    setModalState(() => _noiseSuppressionEnabled = val);
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: const Text('Akustik Yankı Önleme (Echo Cancellation)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                  subtitle: const Text('Hoparlör sesinin mikrofona geri dönmesini engeller', style: TextStyle(color: Colors.grey, fontSize: 11)),
-                  value: _echoCancellationEnabled,
-                  activeColor: AppColors.primaryNeonPurple,
-                  onChanged: (val) {
-                    setState(() => _echoCancellationEnabled = val);
-                    setModalState(() => _echoCancellationEnabled = val);
-                  },
-                ),
+                if (_rtc.isCameraEnabled && _state != CallState.ended) _buildLocalPreview(),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRemoteVideo() {
+    final screen = _rtc.remoteState.screen;
+    return Container(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RTCVideoView(
+            _remoteRenderer,
+            objectFit: screen
+                ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+          ),
+          if (_rtc.remoteState.muted)
+            Positioned(
+              left: 16,
+              bottom: 120,
+              child: _pill(icon: Icons.mic_off_rounded, label: '$_remoteName sessizde'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAudioBackdrop() {
+    final provider = ghostImageProvider(widget.remoteUser.profileImageUrl);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            gradient: RadialGradient(
+              center: const Alignment(0, -0.35),
+              radius: 1.1,
+              colors: [
+                AppColors.accent.withOpacity(0.22),
+                const Color(0xFF07080B),
+              ],
+            ),
+          ),
+        ),
+        if (provider != null)
+          Opacity(
+            opacity: 0.12,
+            child: Image(image: provider, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTopBar(bool overVideo) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Geri',
+            onPressed: _confirmLeave,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 28),
+          ),
+          const SizedBox(width: 4),
+          if (overVideo) ...[
+            GhostAvatar(imageUrl: widget.remoteUser.profileImageUrl, name: _remoteName, size: 36),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _remoteName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    _statusText,
+                    style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+          ] else
+            const Spacer(),
+          _pill(icon: Icons.lock_rounded, label: 'Uçtan uca şifreli'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCallerInfo() {
+    final ringing = _state == CallState.ringing || _state == CallState.connecting;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 200,
+              height: 200,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (ringing)
+                    AnimatedBuilder(
+                      animation: _pulse,
+                      builder: (_, __) => CustomPaint(
+                        size: const Size(200, 200),
+                        painter: _RipplePainter(_pulse.value, AppColors.accent),
+                      ),
+                    ),
+                  Container(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white.withOpacity(0.12), width: 4),
+                    ),
+                    child: GhostAvatar(
+                      imageUrl: widget.remoteUser.profileImageUrl,
+                      name: _remoteName,
+                      size: 120,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              _remoteName,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 26,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(height: 8),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: Text(
+                _statusText,
+                key: ValueKey(_state == CallState.inCall ? 'timer' : _statusText),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _state == CallState.ended
+                      ? AppColors.errorColor.withOpacity(0.9)
+                      : Colors.white.withOpacity(0.7),
+                  fontSize: 15,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            if (_rtc.remoteState.muted && _state == CallState.inCall) ...[
+              const SizedBox(height: 14),
+              _pill(icon: Icons.mic_off_rounded, label: 'Mikrofonu kapalı'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScreenShareBanner() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: AppColors.accent.withOpacity(0.18),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: AppColors.accent.withOpacity(0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.screen_share_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
+            const Flexible(
+              child: Text(
+                'Ekranınızı paylaşıyorsunuz',
+                style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 10),
+            TextButton(
+              style: TextButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: Colors.black,
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+              ),
+              onPressed: _busy ? null : _toggleScreenShare,
+              child: const Text('Durdur', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIncomingActions() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        _CallActionButton(
+          icon: Icons.call_end_rounded,
+          label: 'Reddet',
+          color: AppColors.errorColor,
+          size: 68,
+          onTap: () => _hangUp(reason: 'Arama reddedildi'),
+        ),
+        if (_isVideoCall)
+          _CallActionButton(
+            icon: Icons.call_rounded,
+            label: 'Sesli yanıtla',
+            color: Colors.white.withOpacity(0.16),
+            size: 68,
+            onTap: () => _accept(withVideo: false),
+          ),
+        _CallActionButton(
+          icon: _isVideoCall ? Icons.videocam_rounded : Icons.call_rounded,
+          label: 'Kabul et',
+          color: AppColors.successColor,
+          size: 68,
+          onTap: () => _accept(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildControlBar() {
+    final ended = _state == CallState.ended;
+    final mobile = WebRTCService.isMobile;
+    final buttons = <Widget>[
+      _ControlButton(
+        icon: _rtc.isMicEnabled ? Icons.mic_rounded : Icons.mic_off_rounded,
+        tooltip: _rtc.isMicEnabled ? 'Sesi kapat' : 'Sesi aç',
+        active: !_rtc.isMicEnabled,
+        activeColor: Colors.white,
+        onTap: ended ? null : _toggleMic,
+      ),
+      _ControlButton(
+        icon: _rtc.isCameraEnabled ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+        tooltip: _rtc.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç',
+        active: _rtc.isCameraEnabled,
+        onTap: ended || _busy ? null : _toggleCamera,
+      ),
+      if (WebRTCService.screenShareSupported)
+        _ControlButton(
+          icon: _rtc.isScreenSharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
+          tooltip: _rtc.isScreenSharing ? 'Paylaşımı durdur' : 'Ekran paylaş',
+          active: _rtc.isScreenSharing,
+          onTap: ended || _busy ? null : _toggleScreenShare,
+        ),
+      if (mobile && _rtc.isCameraEnabled)
+        _ControlButton(
+          icon: Icons.cameraswitch_rounded,
+          tooltip: 'Kamerayı çevir',
+          onTap: ended ? null : _switchCamera,
+        ),
+      if (mobile)
+        _ControlButton(
+          icon: _speakerOn ? Icons.volume_up_rounded : Icons.phone_in_talk_rounded,
+          tooltip: _speakerOn ? 'Hoparlör' : 'Ahize',
+          active: _speakerOn,
+          onTap: ended ? null : _toggleSpeaker,
+        )
+      else
+        _ControlButton(
+          icon: Icons.tune_rounded,
+          tooltip: 'Cihaz ayarları',
+          onTap: ended ? null : _showDeviceSettings,
+        ),
+      _ControlButton(
+        icon: Icons.call_end_rounded,
+        tooltip: 'Aramayı bitir',
+        background: AppColors.errorColor,
+        wide: true,
+        onTap: ended ? null : () => _hangUp(),
+      ),
+    ];
+
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF15161C).withOpacity(0.92),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 24, offset: const Offset(0, 8))],
+        ),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: buttons,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalPreview() {
+    final size = MediaQuery.sizeOf(context);
+    final mobile = size.width < 700;
+    final w = mobile ? 108.0 : 240.0;
+    final h = mobile ? 160.0 : 135.0;
+    final pad = MediaQuery.paddingOf(context);
+    final maxX = size.width - w - 12;
+    final maxY = size.height - h - 12 - pad.bottom;
+    final minY = 12 + pad.top + 56;
+    _pipOffset ??= Offset(maxX, minY);
+    final off = Offset(_pipOffset!.dx.clamp(12, maxX), _pipOffset!.dy.clamp(minY, maxY));
+
+    return Positioned(
+      left: off.dx,
+      top: off.dy,
+      child: GestureDetector(
+        onPanUpdate: (d) => setState(() => _pipOffset = off + d.delta),
+        onDoubleTap: () {
+          setState(() => _mirrorLocal = !_mirrorLocal);
+          showGhostToast(
+            context,
+            _mirrorLocal ? 'Ayna modu açık' : 'Ayna modu kapalı (doğal yön)',
+            duration: const Duration(seconds: 1),
           );
         },
+        child: Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: const Color(0xFF15161C),
+            borderRadius: BorderRadius.circular(AppRadius.lg),
+            border: Border.all(color: Colors.white.withOpacity(0.15)),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 16)],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RTCVideoView(
+                _localRenderer,
+                mirror: _mirrorLocal && !_rtc.isScreenSharing,
+                objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              ),
+              Positioned(
+                top: 4,
+                right: 4,
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() => _mirrorLocal = !_mirrorLocal);
+                    showGhostToast(
+                      context,
+                      _mirrorLocal ? 'Ayna modu açık' : 'Ayna modu kapalı (doğal yön)',
+                      duration: const Duration(seconds: 1),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.55),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.flip_rounded,
+                      size: 13,
+                      color: _mirrorLocal ? AppColors.accent : Colors.white70,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pill({required IconData icon, required String label}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.35),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(color: Colors.white.withOpacity(0.1)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: Colors.white.withOpacity(0.85)),
+          const SizedBox(width: 6),
+          Text(label, style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12, fontWeight: FontWeight.w500)),
+        ],
       ),
     );
   }
 }
 
+// =====================================================================
+// YARDIMCI BİLEŞENLER
+// =====================================================================
+
+class _AnimatedVisibility extends StatelessWidget {
+  final bool visible;
+  final Widget child;
+  const _AnimatedVisibility({required this.visible, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: const Duration(milliseconds: 220),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ControlButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+  final bool active;
+  final Color? activeColor;
+  final Color? background;
+  final bool wide;
+
+  const _ControlButton({
+    required this.icon,
+    required this.tooltip,
+    this.onTap,
+    this.active = false,
+    this.activeColor,
+    this.background,
+    this.wide = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = background ?? (active ? (activeColor ?? Colors.white) : Colors.white.withOpacity(0.08));
+    final fg = background != null ? Colors.white : (active ? Colors.black : Colors.white);
+    return Tooltip(
+      message: tooltip,
+      child: Opacity(
+        opacity: onTap == null ? 0.45 : 1,
+        child: Material(
+          color: bg,
+          shape: wide
+              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill))
+              : const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: wide ? 72 : 52,
+              height: 52,
+              child: Icon(icon, color: fg, size: 24),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CallActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final double size;
+  final VoidCallback onTap;
+
+  const _CallActionButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.size,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Material(
+          color: color,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(width: size, height: size, child: Icon(icon, color: Colors.white, size: 30)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(label, style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13, fontWeight: FontWeight.w500)),
+      ],
+    );
+  }
+}
+
+class _RipplePainter extends CustomPainter {
+  final double t;
+  final Color color;
+  _RipplePainter(this.t, this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    for (var i = 0; i < 3; i++) {
+      final p = (t + i / 3) % 1.0;
+      final radius = 64 + p * 36;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color.withOpacity((1 - p) * 0.45);
+      canvas.drawCircle(center, radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RipplePainter old) => old.t != t;
+}
+
+class _DeviceSettingsDialog extends StatefulWidget {
+  final List<MediaDeviceInfo> inputs;
+  final List<MediaDeviceInfo> outputs;
+  final List<MediaDeviceInfo> cameras;
+  final Future<void> Function(String) onInput;
+  final Future<void> Function(String) onOutput;
+  final Future<bool> Function(String) onCamera;
+
+  const _DeviceSettingsDialog({
+    required this.inputs,
+    required this.outputs,
+    required this.cameras,
+    required this.onInput,
+    required this.onOutput,
+    required this.onCamera,
+  });
+
+  @override
+  State<_DeviceSettingsDialog> createState() => _DeviceSettingsDialogState();
+}
+
+class _DeviceSettingsDialogState extends State<_DeviceSettingsDialog> {
+  String? _input;
+  String? _output;
+  String? _camera;
+
+  Widget _section(
+    String title,
+    IconData icon,
+    List<MediaDeviceInfo> devices,
+    String? selected,
+    void Function(String) onSelect,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GhostSectionHeader(title: title, padding: const EdgeInsets.fromLTRB(4, 12, 4, 6)),
+        if (devices.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Text('Cihaz bulunamadı', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+          )
+        else
+          ...devices.map((d) => GhostListTile(
+                dense: true,
+                icon: icon,
+                title: d.label.isEmpty ? 'Varsayılan cihaz' : d.label,
+                selected: selected == d.deviceId,
+                trailing: selected == d.deviceId
+                    ? Icon(Icons.check_rounded, color: AppColors.accent, size: 18)
+                    : null,
+                onTap: () => onSelect(d.deviceId),
+              )),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Ses ve görüntü'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _section('Mikrofon', Icons.mic_rounded, widget.inputs, _input, (id) {
+                setState(() => _input = id);
+                widget.onInput(id);
+              }),
+              _section('Hoparlör', Icons.volume_up_rounded, widget.outputs, _output, (id) {
+                setState(() => _output = id);
+                widget.onOutput(id);
+              }),
+              _section('Kamera', Icons.videocam_rounded, widget.cameras, _camera, (id) {
+                setState(() => _camera = id);
+                widget.onCamera(id);
+              }),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        GhostButton(label: 'Tamam', compact: true, onPressed: () => Navigator.pop(context)),
+      ],
+    );
+  }
+}

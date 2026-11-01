@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/widgets/ghost_logo.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../auth/presentation/pages/login_page.dart';
 
 class IntroView extends StatefulWidget {
   final VoidCallback? onComplete;
@@ -10,51 +14,86 @@ class IntroView extends StatefulWidget {
   State<IntroView> createState() => _IntroViewState();
 }
 
+class _IntroSlide {
+  final String title;
+  final String subtitle;
+  final String description;
+  final IconData icon;
+  const _IntroSlide({
+    required this.title,
+    required this.subtitle,
+    required this.description,
+    required this.icon,
+  });
+}
+
 class _IntroViewState extends State<IntroView> {
   final PageController _pageController = PageController();
   int _currentPage = 0;
 
-  final List<Map<String, dynamic>> _slides = [
-    {
-      'title': 'GHOST CHAT\'e Hoş Geldin',
-      'subtitle': 'Gizlilik ve Özgürlük Odaklı İletişim',
-      'description':
-          'Hiçbir aracı olmadan, doğrudan cihazlar arası çalışan 256-Bit uçtan uca şifreli yeni nesil iletişim platformu.',
-      'icon': Icons.security_rounded,
-      'gradient': [Color(0xFF7928CA), Color(0xFFFF0080)],
-    },
-    {
-      'title': 'GHOST Guard™ Güvenlik Kalkanı',
-      'subtitle': 'Yapay Zeka Destekli Siber Savunma',
-      'description':
-          'DDoS/Flood taşkınları, oltalama (phishing) tuzakları, IP kaydediciler ve zararlı indirmelere karşı anlık proaktif koruma.',
-      'icon': Icons.shield_rounded,
-      'gradient': [Color(0xFF00DFD8), Color(0xFF007CF0)],
-    },
-    {
-      'title': 'Kristal Netliğinde Ses & Ekran Paylaşımı',
-      'subtitle': 'Gecikmesiz WebRTC Altyapısı',
-      'description':
-          'Tam ekran yüksek çözünürlüklü görüntülü görüşme, kesintisiz ses odaları ve tek tıkla canlı masaüstü ekran paylaşımı.',
-      'icon': Icons.videocam_rounded,
-      'gradient': [Color(0xFFFF4D4D), Color(0xFFF9CB28)],
-    },
-    {
-      'title': 'LinkedIn Tarzı Profesyonel Akış',
-      'subtitle': 'Düşüncelerini ve Medyalarını Paylaş',
-      'description':
-          'Topluluklarla etkileşime geç, karşılıklı takip (GT) ağını genişlet, sesli toplantılara katıl ve anında mesajlaş.',
-      'icon': Icons.dynamic_feed_rounded,
-      'gradient': [Color(0xFF00F5A0), Color(0xFF00D9F5)],
-    },
+  static const List<_IntroSlide> _slides = [
+    _IntroSlide(
+      title: 'GHOST CHAT\'e hoş geldin',
+      subtitle: 'Gizlilik ve özgürlük odaklı iletişim',
+      description:
+          'Hiçbir aracı olmadan, doğrudan cihazlar arası çalışan 256-bit uçtan uca şifreli yeni nesil iletişim platformu.',
+      icon: Icons.lock_outline_rounded,
+    ),
+    _IntroSlide(
+      title: 'GHOST Guard güvenlik kalkanı',
+      subtitle: 'Yapay zeka destekli siber savunma',
+      description:
+          'DDoS/flood taşkınları, oltalama (phishing) tuzakları, IP kaydediciler ve zararlı indirmelere karşı anlık proaktif koruma.',
+      icon: Icons.shield_outlined,
+    ),
+    _IntroSlide(
+      title: 'Net ses ve ekran paylaşımı',
+      subtitle: 'Gecikmesiz WebRTC altyapısı',
+      description:
+          'Yüksek çözünürlüklü görüntülü görüşme, kesintisiz ses odaları ve tek tıkla canlı ekran paylaşımı.',
+      icon: Icons.videocam_outlined,
+    ),
+    _IntroSlide(
+      title: 'Profesyonel akış',
+      subtitle: 'Düşüncelerini ve medyalarını paylaş',
+      description:
+          'Topluluklarla etkileşime geç, karşılıklı takip ağını genişlet, sesli toplantılara katıl ve anında mesajlaş.',
+      icon: Icons.dynamic_feed_outlined,
+    ),
   ];
+
+  bool get _isLast => _currentPage == _slides.length - 1;
 
   void _finish() {
     AppDataService.instance.setHasSeenIntro(true);
     if (widget.onComplete != null) {
       widget.onComplete!();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
     } else {
-      Navigator.of(context).maybePop();
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (context) => const LoginPage()),
+      );
+    }
+  }
+
+  void _next() {
+    if (!_isLast) {
+      _pageController.nextPage(
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _finish();
+    }
+  }
+
+  void _previous() {
+    if (_currentPage > 0) {
+      _pageController.previousPage(
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
@@ -66,210 +105,193 @@ class _IntroViewState extends State<IntroView> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0D0E15),
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Üst Bar: Geç Butonu
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
+    final size = MediaQuery.sizeOf(context);
+    final compact = size.height < 680 || size.width < 380;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowRight): _next,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): _previous,
+        const SingleActivator(LogicalKeyboardKey.enter): _next,
+        const SingleActivator(LogicalKeyboardKey.escape): _finish,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: AppColors.background,
+          body: SafeArea(
+            child: Column(
+              children: [
+                // Üst bar: logo + Geç
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
+                  child: Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: AppColors.neonGradient,
-                        ),
-                        child: const Icon(Icons.flash_on_rounded, color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 8),
-                      const Text(
+                      const GhostLogo(size: 26, showText: false, glow: false),
+                      const SizedBox(width: AppSpacing.sm + 2),
+                      Text(
                         'GHOST CHAT',
                         style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13.5,
                           letterSpacing: 1.2,
                         ),
                       ),
+                      const Spacer(),
+                      if (!_isLast)
+                        GhostButton.ghost(
+                          label: 'Geç',
+                          compact: true,
+                          onPressed: _finish,
+                        ),
                     ],
                   ),
-                  TextButton(
-                    onPressed: _finish,
-                    child: Text(
-                      'Geç',
-                      style: TextStyle(
-                        color: AppColors.secondaryText,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                ),
+
+                // Slaytlar
+                Expanded(
+                  child: PageView.builder(
+                    controller: _pageController,
+                    itemCount: _slides.length,
+                    onPageChanged: (idx) => setState(() => _currentPage = idx),
+                    itemBuilder: (context, index) =>
+                        _SlideView(slide: _slides[index], compact: compact),
                   ),
-                ],
-              ),
-            ),
+                ),
 
-            // Slaytlar
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: _slides.length,
-                onPageChanged: (idx) => setState(() => _currentPage = idx),
-                itemBuilder: (context, index) {
-                  final slide = _slides[index];
-                  final gradientColors = slide['gradient'] as List<Color>;
-
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        // İkon Konteyneri
-                        Container(
-                          width: 140,
-                          height: 140,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: gradientColors,
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: gradientColors.first.withOpacity(0.4),
-                                blurRadius: 40,
-                                spreadRadius: 10,
+                // Alt bar: göstergeler + gezinme
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 560),
+                      child: Row(
+                        children: [
+                          // Sayfa göstergeleri
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(
+                              _slides.length,
+                              (idx) => GestureDetector(
+                                onTap: () => _pageController.animateToPage(
+                                  idx,
+                                  duration: const Duration(milliseconds: 320),
+                                  curve: Curves.easeOutCubic,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 250),
+                                  curve: Curves.easeOutCubic,
+                                  margin: const EdgeInsets.only(right: 6),
+                                  width: _currentPage == idx ? 20 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: _currentPage == idx
+                                        ? AppColors.accent
+                                        : AppColors.surfaceHover,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                ),
                               ),
-                            ],
+                            ),
                           ),
-                          child: Icon(
-                            slide['icon'] as IconData,
-                            size: 68,
-                            color: Colors.white,
+                          const Spacer(),
+                          if (_currentPage > 0) ...[
+                            GhostButton.ghost(
+                              label: 'Geri',
+                              compact: true,
+                              onPressed: _previous,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                          ],
+                          GhostButton(
+                            label: _isLast ? 'Hemen başla' : 'İleri',
+                            icon: _isLast ? Icons.check_rounded : Icons.arrow_forward_rounded,
+                            compact: true,
+                            onPressed: _next,
                           ),
-                        ),
-                        const SizedBox(height: 48),
-
-                        // Başlık
-                        Text(
-                          slide['title'] as String,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 0.5,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 10),
-
-                        // Alt Başlık
-                        Text(
-                          slide['subtitle'] as String,
-                          style: TextStyle(
-                            color: gradientColors.first,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 18),
-
-                        // Açıklama
-                        Text(
-                          slide['description'] as String,
-                          style: TextStyle(
-                            color: AppColors.secondaryText,
-                            fontSize: 14,
-                            height: 1.6,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                ),
+              ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-            // Göstergeler ve İleri Butonu
-            Padding(
-              padding: const EdgeInsets.fromLTRB(28, 0, 28, 28),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+class _SlideView extends StatelessWidget {
+  final _IntroSlide slide;
+  final bool compact;
+  const _SlideView({required this.slide, required this.compact});
+
+  @override
+  Widget build(BuildContext context) {
+    final iconBox = compact ? 64.0 : 80.0;
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  // Sayfa Noktaları
-                  Row(
-                    children: List.generate(
-                      _slides.length,
-                      (idx) => AnimatedContainer(
-                        duration: const Duration(milliseconds: 300),
-                        margin: const EdgeInsets.only(right: 8),
-                        width: _currentPage == idx ? 28 : 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: _currentPage == idx
-                              ? AppColors.primaryNeonPurple
-                              : Colors.white.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
+                  Container(
+                    width: iconBox,
+                    height: iconBox,
+                    decoration: BoxDecoration(
+                      color: AppColors.accentSoft,
+                      borderRadius: BorderRadius.circular(AppRadius.xl),
+                      border: Border.all(color: AppColors.accent.withOpacity(0.18)),
+                    ),
+                    child: Icon(slide.icon, size: iconBox * 0.45, color: AppColors.accent),
+                  ),
+                  SizedBox(height: compact ? 18 : 28),
+                  Text(
+                    slide.subtitle,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.accent,
+                      fontSize: compact ? 13 : 14,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-
-                  // Sonraki / Başla Butonu
-                  ElevatedButton(
-                    onPressed: () {
-                      if (_currentPage < _slides.length - 1) {
-                        _pageController.nextPage(
-                          duration: const Duration(milliseconds: 350),
-                          curve: Curves.easeInOut,
-                        );
-                      } else {
-                        _finish();
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      backgroundColor: AppColors.primaryNeonPurple,
-                      elevation: 8,
-                      shadowColor: AppColors.primaryNeonPurple.withOpacity(0.5),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _currentPage == _slides.length - 1 ? 'Hemen Başla' : 'İleri',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Icon(
-                          _currentPage == _slides.length - 1
-                              ? Icons.rocket_launch_rounded
-                              : Icons.arrow_forward_rounded,
-                          color: Colors.white,
-                          size: 18,
-                        ),
-                      ],
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    slide.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: compact ? 22 : 26,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      height: 1.25,
                     ),
                   ),
+                  SizedBox(height: compact ? AppSpacing.md : AppSpacing.lg),
+                  Text(
+                    slide.description,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: compact ? 14 : 15,
+                      height: 1.55,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                 ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

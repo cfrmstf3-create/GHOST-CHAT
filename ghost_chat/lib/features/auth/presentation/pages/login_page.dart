@@ -8,8 +8,12 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../home/presentation/pages/home_page.dart';
 import 'register_page.dart';
+
+/// Hangi giriş eyleminin sürmekte olduğunu belirtir (buton yükleme durumları).
+enum _LoginAction { email, google, sms, verify }
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -18,27 +22,22 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage>
-    with SingleTickerProviderStateMixin {
+class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _phoneController = TextEditingController();
   final _smsController = TextEditingController();
+  final _passwordFocus = FocusNode();
 
   bool _isLoading = false;
   bool _isPasswordVisible = false;
   bool _smsSent = false;
   String? _verificationId;
 
-  late TabController _tabController;
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() => setState(() {}));
-  }
+  /// 0 = E-posta, 1 = Telefon
+  int _method = 0;
+  _LoginAction? _activeAction;
 
   @override
   void dispose() {
@@ -46,16 +45,26 @@ class _LoginPageState extends State<LoginPage>
     _passwordController.dispose();
     _phoneController.dispose();
     _smsController.dispose();
-    _tabController.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
+
+  void _startLoading(_LoginAction action) {
+    setState(() {
+      _isLoading = true;
+      _activeAction = action;
+    });
+  }
+
+  bool _busy(_LoginAction action) => _isLoading && _activeAction == action;
 
   // ---------------------------------------------------------------
   // E-POSTA VEYA KULLANICI ADI İLE GİRİŞ
   // ---------------------------------------------------------------
   Future<void> _signInWithEmail() async {
+    if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
-    setState(() => _isLoading = true);
+    _startLoading(_LoginAction.email);
 
     try {
       final rawInput = _emailController.text.trim();
@@ -85,7 +94,7 @@ class _LoginPageState extends State<LoginPage>
       );
 
       AppDataService.instance.setCurrentUser(user);
-      _showSuccessSnackBar('Giriş başarılı! Hoş geldin 👻');
+      _showSuccessSnackBar('Giriş başarılı. Hoş geldin!');
       _goToHome();
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
@@ -108,66 +117,85 @@ class _LoginPageState extends State<LoginPage>
   // ---------------------------------------------------------------
   void _showSetPasswordDialog({String prefilledEmail = '', required String reason}) {
     final ctrl = TextEditingController(text: prefilledEmail);
+
+    Future<void> submit(BuildContext ctx) async {
+      final email = ctrl.text.trim();
+      if (!email.contains('@')) {
+        _showErrorSnackBar('Geçerli bir e-posta adresi girin.');
+        return;
+      }
+      Navigator.pop(ctx);
+      try {
+        await FirebaseAuthRestService.sendPasswordResetEmail(email: email);
+        _emailController.text = email;
+        _showSuccessSnackBar(
+            'Bağlantı $email adresine gönderildi. Spam klasörünü de kontrol et.');
+      } catch (e) {
+        _showErrorSnackBar(e.toString().replaceAll('Exception: ', ''));
+      }
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Row(
           children: [
-            Icon(Icons.key_rounded, color: AppColors.lightNeonPurple),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text('Hesabına Şifre Tanımla',
-                  style: TextStyle(color: Colors.white, fontSize: 18)),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$reason\n\nGoogle (Gmail) adresini gir, sana bir bağlantı gönderelim. '
-              'Bağlantıdan şifreni belirle, sonra burada e-posta + şifre ile giriş yap. '
-              'Telefonda Google ile giriş aynı hesapla çalışmaya devam eder.',
-              style: const TextStyle(color: Colors.white70, height: 1.4),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: ctrl,
-              style: const TextStyle(color: Colors.white),
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(
-                labelText: 'Gmail adresin',
-                prefixIcon: Icon(Icons.email_outlined),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.accentSoft,
+                borderRadius: BorderRadius.circular(AppRadius.sm),
               ),
+              child: Icon(Icons.key_rounded, size: 20, color: AppColors.accent),
             ),
+            const SizedBox(width: AppSpacing.md),
+            const Expanded(child: Text('Hesabına şifre tanımla')),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Vazgeç', style: TextStyle(color: Colors.white54)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                reason,
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.5),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'Google (Gmail) adresini gir, sana bir bağlantı gönderelim. '
+                'Bağlantıdan şifreni belirle, sonra burada e-posta ve şifre ile giriş yap. '
+                'Telefonda Google ile giriş aynı hesapla çalışmaya devam eder.',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.5),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              GhostTextField(
+                controller: ctrl,
+                label: 'Gmail adresin',
+                hint: 'ornek@gmail.com',
+                prefixIcon: Icons.mail_outline_rounded,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.send,
+                autofocus: prefilledEmail.isEmpty,
+                onSubmitted: (_) => submit(ctx),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primaryNeonPurple),
-            onPressed: () async {
-              final email = ctrl.text.trim();
-              if (!email.contains('@')) return;
-              Navigator.pop(ctx);
-              try {
-                await FirebaseAuthRestService.sendPasswordResetEmail(email: email);
-                _emailController.text = email;
-                _showSuccessSnackBar(
-                    'Bağlantı $email adresine gönderildi ✉️ (Spam klasörünü de kontrol et)');
-              } catch (e) {
-                _showErrorSnackBar(e.toString().replaceAll('Exception: ', ''));
-              }
-            },
-            child: const Text('Bağlantı Gönder',
-                style: TextStyle(color: Colors.white)),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        actions: [
+          GhostButton.ghost(
+            label: 'Vazgeç',
+            compact: true,
+            onPressed: () => Navigator.pop(ctx),
+          ),
+          GhostButton(
+            label: 'Bağlantı gönder',
+            icon: Icons.send_rounded,
+            compact: true,
+            onPressed: () => submit(ctx),
           ),
         ],
       ),
@@ -178,7 +206,8 @@ class _LoginPageState extends State<LoginPage>
   // GOOGLE İLE GİRİŞ
   // ---------------------------------------------------------------
   Future<void> _signInWithGoogle() async {
-    setState(() => _isLoading = true);
+    if (_isLoading) return;
+    _startLoading(_LoginAction.google);
     try {
       if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
         setState(() => _isLoading = false);
@@ -190,32 +219,41 @@ class _LoginPageState extends State<LoginPage>
       }
 
       // Android / Mobil Google Sign-In
-      GoogleSignIn googleSignIn = GoogleSignIn(
-        scopes: ['email'],
-        serverClientId: '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
-      );
-
-      // Önceki yarım kalmış oturumu temizle
-      try {
-        await googleSignIn.signOut();
-      } catch (_) {}
-
       GoogleSignInAccount? googleUser;
       try {
+        GoogleSignIn googleSignIn = GoogleSignIn(
+          scopes: ['email'],
+          serverClientId: '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
+        );
+        try {
+          await googleSignIn.signOut();
+        } catch (_) {}
         googleUser = await googleSignIn.signIn();
       } catch (e1) {
         debugPrint('GoogleSignIn serverClientId hatası: $e1, standart yapı deneniyor...');
         try {
-          googleSignIn = GoogleSignIn(scopes: ['email']);
+          final googleSignIn = GoogleSignIn(scopes: ['email']);
+          try {
+            await googleSignIn.signOut();
+          } catch (_) {}
           googleUser = await googleSignIn.signIn();
         } catch (e2) {
-          debugPrint('Standart GoogleSignIn hatası: $e2');
-          rethrow;
+          debugPrint('Standart GoogleSignIn hatası: $e2, Firebase Provider fallback deneniyor...');
+          try {
+            final userCred = await FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider());
+            if (userCred.user != null) {
+              await _handleFirebaseGoogleUser(userCred.user!);
+              return;
+            }
+          } catch (e3) {
+            debugPrint('Firebase Auth Provider hatası: $e3');
+            rethrow;
+          }
         }
       }
 
       if (googleUser == null) {
-        setState(() => _isLoading = false);
+        if (mounted) setState(() => _isLoading = false);
         return;
       }
 
@@ -235,7 +273,7 @@ class _LoginPageState extends State<LoginPage>
           userCred = await FirebaseAuth.instance.signInWithCredential(credential);
         }
       } catch (fbAuthErr) {
-        debugPrint('Firebase Auth Credential uyarısı (Fallback devreye giriyor): $fbAuthErr');
+        debugPrint('Firebase Auth Credential uyarısı (Fallback devam ediyor): $fbAuthErr');
       }
 
       // 2. Eğer Firebase credential başarılıysa onun UID'sini, değilse doğrulanmış Google ID'sini kullan
@@ -262,7 +300,7 @@ class _LoginPageState extends State<LoginPage>
 
       AppDataService.instance.setCurrentUser(loggedInUser);
       await FirestoreService.updateOnlineStatus(true);
-      _showSuccessSnackBar('Google ile giriş başarılı! Hoş geldin ${loggedInUser.fullName} 🎉');
+      _showSuccessSnackBar('Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!');
       _goToHome();
     } on FirebaseAuthException catch (e) {
       _showErrorSnackBar(_authErrorToTurkish(e.code));
@@ -270,7 +308,7 @@ class _LoginPageState extends State<LoginPage>
       final errStr = e.toString();
       debugPrint('Google giriş hatası: $errStr');
       if (errStr.contains('10') || errStr.contains('12500') || errStr.contains('DEVELOPER_ERROR')) {
-        _showErrorSnackBar('Google Girişi Hatası (10): Firebase Console\'da SHA-1 veya Google sağlayıcısı kontrol edilmelidir. E-posta ve şifrenizle hemen giriş yapabilirsiniz.');
+        _showErrorSnackBar('Google girişi şu anda doğrulanamadı (Google Play Hizmetleri SHA-1 kontrolü). E-posta ve şifre ile giriş yapabilirsiniz.');
       } else {
         _showErrorSnackBar('Google girişi hatası: $e');
       }
@@ -279,10 +317,41 @@ class _LoginPageState extends State<LoginPage>
     }
   }
 
+  Future<void> _handleFirebaseGoogleUser(User fbUser) async {
+    final email = fbUser.email ?? '${fbUser.uid}@gmail.com';
+    final displayName = fbUser.displayName ?? email.split('@')[0];
+    final photoUrl = fbUser.photoURL;
+
+    final existing = await FirestoreService.getUserByUid(fbUser.uid);
+    if (existing == null) {
+      await FirestoreService.createUser(
+        uid: fbUser.uid,
+        username: displayName.replaceAll(' ', '_').toLowerCase(),
+        email: email,
+        profileImageUrl: photoUrl,
+      );
+    }
+
+    final loggedInUser = GhostUserModel(
+      uid: fbUser.uid,
+      username: existing?['username'] as String? ?? displayName.replaceAll(' ', '_').toLowerCase(),
+      fullName: existing?['fullName'] as String? ?? displayName,
+      email: email,
+      profileImageUrl: photoUrl ?? existing?['profileImageUrl'] as String?,
+      isOnline: true,
+    );
+
+    AppDataService.instance.setCurrentUser(loggedInUser);
+    await FirestoreService.updateOnlineStatus(true);
+    _showSuccessSnackBar('Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!');
+    _goToHome();
+  }
+
   // ---------------------------------------------------------------
   // TELEFON İLE GİRİŞ - SMS GÖNDERİMİ
   // ---------------------------------------------------------------
   Future<void> _sendSmsCode() async {
+    if (_isLoading) return;
     final rawPhone = _phoneController.text.trim();
     if (rawPhone.isEmpty || rawPhone.length < 7) {
       _showErrorSnackBar('Geçerli bir telefon numarası girin (Örn: 0555 123 4567)');
@@ -301,11 +370,11 @@ class _LoginPageState extends State<LoginPage>
 
     if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
       _showErrorSnackBar(
-          'SMS doğrulaması mobil platformlar (Android & iOS) için optimize edilmiştir. Masaüstünde e-posta ile anında giriş yapabilirsiniz.');
+          'SMS doğrulaması mobil platformlar (Android ve iOS) için optimize edilmiştir. Masaüstünde e-posta ile giriş yapabilirsiniz.');
       return;
     }
 
-    setState(() => _isLoading = true);
+    _startLoading(_LoginAction.sms);
 
     try {
       await FirebaseAuth.instance.verifyPhoneNumber(
@@ -318,15 +387,16 @@ class _LoginPageState extends State<LoginPage>
         },
         verificationFailed: (FirebaseAuthException e) {
           _showErrorSnackBar(_authErrorToTurkish(e.code));
-          setState(() => _isLoading = false);
+          if (mounted) setState(() => _isLoading = false);
         },
         codeSent: (String verId, int? resendToken) {
+          if (!mounted) return;
           setState(() {
             _verificationId = verId;
             _smsSent = true;
             _isLoading = false;
           });
-          _showSuccessSnackBar('SMS doğrulama kodu gönderildi! 📱');
+          _showSuccessSnackBar('SMS doğrulama kodu gönderildi.');
         },
         codeAutoRetrievalTimeout: (String verId) {
           _verificationId = verId;
@@ -334,7 +404,7 @@ class _LoginPageState extends State<LoginPage>
       );
     } catch (e) {
       _showErrorSnackBar('SMS gönderim hatası: $e');
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -342,11 +412,12 @@ class _LoginPageState extends State<LoginPage>
   // SMS KODUNU DOĞRULA
   // ---------------------------------------------------------------
   Future<void> _verifySmsCode() async {
+    if (_isLoading) return;
     if (_verificationId == null || _smsController.text.trim().isEmpty) {
       _showErrorSnackBar('Lütfen SMS kodunu girin.');
       return;
     }
-    setState(() => _isLoading = true);
+    _startLoading(_LoginAction.verify);
     try {
       final credential = PhoneAuthProvider.credential(
         verificationId: _verificationId!,
@@ -394,96 +465,8 @@ class _LoginPageState extends State<LoginPage>
 
     AppDataService.instance.setCurrentUser(model);
     await FirestoreService.updateOnlineStatus(true);
-    _showSuccessSnackBar('Telefon doğrulaması başarılı! 📱 Hoş geldin 👻');
+    _showSuccessSnackBar('Telefon doğrulaması başarılı. Hoş geldin!');
     _goToHome();
-  }
-
-
-  // ---------------------------------------------------------------
-  // EMAIL DOĞRULAMA DİALOĞU
-  // ---------------------------------------------------------------
-  void _showVerificationDialog(User user) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Row(
-          children: [
-            Icon(Icons.mark_email_unread_rounded,
-                color: AppColors.lightNeonPurple),
-            SizedBox(width: 10),
-            Text('E-Posta Doğrulama',
-                style: TextStyle(color: Colors.white, fontSize: 18)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Hesabına giriş yapmak için önce e-posta adresini doğrulamalısın.',
-              style: TextStyle(color: Colors.white.withOpacity(0.8)),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.darkGray,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                    color: AppColors.primaryNeonPurple.withOpacity(0.4)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.email_outlined,
-                      color: AppColors.lightNeonPurple, size: 16),
-                  const SizedBox(width: 8),
-                  Text(
-                    user.email ?? '',
-                    style: const TextStyle(
-                        color: Colors.white70, fontWeight: FontWeight.bold),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Doğrulama e-postası göndermek için aşağıdaki butona basın.',
-              style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('İptal',
-                style: TextStyle(color: AppColors.hintText)),
-          ),
-          ElevatedButton.icon(
-            onPressed: () async {
-              try {
-                await user.sendEmailVerification();
-                Navigator.pop(ctx);
-                _showSuccessSnackBar(
-                    'Doğrulama e-postası gönderildi! Lütfen gelen kutunu kontrol et. ✉️');
-              } catch (e) {
-                _showErrorSnackBar('E-posta gönderilemedi: $e');
-              }
-            },
-            icon: const Icon(Icons.send_rounded, size: 16),
-            label: const Text('Doğrulama E-Postası Gönder'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryNeonPurple,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   void _goToHome() {
@@ -520,515 +503,14 @@ class _LoginPageState extends State<LoginPage>
   }
 
   void _showErrorSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(message),
-      backgroundColor: AppColors.errorColor,
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-    ));
+    if (!mounted) return;
+    showGhostToast(context, message,
+        type: GhostToastType.error, duration: const Duration(seconds: 5));
   }
 
   void _showSuccessSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(message),
-      backgroundColor: AppColors.primaryNeonPurple,
-      behavior: SnackBarBehavior.floating,
-      margin: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-    ));
-  }
-
-  // ---------------------------------------------------------------
-  // BUILD
-  // ---------------------------------------------------------------
-  @override
-  Widget build(BuildContext context) {
-    final osName = kIsWeb
-        ? 'Web'
-        : Platform.isLinux
-            ? 'Linux Desktop'
-            : Platform.isWindows
-                ? 'Windows Desktop'
-                : 'Desktop';
-
-    return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(gradient: AppColors.darkGradient),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Logo & Title
-                    Column(
-                      children: [
-                        // GhostTech Spartan Logo
-                        const GhostLogo(size: 110, showText: false),
-                        const SizedBox(height: 10),
-                        ShaderMask(
-                          shaderCallback: (bounds) =>
-                              AppColors.neonGradient.createShader(bounds),
-                          child: const Text(
-                            'GHOST CHAT',
-                            style: TextStyle(
-                              fontSize: 34,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 2.5,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: AppColors.surfaceColor,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                                color: AppColors.primaryNeonPurple
-                                    .withOpacity(0.4)),
-                          ),
-                          child: Text(
-                            '⚡ Desktop Edition',
-                            style: TextStyle(
-                              color: AppColors.lightNeonPurple,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 32),
-
-                    // TabBar: E-Posta / Telefon
-                    Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                            color: AppColors.lightGray.withOpacity(0.5)),
-                      ),
-                      child: TabBar(
-                        controller: _tabController,
-                        labelColor: Colors.white,
-                        unselectedLabelColor: AppColors.hintText,
-                        indicator: BoxDecoration(
-                          gradient: AppColors.neonGradient,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        indicatorSize: TabBarIndicatorSize.tab,
-                        dividerColor: Colors.transparent,
-                        tabs: const [
-                          Tab(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.email_outlined, size: 16),
-                                SizedBox(width: 6),
-                                Text('E-Posta',
-                                    style: TextStyle(fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                          Tab(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.phone_android_rounded, size: 16),
-                                SizedBox(width: 6),
-                                Text('Telefon',
-                                    style: TextStyle(fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-
-                    // Tab içerikleri
-                    SizedBox(
-                      height: _tabController.index == 0 ? 340 : 260,
-                      child: TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildEmailTab(),
-                          _buildPhoneTab(),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    // Ayırıcı
-                    Row(
-                      children: [
-                        Expanded(
-                            child: Divider(color: AppColors.lightGray)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: Text(
-                            'veya',
-                            style: TextStyle(
-                                color: AppColors.hintText.withOpacity(0.7),
-                                fontSize: 12),
-                          ),
-                        ),
-                        Expanded(
-                            child: Divider(color: AppColors.lightGray)),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Google ile Giriş
-                    _buildGoogleSignInButton(),
-
-                    const SizedBox(height: 10),
-
-                    // Hızlı Masaüstü Girişi
-                    _buildQuickDesktopButton(),
-
-                    const SizedBox(height: 20),
-
-                    // Kayıt Ol
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('Hesabın yok mu? ',
-                            style: TextStyle(color: AppColors.secondaryText)),
-                        GestureDetector(
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (context) => const RegisterPage()),
-                          ),
-                          child: Text(
-                            'Hemen Kayıt Ol →',
-                            style: TextStyle(
-                              color: AppColors.lightNeonPurple,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // E-POSTA TAB
-  Widget _buildEmailTab() {
-    return Form(
-      key: _formKey,
-      child: Column(
-        children: [
-          TextFormField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            style: TextStyle(color: AppColors.primaryText),
-            decoration: const InputDecoration(
-              labelText: 'Kullanıcı Adı veya E-posta',
-              prefixIcon: Icon(Icons.person_outline_rounded),
-            ),
-            validator: (val) {
-              if (val == null || val.trim().isEmpty) return 'Kullanıcı adı veya e-posta girin';
-              if (val.trim().length < 3) return 'En az 3 karakter girin';
-              return null;
-            },
-          ),
-          const SizedBox(height: 14),
-          TextFormField(
-            controller: _passwordController,
-            obscureText: !_isPasswordVisible,
-            style: TextStyle(color: AppColors.primaryText),
-            decoration: InputDecoration(
-              labelText: 'Şifre',
-              prefixIcon: const Icon(Icons.lock_outline),
-              suffixIcon: IconButton(
-                icon: Icon(_isPasswordVisible
-                    ? Icons.visibility_off
-                    : Icons.visibility),
-                onPressed: () =>
-                    setState(() => _isPasswordVisible = !_isPasswordVisible),
-              ),
-            ),
-            validator: (val) {
-              if (val == null || val.isEmpty) return 'Şifre gerekli';
-              return null;
-            },
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: GestureDetector(
-              onTap: _sendPasswordResetEmail,
-              child: Text(
-                'Şifremi Unuttum',
-                style: TextStyle(
-                    color: AppColors.lightNeonPurple, fontSize: 13),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: AppColors.neonGradient,
-                borderRadius: BorderRadius.circular(13),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.primaryNeonPurple.withOpacity(0.4),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: ElevatedButton.icon(
-                onPressed: _isLoading ? null : _signInWithEmail,
-                icon: const Icon(Icons.login_rounded,
-                    color: Colors.white, size: 20),
-                label: _isLoading
-                    ? const SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor:
-                                AlwaysStoppedAnimation<Color>(Colors.white)),
-                      )
-                    : const Text('E-Posta ile Giriş Yap',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13)),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // TELEFON TAB
-  Widget _buildPhoneTab() {
-    if (_smsSent) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: AppColors.onlineIndicator.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                  color: AppColors.onlineIndicator.withOpacity(0.4)),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.sms_rounded, color: AppColors.onlineIndicator, size: 18),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'SMS kodu gönderildi! Telefonunuza gelen 6 haneli kodu girin.',
-                    style: TextStyle(color: Colors.white70, fontSize: 13),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _smsController,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-                color: Colors.white, fontSize: 24, letterSpacing: 8),
-            decoration: InputDecoration(
-              hintText: '------',
-              hintStyle: TextStyle(color: AppColors.hintText, letterSpacing: 8),
-              counterText: '',
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            decoration: BoxDecoration(
-              gradient: AppColors.neonGradient,
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: ElevatedButton.icon(
-              onPressed: _isLoading ? null : _verifySmsCode,
-              icon: const Icon(Icons.verified_rounded,
-                  color: Colors.white, size: 18),
-              label: _isLoading
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(Colors.white)))
-                  : const Text('Kodu Doğrula & Giriş Yap',
-                      style: TextStyle(
-                          color: Colors.white, fontWeight: FontWeight.bold)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                shadowColor: Colors.transparent,
-                padding: const EdgeInsets.symmetric(vertical: 15),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(13)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          TextButton(
-            onPressed: () => setState(() => _smsSent = false),
-            child: Text('← Numarayı Değiştir',
-                style: TextStyle(color: AppColors.hintText)),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        TextField(
-          controller: _phoneController,
-          keyboardType: TextInputType.phone,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            labelText: 'Telefon Numarası',
-            hintText: '+90 5XX XXX XX XX',
-            hintStyle: TextStyle(color: AppColors.hintText),
-            prefixIcon: Icon(Icons.phone_rounded),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.darkGray,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Text(
-            '📱 Uluslararası formatta girin.\nÖrn: +90 505 123 45 67',
-            style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          decoration: BoxDecoration(
-            gradient: AppColors.neonGradient,
-            borderRadius: BorderRadius.circular(13),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primaryNeonPurple.withOpacity(0.4),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: ElevatedButton.icon(
-            onPressed: _isLoading ? null : _sendSmsCode,
-            icon: const Icon(Icons.send_to_mobile_rounded,
-                color: Colors.white, size: 18),
-            label: _isLoading
-                ? const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor:
-                            AlwaysStoppedAnimation<Color>(Colors.white)))
-                : const Text('SMS Kodu Gönder',
-                    style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.transparent,
-              shadowColor: Colors.transparent,
-              padding: const EdgeInsets.symmetric(vertical: 15),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13)),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // GOOGLE BUTON
-  Widget _buildGoogleSignInButton() {
-    return OutlinedButton(
-      onPressed: _isLoading ? null : _signInWithGoogle,
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        side: BorderSide(color: AppColors.lightGray.withOpacity(0.7)),
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        backgroundColor: AppColors.surfaceColor,
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // Google G logosu SVG benzeri
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                colors: [Color(0xFF4285F4), Color(0xFF34A853)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-            child: const Center(
-              child: Text(
-                'G',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          const Text(
-            'Google ile Giriş Yap',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: 15,
-            ),
-          ),
-        ],
-      ),
-    );
+    if (!mounted) return;
+    showGhostToast(context, message, type: GhostToastType.success);
   }
 
   // ŞİFREMİ UNUTTUM
@@ -1040,30 +522,15 @@ class _LoginPageState extends State<LoginPage>
     }
     try {
       await FirebaseAuthRestService.sendPasswordResetEmail(email: email);
-      _showSuccessSnackBar('Şifre sıfırlama bağlantısı $email adresine gönderildi! ✉️');
+      _showSuccessSnackBar('Şifre sıfırlama bağlantısı $email adresine gönderildi.');
     } catch (e) {
       _showErrorSnackBar(e.toString().replaceAll('Exception: ', ''));
     }
   }
 
   // HIZLI MASAÜSTÜ GİRİŞİ (SIFIR YAPILANDIRMA)
-  Widget _buildQuickDesktopButton() {
-    return TextButton.icon(
-      onPressed: _isLoading ? null : _quickDesktopLogin,
-      icon: Icon(Icons.flash_on_rounded,
-          color: AppColors.lightNeonPurple, size: 18),
-      label: Text(
-        '⚡ Hızlı Giriş / Masaüstü Modu (Sıfır Yapılandırma)',
-        style: TextStyle(
-          color: AppColors.lightNeonPurple,
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
-        ),
-      ),
-    );
-  }
-
   void _quickDesktopLogin() {
+    if (_isLoading) return;
     final user = GhostUserModel(
       uid: 'desktop_user_${DateTime.now().millisecondsSinceEpoch % 100000}',
       username: 'hayalet_user',
@@ -1073,7 +540,797 @@ class _LoginPageState extends State<LoginPage>
       isOnline: true,
     );
     AppDataService.instance.setCurrentUser(user);
-    _showSuccessSnackBar('Masaüstü modunda giriş yapıldı! 👻');
+    _showSuccessSnackBar('Masaüstü modunda giriş yapıldı.');
     _goToHome();
   }
+
+  // ---------------------------------------------------------------
+  // BUILD
+  // ---------------------------------------------------------------
+  @override
+  Widget build(BuildContext context) {
+    return GhostAuthLayout(
+      title: 'Tekrar hoş geldin',
+      subtitle: 'Hesabına giriş yap ve sohbetlerine kaldığın yerden devam et.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _MethodSwitch(
+            index: _method,
+            enabled: !_isLoading,
+            onChanged: (i) => setState(() => _method = i),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              child: KeyedSubtree(
+                key: ValueKey('method_${_method}_$_smsSent'),
+                child: _method == 0 ? _buildEmailTab() : _buildPhoneTab(),
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          const _OrDivider(),
+          const SizedBox(height: AppSpacing.xl),
+          _GoogleButton(
+            loading: _busy(_LoginAction.google),
+            onPressed: _isLoading ? null : _signInWithGoogle,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          GhostButton.ghost(
+            label: 'Hızlı giriş (masaüstü modu)',
+            icon: Icons.bolt_rounded,
+            expand: true,
+            onPressed: _isLoading ? null : _quickDesktopLogin,
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          _FooterLink(
+            prompt: 'Hesabın yok mu?',
+            action: 'Kayıt ol',
+            onTap: _isLoading
+                ? null
+                : () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const RegisterPage()),
+                    ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // E-POSTA SEKMESİ
+  Widget _buildEmailTab() {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GhostTextField(
+            controller: _emailController,
+            label: 'Kullanıcı adı veya e-posta',
+            hint: 'hayalet_99 ya da ornek@mail.com',
+            prefixIcon: Icons.person_outline_rounded,
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: TextInputAction.next,
+            enabled: !_isLoading,
+            onSubmitted: (_) => _passwordFocus.requestFocus(),
+            validator: (val) {
+              if (val == null || val.trim().isEmpty) return 'Kullanıcı adı veya e-posta girin';
+              if (val.trim().length < 3) return 'En az 3 karakter girin';
+              return null;
+            },
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          GhostTextField(
+            controller: _passwordController,
+            focusNode: _passwordFocus,
+            label: 'Şifre',
+            hint: 'Şifreni gir',
+            prefixIcon: Icons.lock_outline_rounded,
+            obscure: !_isPasswordVisible,
+            textInputAction: TextInputAction.done,
+            enabled: !_isLoading,
+            onSubmitted: (_) => _signInWithEmail(),
+            suffix: _PasswordToggle(
+              visible: _isPasswordVisible,
+              onPressed: () => setState(() => _isPasswordVisible = !_isPasswordVisible),
+            ),
+            validator: (val) {
+              if (val == null || val.isEmpty) return 'Şifre gerekli';
+              return null;
+            },
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _TextLink(
+              label: 'Şifremi unuttum',
+              onTap: _isLoading ? null : _sendPasswordResetEmail,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          GhostButton(
+            label: 'Giriş yap',
+            icon: Icons.arrow_forward_rounded,
+            expand: true,
+            loading: _busy(_LoginAction.email),
+            onPressed: _isLoading ? null : _signInWithEmail,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // TELEFON SEKMESİ
+  Widget _buildPhoneTab() {
+    if (_smsSent) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const _InfoBanner(
+            icon: Icons.sms_outlined,
+            color: AppColors.successColor,
+            text: 'Doğrulama kodu gönderildi. Telefonuna gelen 6 haneli kodu gir.',
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          TextField(
+            controller: _smsController,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+            autofocus: true,
+            enabled: !_isLoading,
+            textAlign: TextAlign.center,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _verifySmsCode(),
+            cursorColor: AppColors.accent,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 10,
+            ),
+            decoration: InputDecoration(
+              hintText: '••••••',
+              hintStyle: TextStyle(color: AppColors.textMuted, letterSpacing: 10, fontSize: 22),
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          GhostButton(
+            label: 'Kodu doğrula ve giriş yap',
+            icon: Icons.verified_outlined,
+            expand: true,
+            loading: _busy(_LoginAction.verify),
+            onPressed: _isLoading ? null : _verifySmsCode,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          GhostButton.ghost(
+            label: 'Numarayı değiştir',
+            icon: Icons.arrow_back_rounded,
+            expand: true,
+            onPressed: _isLoading ? null : () => setState(() => _smsSent = false),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GhostTextField(
+          controller: _phoneController,
+          label: 'Telefon numarası',
+          hint: '+90 5XX XXX XX XX',
+          prefixIcon: Icons.phone_outlined,
+          keyboardType: TextInputType.phone,
+          textInputAction: TextInputAction.send,
+          enabled: !_isLoading,
+          onSubmitted: (_) => _sendSmsCode(),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Padding(
+          padding: const EdgeInsets.only(left: 2),
+          child: Text(
+            'Uluslararası formatta gir. Örn: +90 505 123 45 67',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+        GhostButton(
+          label: 'SMS kodu gönder',
+          icon: Icons.send_rounded,
+          expand: true,
+          loading: _busy(_LoginAction.sms),
+          onPressed: _isLoading ? null : _sendSmsCode,
+        ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// ORTAK KİMLİK DOĞRULAMA DÜZENİ (giriş ve kayıt ekranları)
+// =====================================================================
+
+/// Giriş / kayıt ekranları için duyarlı düzen.
+///
+/// Geniş ekranlarda (>= 900px) solda marka paneli, sağda form; dar
+/// ekranlarda tek sütun, ortalanmış ve kaydırılabilir form gösterir.
+class GhostAuthLayout extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  final VoidCallback? onBack;
+
+  const GhostAuthLayout({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.child,
+    this.onBack,
+  });
+
+  static const double wideBreakpoint = 900;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= wideBreakpoint;
+          final form = _AuthFormArea(
+            title: title,
+            subtitle: subtitle,
+            onBack: onBack,
+            wide: wide,
+            child: child,
+          );
+          if (!wide) return SafeArea(child: form);
+          final panelWidth = (constraints.maxWidth * 0.42).clamp(380.0, 560.0);
+          return Row(
+            children: [
+              SizedBox(width: panelWidth, child: const _BrandPanel()),
+              Expanded(child: SafeArea(child: form)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+String _editionLabel() {
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) return 'Mobil sürüm';
+  if (kIsWeb) return 'Web sürümü';
+  return 'Masaüstü sürümü';
+}
+
+class _AuthFormArea extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  final VoidCallback? onBack;
+  final bool wide;
+
+  const _AuthFormArea({
+    required this.title,
+    required this.subtitle,
+    required this.child,
+    required this.onBack,
+    required this.wide,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+    final textAlign = wide ? TextAlign.start : TextAlign.center;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (onBack != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GhostIconButton(
+                icon: Icons.arrow_back_rounded,
+                tooltip: 'Geri',
+                onPressed: onBack,
+              ),
+            ),
+          ),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.symmetric(
+                horizontal: AppSpacing.xl,
+                vertical: wide ? 48 : AppSpacing.xxl,
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!wide) ...[
+                      const Center(child: GhostLogo(size: 56, showText: false, glow: false)),
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        'GHOST CHAT',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.6,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xxl),
+                    ],
+                    Column(
+                      crossAxisAlignment: align,
+                      children: [
+                        Text(
+                          title,
+                          textAlign: textAlign,
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.5,
+                            height: 1.2,
+                          ),
+                        ),
+                        if (subtitle != null) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            subtitle!,
+                            textAlign: textAlign,
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 14.5,
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xxl),
+                    child,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _BrandPanel extends StatelessWidget {
+  const _BrandPanel();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(right: BorderSide(color: AppColors.border)),
+      ),
+      child: SafeArea(
+        right: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.all(48),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const GhostLogo(size: 36, showText: false, glow: false),
+                          const SizedBox(width: AppSpacing.md),
+                          Text(
+                            'GHOST CHAT',
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      const SizedBox(height: 48),
+                      Text(
+                        'Gizli, hızlı ve sade iletişim.',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 32,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.8,
+                          height: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        'Mesajlaş, sesli odalara katıl ve topluluğunla '
+                        'tek bir yerde buluş.',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 15,
+                          height: 1.55,
+                        ),
+                      ),
+                      const SizedBox(height: 40),
+                      const _FeatureRow(
+                        icon: Icons.lock_outline_rounded,
+                        title: 'Uçtan uca şifreli',
+                        text: 'Mesajların yalnızca sen ve karşı taraf arasında kalır.',
+                      ),
+                      const SizedBox(height: AppSpacing.xl),
+                      const _FeatureRow(
+                        icon: Icons.headset_mic_outlined,
+                        title: 'Ses, görüntü ve ekran paylaşımı',
+                        text: 'Düşük gecikmeli görüşmeler, tek tıkla ekran paylaşımı.',
+                      ),
+                      const SizedBox(height: AppSpacing.xl),
+                      const _FeatureRow(
+                        icon: Icons.forum_outlined,
+                        title: 'Sunucular ve topluluklar',
+                        text: 'Kanallar oluştur, arkadaşlarınla birlikte takıl.',
+                      ),
+                      const Spacer(),
+                      const SizedBox(height: 48),
+                      Row(
+                        children: [
+                          GhostChip(label: _editionLabel(), icon: Icons.devices_rounded),
+                          const SizedBox(width: AppSpacing.md),
+                          Text(
+                            '© GHOSTECH',
+                            style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FeatureRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const _FeatureRow({required this.icon, required this.title, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+          ),
+          child: Icon(icon, size: 18, color: AppColors.accent),
+        ),
+        const SizedBox(width: AppSpacing.lg),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                text,
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.45),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// =====================================================================
+// KÜÇÜK YARDIMCI BİLEŞENLER
+// =====================================================================
+
+/// E-posta / Telefon segment seçici.
+class _MethodSwitch extends StatelessWidget {
+  final int index;
+  final bool enabled;
+  final ValueChanged<int> onChanged;
+
+  const _MethodSwitch({required this.index, required this.enabled, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(int i, IconData icon, String label) {
+      final selected = index == i;
+      return Expanded(
+        child: Material(
+          color: selected ? AppColors.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: enabled && !selected ? () => onChanged(i) : null,
+            child: SizedBox(
+              height: 36,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(icon,
+                      size: 16,
+                      color: selected ? AppColors.textPrimary : AppColors.textMuted),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? AppColors.textPrimary : AppColors.textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          item(0, Icons.mail_outline_rounded, 'E-posta'),
+          const SizedBox(width: 4),
+          item(1, Icons.phone_iphone_rounded, 'Telefon'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Şifre görünürlüğü düğmesi.
+class _PasswordToggle extends StatelessWidget {
+  final bool visible;
+  final VoidCallback onPressed;
+  const _PasswordToggle({required this.visible, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: visible ? 'Şifreyi gizle' : 'Şifreyi göster',
+      icon: Icon(
+        visible ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        size: 20,
+      ),
+      onPressed: onPressed,
+    );
+  }
+}
+
+class _OrDivider extends StatelessWidget {
+  const _OrDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Divider(color: AppColors.border, height: 1)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Text(
+            'veya',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+          ),
+        ),
+        Expanded(child: Divider(color: AppColors.border, height: 1)),
+      ],
+    );
+  }
+}
+
+class _GoogleButton extends StatelessWidget {
+  final VoidCallback? onPressed;
+  final bool loading;
+  const _GoogleButton({required this.onPressed, required this.loading});
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = onPressed == null;
+    return Opacity(
+      opacity: disabled && !loading ? 0.5 : 1,
+      child: SizedBox(
+        height: 46,
+        child: Material(
+          color: AppColors.surfaceAlt,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            side: BorderSide(color: AppColors.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (loading)
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textPrimary),
+                  )
+                else
+                  Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                    child: const Text(
+                      'G',
+                      style: TextStyle(
+                        color: Color(0xFF4285F4),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        height: 1,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 10),
+                Text(
+                  'Google ile devam et',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoBanner extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+  const _InfoBanner({required this.icon, required this.color, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: color.withOpacity(0.25)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5, height: 1.45),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TextLink extends StatelessWidget {
+  final String label;
+  final VoidCallback? onTap;
+  const _TextLink({required this.label, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: AppColors.accent,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Hesabın yok mu? Kayıt ol" gibi alt bağlantı satırı.
+class _FooterLink extends StatelessWidget {
+  final String prompt;
+  final String action;
+  final VoidCallback? onTap;
+  const _FooterLink({required this.prompt, required this.action, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(prompt, style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
+        const SizedBox(width: 4),
+        _TextLink(label: action, onTap: onTap),
+      ],
+    );
+  }
+}
+
+/// Kayıt ekranının da kullandığı alt bağlantı satırı.
+class GhostAuthFooterLink extends StatelessWidget {
+  final String prompt;
+  final String action;
+  final VoidCallback? onTap;
+  const GhostAuthFooterLink({super.key, required this.prompt, required this.action, this.onTap});
+
+  @override
+  Widget build(BuildContext context) =>
+      _FooterLink(prompt: prompt, action: action, onTap: onTap);
+}
+
+/// Kayıt ekranının da kullandığı şifre görünürlük düğmesi.
+class GhostPasswordToggle extends StatelessWidget {
+  final bool visible;
+  final VoidCallback onPressed;
+  const GhostPasswordToggle({super.key, required this.visible, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) =>
+      _PasswordToggle(visible: visible, onPressed: onPressed);
 }
