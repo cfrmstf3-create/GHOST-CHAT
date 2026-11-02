@@ -2,12 +2,74 @@ const express = require('express');
 const cors = require('cors');
 const Iyzipay = require('iyzipay');
 const admin = require('firebase-admin');
+const rateLimit = require('express-rate-limit');
+const helmet = require('helmet');
+const { body, validationResult } = require('express-validator');
 require('dotenv').config();
 
 const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+
+// Güvenlik middleware'leri
+app.use(helmet({
+  contentSecurityPolicy: false, // İyzico redirect için
+  hsts: {
+    maxAge: 31536000,
+    includeSubDomains: true
+  }
+}));
+
+// Request size limitleri (HTTP/2 flood koruması)
+app.use(express.json({ 
+  limit: '10kb',
+  strict: true
+}));
+
+app.use(express.urlencoded({ 
+  limit: '10kb',
+  extended: true,
+  parameterLimit: 100
+}));
+
+// CORS - Sadece belirli originlere izin
+const corsOptions = {
+  origin: function (origin, callback) {
+    // Geliştirme ortamında tüm originlere izin ver
+    if (!origin || origin.includes('localhost') || origin.includes('127.0.0.1')) {
+      callback(null, true);
+    } else {
+      callback(null, true); // Production'da spesifik domainlere güncelle
+    }
+  },
+  methods: ['GET', 'POST'],
+  credentials: true
+};
+
+app.use(cors(corsOptions));
+
+// Request timeout ve header limitleri
+const server = app.listen(PORT, () => {
+  console.log(`🚀 Ghost Chat İyzico Backend çalışıyor: ${PORT}`);
+  console.log(`📦 İyzico URI: ${process.env.IYZICO_URI || 'sandbox'}`);
+});
+
+// Güvenlik limitleri
+server.maxHeadersCount = 100;      // Max 100 HTTP header
+server.headersTimeout = 60000;     // 60 saniye header timeout
+server.requestTimeout = 60000;     // 60 saniye request timeout
+server.keepAliveTimeout = 65000;   // Keep-alive timeout
+
+// Rate limiting - DDoS koruması
+const createPaymentLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 dakika
+  max: 10, // IP başına 10 istek
+  message: { error: 'Çok fazla istek gönderdiniz, lütfen daha sonra tekrar deneyin.' }
+});
+
+const webhookLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000, // 1 dakika
+  max: 20, // Webhook için daha fazla izin
+  message: { error: 'Webhook rate limit aşıldı.' }
+});
 
 // Firebase Admin SDK
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
@@ -42,8 +104,23 @@ app.get('/', (req, res) => {
   });
 });
 
-// Ödeme başlat
-app.post('/create-payment', async (req, res) => {
+// Ödeme başlat - Input validation ve rate limiting
+app.post('/create-payment', createPaymentLimiter, [
+  body('planId').isIn(['monthly', 'yearly', 'onetime']).withMessage('Geçersiz plan'),
+  body('userId').isLength({ min: 10, max: 128 }).trim().escape(),
+  body('userEmail').isEmail().normalizeEmail().withMessage('Geçersiz email'),
+  body('userName').isLength({ min: 2, max: 100 }).trim().escape()
+], async (req, res) => {
+  // Validation hatalarını kontrol et
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ 
+      success: false,
+      error: 'Geçersiz parametreler',
+      details: errors.array() 
+    });
+  }
+
   try {
     const { planId, userId, userEmail, userName, userToken } = req.body;
 
@@ -171,8 +248,8 @@ app.post('/create-payment', async (req, res) => {
   }
 });
 
-// Ödeme callback (İyzico'dan gelen webhook)
-app.post('/payment-callback', async (req, res) => {
+// Ödeme callback (İyzico'dan gelen webhook) - Rate limiting
+app.post('/payment-callback', webhookLimiter, async (req, res) => {
   try {
     const { token } = req.body;
 
@@ -282,7 +359,4 @@ app.post('/check-supporter', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`🚀 Ghost Chat İyzico Backend çalışıyor: ${PORT}`);
-  console.log(`📦 İyzico URI: ${process.env.IYZICO_URI || 'sandbox'}`);
-});
+// Server başlatma kodu yukarıda (maxHeadersCount ile)

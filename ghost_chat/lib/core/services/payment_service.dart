@@ -8,9 +8,8 @@ import 'package:http/http.dart' as http;
 /// Ghost Chat için İyzico entegrasyonu.
 /// Supporter badge alımı için ödeme işlemlerini yönetir.
 class PaymentService {
-  // Render.com backend URL
-  // Deploy sonrası güncelle: https://ghost-chat-backend.onrender.com
-  static const String _baseUrl = 'https://ghost-chat-backend.onrender.com';
+  // Render.com backend URL (LIVE!)
+  static const String _baseUrl = 'https://ghost-chat-backend-voae.onrender.com';
   
   /// Ödeme planları
   static const Map<String, Map<String, dynamic>> plans = {
@@ -57,7 +56,7 @@ class PaymentService {
         throw Exception('Geçersiz plan ID: $planId');
       }
 
-      // Render backend'e POST isteği
+      // Render backend'e POST isteği (60 saniye timeout - cold start için)
       final response = await http.post(
         Uri.parse('$_baseUrl/create-payment'),
         headers: {'Content-Type': 'application/json'},
@@ -67,6 +66,11 @@ class PaymentService {
           'userEmail': userEmail,
           'userName': userName,
         }),
+      ).timeout(
+        const Duration(seconds: 60),
+        onTimeout: () {
+          throw Exception('Backend yanıt vermiyor. Lütfen tekrar deneyin.');
+        },
       );
 
       if (response.statusCode == 200) {
