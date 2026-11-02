@@ -31,3 +31,12 @@ Thumbs.db
 *.apk
 *.aab
 *.zip
+
+# Build artifacts (large files)
+*.apk
+*.aab
+*.exe
+
+# Temporary files
+firebase-single-line.txt
+*.zip
