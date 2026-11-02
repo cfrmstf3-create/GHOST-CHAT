@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../constants/app_colors.dart';
 import '../services/app_data_service.dart';
+import '../services/payment_service.dart';
 import 'ui/ghost_ui.dart';
 
 class GhostDonationCard extends StatefulWidget {
@@ -47,28 +47,47 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
 
   Future<void> _proceedToPayment(BuildContext context, String planId) async {
     final userId = AppDataService.instance.currentUser.uid;
-    final paymentUrl = 'https://payment.ghostchat.com/donate?plan=$planId&user=$userId';
+    final userEmail = AppDataService.instance.currentUser.email;
+    final userName = AppDataService.instance.currentUser.fullName.isNotEmpty 
+        ? AppDataService.instance.currentUser.fullName 
+        : AppDataService.instance.currentUser.username;
     
     showGhostToast(
       context,
-      'Ödeme sayfasına yönlendiriliyorsunuz...',
+      'Ödeme sayfası hazırlanıyor...',
       type: GhostToastType.info,
     );
     
     try {
-      final uri = Uri.parse(paymentUrl);
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        throw Exception('Ödeme sayfası açılamadı');
-      }
-    } catch (e) {
-      debugPrint('Ödeme URL hatası: $e');
-      if (context.mounted) {
+      // PaymentService ile İyzico ödeme başlat
+      final success = await PaymentService.initiatePayment(
+        planId: planId,
+        userId: userId,
+        userEmail: userEmail,
+        userName: userName,
+      );
+
+      if (!success && context.mounted) {
         showGhostToast(
           context,
-          'Ödeme sistemi şu an hazırlanıyor. Lütfen daha sonra tekrar deneyin.',
+          'Ödeme sayfası açılamadı. Lütfen tarayıcınızı kontrol edin.',
           type: GhostToastType.warning,
+        );
+      }
+      
+    } catch (e) {
+      debugPrint('Ödeme hatası: $e');
+      if (context.mounted) {
+        final errorMessage = e.toString().contains('unauthenticated')
+            ? 'Lütfen önce giriş yapın.'
+            : e.toString().contains('Ödeme sistemi şu an hazırlanıyor')
+            ? 'Ödeme sistemi şu an hazırlanıyor. Lütfen daha sonra tekrar deneyin.\n\nTest için: İyzico sandbox API keys\'leri henüz yapılandırılmadı.'
+            : 'Ödeme işlemi başlatılamadı: ${e.toString()}';
+            
+        showGhostToast(
+          context,
+          errorMessage,
+          type: GhostToastType.error,
         );
       }
     }
@@ -337,17 +356,11 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                       ],
                     );
                     final button = GhostButton.secondary(
-                      label: isSupporter ? 'Kaldır' : 'Rozeti Al',
+                      label: isSupporter ? 'Aktif' : 'Rozeti Al',
                       compact: true,
-                      onPressed: () {
-                        // Supporter rozeti SADECE para ödeme yapıldıktan sonra verilebilir
-                        // Şimdilik devre dışı
-                        showGhostToast(
-                          context,
-                          'Destekçi rozeti almak için önce bağış yapmalısınız.',
-                          type: GhostToastType.warning,
-                        );
-                      },
+                      // Badge can only be granted after payment verification from backend
+                      // Button is disabled until payment system is fully integrated
+                      onPressed: null,
                     );
                     if (c.maxWidth < 380) {
                       return Column(

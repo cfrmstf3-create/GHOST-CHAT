@@ -148,17 +148,44 @@ class _FeedViewState extends State<FeedView> {
                   // Başlık
                   SliverToBoxAdapter(
                     child: constrained(
-                      GhostPageHeader(
-                        title: 'Ana Akış',
-                        subtitle: 'Topluluktan son paylaşımlar',
+                      Padding(
                         padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 0, AppSpacing.lg),
-                        actions: [
-                          GhostIconButton(
-                            icon: Icons.search_rounded,
-                            tooltip: 'Keşfet ve ara',
-                            onPressed: _openSearch,
-                          ),
-                        ],
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Ana Akış',
+                                    style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.3,
+                                      height: 1.2,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Topluluktan son paylaşımlar',
+                                    style: TextStyle(
+                                      color: AppColors.textSecondary,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500,
+                                      height: 1.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GhostIconButton(
+                              icon: Icons.search_rounded,
+                              tooltip: 'Keşfet ve ara',
+                              onPressed: _openSearch,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -170,7 +197,7 @@ class _FeedViewState extends State<FeedView> {
                   SliverToBoxAdapter(
                     child: constrained(
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(0, AppSpacing.xl, 0, AppSpacing.md),
+                        padding: const EdgeInsets.fromLTRB(0, AppSpacing.lg, 0, AppSpacing.md),
                         child: Row(
                           children: [
                             _FilterTab(
@@ -190,7 +217,12 @@ class _FeedViewState extends State<FeedView> {
                             if (posts.isNotEmpty)
                               Text(
                                 '${posts.length} gönderi',
-                                style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.3,
+                                ),
                               ),
                           ],
                         ),
@@ -246,7 +278,7 @@ class _FeedViewState extends State<FeedView> {
         (_postController.text.trim().isNotEmpty || _selectedImage != null || _selectedVideo != null);
 
     return GhostCard(
-      padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.md),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -258,17 +290,25 @@ class _FeedViewState extends State<FeedView> {
                 name: currentUser.fullName,
                 size: 40,
               ),
-              const SizedBox(width: AppSpacing.md),
+              const SizedBox(width: 12),
               Expanded(
                 child: TextField(
                   controller: _postController,
                   maxLines: 8,
                   minLines: 2,
-                  style: TextStyle(color: AppColors.textPrimary, fontSize: 15, height: 1.45),
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
+                  ),
                   cursorColor: AppColors.accent,
                   decoration: InputDecoration(
                     hintText: 'Aklından ne geçiyor?',
-                    hintStyle: TextStyle(color: AppColors.textMuted, fontSize: 15),
+                    hintStyle: TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 14,
+                    ),
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
@@ -281,7 +321,7 @@ class _FeedViewState extends State<FeedView> {
             ],
           ),
           if (_selectedImage != null) ...[
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: 12),
             Stack(
               children: [
                 ClipRRect(
@@ -294,8 +334,8 @@ class _FeedViewState extends State<FeedView> {
                   ),
                 ),
                 Positioned(
-                  top: AppSpacing.sm,
-                  right: AppSpacing.sm,
+                  top: 8,
+                  right: 8,
                   child: GhostIconButton(
                     icon: Icons.close_rounded,
                     tooltip: 'Görseli kaldır',
@@ -309,9 +349,9 @@ class _FeedViewState extends State<FeedView> {
             ),
           ],
           if (_selectedVideo != null) ...[
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(AppSpacing.md),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.surfaceAlt,
                 borderRadius: BorderRadius.circular(AppRadius.md),
@@ -328,7 +368,7 @@ class _FeedViewState extends State<FeedView> {
                     ),
                     child: Icon(Icons.videocam_outlined, color: AppColors.accent, size: 22),
                   ),
-                  const SizedBox(width: AppSpacing.md),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -337,8 +377,9 @@ class _FeedViewState extends State<FeedView> {
                           _fileName(_selectedVideo!.path),
                           style: TextStyle(
                             color: AppColors.textPrimary,
-                            fontSize: 13.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
+                            height: 1.3,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -346,7 +387,11 @@ class _FeedViewState extends State<FeedView> {
                         const SizedBox(height: 2),
                         Text(
                           'Paylaşıma hazır video',
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13,
+                            height: 1.3,
+                          ),
                         ),
                       ],
                     ),
@@ -361,9 +406,9 @@ class _FeedViewState extends State<FeedView> {
               ),
             ),
           ],
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: 12),
           Divider(height: 1, color: AppColors.border),
-          const SizedBox(height: AppSpacing.md),
+          const SizedBox(height: 12),
           Row(
             children: [
               GhostIconButton(
@@ -427,12 +472,12 @@ class _FeedViewState extends State<FeedView> {
         children: [
           // Yazar başlığı
           Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.sm, 0),
+            padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ProfileAvatar(imageUrl: avatarSource, name: post.authorName, size: 42),
-                const SizedBox(width: AppSpacing.md),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -446,6 +491,7 @@ class _FeedViewState extends State<FeedView> {
                                 color: AppColors.textPrimary,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 15,
+                                height: 1.3,
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -468,7 +514,12 @@ class _FeedViewState extends State<FeedView> {
                       const SizedBox(height: 2),
                       Text(
                         '@${post.authorUsername} · ${_formatDate(post.createdAt)}',
-                        style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                        style: TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w400,
+                          height: 1.3,
+                        ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -547,13 +598,14 @@ class _FeedViewState extends State<FeedView> {
           // Gönderi metni
           if (post.content.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: SelectableText(
                 post.content,
                 style: TextStyle(
                   color: AppColors.textPrimary,
-                  fontSize: 14.5,
-                  height: 1.55,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  height: 1.4,
                 ),
               ),
             ),
@@ -561,7 +613,7 @@ class _FeedViewState extends State<FeedView> {
           // Gönderi görseli
           if (post.imageUrl != null && post.imageUrl!.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 420),
                 child: GhostMediaView(

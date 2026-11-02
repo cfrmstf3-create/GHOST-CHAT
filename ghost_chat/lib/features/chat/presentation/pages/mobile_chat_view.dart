@@ -160,9 +160,10 @@ class _MobileChatViewState extends State<MobileChatView> {
                   title: Text(
                     'Sohbetler',
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 22,
                       fontWeight: FontWeight.w700,
                       color: AppColors.primaryText,
+                      height: 1.2,
                     ),
                   ),
                   actions: [
@@ -179,7 +180,7 @@ class _MobileChatViewState extends State<MobileChatView> {
             children: [
               // Arama çubuğu
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Stack(
                   alignment: Alignment.centerRight,
                   children: [
@@ -193,7 +194,7 @@ class _MobileChatViewState extends State<MobileChatView> {
                         padding: const EdgeInsets.only(right: 4),
                         child: GhostIconButton(
                           icon: Icons.close_rounded,
-                          size: 32,
+                          size: 36,
                           tooltip: 'Temizle',
                           onPressed: () {
                             _searchCtrl.clear();

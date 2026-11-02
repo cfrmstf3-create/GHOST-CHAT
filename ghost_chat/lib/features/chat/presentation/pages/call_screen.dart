@@ -308,7 +308,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
 
   void _armConnectTimeout() {
     _connectTimeout?.cancel();
-    _connectTimeout = Timer(const Duration(seconds: 35), () {
+    // Increased from 35s to 45s to allow slower networks more time to establish ICE connection
+    _connectTimeout = Timer(const Duration(seconds: 45), () {
       if (_state == CallState.connecting) {
         _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
       }

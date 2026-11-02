@@ -1,9 +1,33 @@
-# Gitignore for GHOST-CHAT repository
-ghost_chat/build/
+# Flutter
 ghost_chat/.dart_tool/
+ghost_chat/.flutter-plugins
 ghost_chat/.flutter-plugins-dependencies
-ghost_chat/.agents/
-.agents/
+ghost_chat/.packages
+ghost_chat/build/
+ghost_chat/linux/flutter/generated_plugin_registrant.cc
+ghost_chat/linux/flutter/generated_plugin_registrant.h
+ghost_chat/linux/flutter/generated_plugins.cmake
+ghost_chat/.metadata
+
+# Backend
+iyzico-backend/node_modules/
+iyzico-backend/.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
 *.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# APK/Release
+*.apk
+*.aab
 *.zip
-*.tar.gz

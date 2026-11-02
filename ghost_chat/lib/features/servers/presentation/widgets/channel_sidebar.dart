@@ -451,6 +451,8 @@ class _ChannelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isVoice = channel.type == 'voice';
+    final unreadCount = AppDataService.instance.getUnreadCountForChannel(channel.id);
+    
     return HoverBuilder(
       builder: (context, hovered) {
         final fg = selected
@@ -494,6 +496,25 @@ class _ChannelTile extends StatelessWidget {
                         ),
                       ),
                     ),
+                    // Unread badge
+                    if (unreadCount > 0 && !selected)
+                      Container(
+                        margin: const EdgeInsets.only(left: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.errorColor,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          unreadCount > 99 ? '99+' : '$unreadCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

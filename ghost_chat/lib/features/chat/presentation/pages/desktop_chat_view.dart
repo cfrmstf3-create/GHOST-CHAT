@@ -377,31 +377,32 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 14, 12),
+          padding: const EdgeInsets.fromLTRB(20, 20, 16, 16),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   'Sohbetler',
                   style: TextStyle(
-                    fontSize: 20,
+                    fontSize: 22,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
+                    letterSpacing: -0.3,
                     color: AppColors.primaryText,
+                    height: 1.2,
                   ),
                 ),
               ),
               GhostIconButton(
                 icon: Icons.edit_square,
                 tooltip: 'Yeni Sohbet',
-                size: 36,
+                size: 38,
                 onPressed: () => _showNewChatDialog(context, data),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: GhostSearchField(
             controller: _searchController,
             hint: 'Sohbet veya kişi ara',
@@ -424,7 +425,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                   ),
                 )
               : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
                   itemCount: contacts.length,
                   itemBuilder: (context, index) {
                     final contact = contacts[index];
@@ -432,7 +433,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                     final last = userMsgs.isNotEmpty ? userMsgs.last : null;
                     final preview = last != null ? chatPreviewText(last, myUid) : '';
                     return Padding(
-                      padding: const EdgeInsets.only(bottom: 2),
+                      padding: const EdgeInsets.only(bottom: 4),
                       child: ChatConversationTile(
                         user: contact,
                         preview: preview.isNotEmpty ? preview : 'Sohbeti başlatın',
@@ -573,21 +574,21 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   Widget _buildHeader(BuildContext context, GhostUserModel contact, String name, bool isMutual) {
     return Container(
-      height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      height: 72,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       decoration: BoxDecoration(
         color: AppColors.surfaceColor,
-        border: Border(bottom: BorderSide(color: AppColors.borderColor)),
+        border: Border(bottom: BorderSide(color: AppColors.borderColor, width: 1)),
       ),
       child: Row(
         children: [
           GhostAvatar(
             imageUrl: contact.profileImageUrl,
             name: name,
-            size: 40,
+            size: 44,
             isOnline: contact.isOnline ? true : null,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -603,22 +604,24 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                         style: TextStyle(
                           color: AppColors.primaryText,
                           fontWeight: FontWeight.w700,
-                          fontSize: 15.5,
+                          fontSize: 16,
+                          height: 1.2,
+                          letterSpacing: -0.2,
                         ),
                       ),
                     ),
                     if (contact.isVerified) ...[
-                      const SizedBox(width: 4),
-                      Icon(Icons.verified_rounded, size: 15, color: AppColors.primaryNeonPurple),
+                      const SizedBox(width: 5),
+                      Icon(Icons.verified_rounded, size: 17, color: AppColors.primaryNeonPurple),
                     ],
                     const SizedBox(width: 8),
                     Tooltip(
                       message: 'Uçtan uca şifreli sohbet',
-                      child: Icon(Icons.lock_rounded, size: 13, color: AppColors.hintText),
+                      child: Icon(Icons.lock_rounded, size: 14, color: AppColors.hintText),
                     ),
                   ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   contact.isOnline
                       ? (isMutual ? 'Çevrimiçi · Karşılıklı takip' : 'Çevrimiçi')
@@ -627,16 +630,19 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: contact.isOnline ? AppColors.onlineIndicator : AppColors.hintText,
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w500,
+                    height: 1.2,
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
           GhostIconButton(
             icon: Icons.call_outlined,
             tooltip: 'Sesli Arama',
+            size: 38,
             onPressed: () {
               Navigator.push(
                 context,
@@ -654,6 +660,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           GhostIconButton(
             icon: Icons.videocam_outlined,
             tooltip: 'Görüntülü Arama',
+            size: 38,
             onPressed: () {
               Navigator.push(
                 context,

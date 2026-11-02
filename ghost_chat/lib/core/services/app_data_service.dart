@@ -2399,4 +2399,29 @@ class AppDataService extends ChangeNotifier {
     );
     return user.username;
   }
+
+  // Track last read timestamps for channels (channelId -> timestamp)
+  final Map<String, DateTime> _lastReadTimestamps = {};
+
+  /// Kanaldaki okunmamış mesaj sayısını döndürür.
+  /// Kullanıcının son okuduğu zamandan sonraki mesajları sayar.
+  int getUnreadCountForChannel(String channelId) {
+    final messages = _channelMessages[channelId] ?? [];
+    if (messages.isEmpty) return 0;
+
+    final lastRead = _lastReadTimestamps[channelId];
+    if (lastRead == null) {
+      // Never read this channel - all messages are unread
+      return messages.length;
+    }
+
+    // Count messages after last read timestamp
+    return messages.where((msg) => msg.timestamp.isAfter(lastRead)).length;
+  }
+
+  /// Kanalı okundu olarak işaretle (kullanıcı kanalı görüntülediğinde çağrılmalı)
+  void markChannelAsRead(String channelId) {
+    _lastReadTimestamps[channelId] = DateTime.now();
+    notifyListeners();
+  }
 }

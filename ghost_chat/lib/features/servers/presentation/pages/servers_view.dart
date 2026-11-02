@@ -136,6 +136,8 @@ class _ServersViewState extends State<ServersView>
     if (_selectedServerId != null) {
       _lastVisitedChannelPerServer[_selectedServerId!] = channelId;
     }
+    // Mark channel as read when user views it
+    AppDataService.instance.markChannelAsRead(channelId);
     _scrollToBottom();
   }
 

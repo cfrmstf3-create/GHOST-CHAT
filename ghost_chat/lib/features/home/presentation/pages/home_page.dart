@@ -229,22 +229,22 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(56),
+        preferredSize: const Size.fromHeight(60),
         child: Container(
           decoration: BoxDecoration(
             color: AppColors.surface,
-            border: Border(bottom: BorderSide(color: AppColors.border)),
+            border: Border(bottom: BorderSide(color: AppColors.border, width: 1)),
           ),
           child: SafeArea(
             bottom: false,
             child: SizedBox(
-              height: 56,
+              height: 60,
               child: Padding(
-                padding: const EdgeInsets.only(left: AppSpacing.lg, right: AppSpacing.sm),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Row(
                   children: [
-                    const GhostLogo(size: 30, showText: false, glow: false),
-                    const SizedBox(width: 10),
+                    const GhostLogo(size: 32, showText: false, glow: false),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
                         'GHOST CHAT',
@@ -252,9 +252,10 @@ class _HomePageState extends State<HomePage> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AppColors.textPrimary,
-                          fontSize: 16,
+                          fontSize: 20,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
+                          letterSpacing: -0.3,
+                          height: 1.2,
                         ),
                       ),
                     ),
@@ -263,6 +264,7 @@ class _HomePageState extends State<HomePage> {
                       tooltip: 'Yönetici Paneli',
                       onPressed: () => AdminPanelView.openWithAuth(context),
                     ),
+                    const SizedBox(width: 4),
                     GhostIconButton(
                       icon: _selectedIndex == 5 ? Icons.settings_rounded : Icons.settings_outlined,
                       tooltip: 'Ayarlar',
@@ -279,7 +281,7 @@ class _HomePageState extends State<HomePage> {
       body: currentPage,
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: AppColors.border)),
+          border: Border(top: BorderSide(color: AppColors.border, width: 1)),
         ),
         child: NavigationBarTheme(
           data: NavigationBarThemeData(
@@ -287,20 +289,22 @@ class _HomePageState extends State<HomePage> {
             surfaceTintColor: Colors.transparent,
             indicatorColor: AppColors.accentSoft,
             elevation: 0,
-            height: 64,
+            height: 68,
             labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
             labelTextStyle: WidgetStateProperty.resolveWith((states) {
               final selected = states.contains(WidgetState.selected);
               return TextStyle(
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                 color: selected ? AppColors.textPrimary : AppColors.textSecondary,
+                height: 1.3,
+                letterSpacing: 0.1,
               );
             }),
             iconTheme: WidgetStateProperty.resolveWith((states) {
               final selected = states.contains(WidgetState.selected);
               return IconThemeData(
-                size: 22,
+                size: 24,
                 color: selected ? AppColors.accent : AppColors.textSecondary,
               );
             }),
@@ -340,28 +344,37 @@ class _HomePageState extends State<HomePage> {
   Widget _buildDesktopRail(AppDataService data, int unreadNotifs) {
     final user = data.currentUser;
     return Container(
-      width: 76,
+      width: 80,
       color: AppColors.surface,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       child: SafeArea(
         right: false,
         child: Column(
           children: [
-            const SizedBox(height: AppSpacing.lg),
+            const SizedBox(height: 20),
             Tooltip(
               message: 'GHOST CHAT',
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: GestureDetector(
                   onTap: () => _navigateToIndex(0),
-                  child: const GhostLogo(size: 40, showText: false, glow: false),
+                  child: const GhostLogo(size: 42, showText: false, glow: false),
                 ),
               ),
             ),
-            const SizedBox(height: AppSpacing.md),
-            Container(width: 32, height: 1, color: AppColors.border),
-            const SizedBox(height: AppSpacing.md),
+            const SizedBox(height: 16),
+            Container(
+              width: 36,
+              height: 1,
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(0.5),
+              ),
+            ),
+            const SizedBox(height: 16),
             Expanded(
               child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
                     for (final d in _primaryDestinations)
@@ -384,6 +397,7 @@ class _HomePageState extends State<HomePage> {
               selected: false,
               onTap: () => AdminPanelView.openWithAuth(context),
             ),
+            const SizedBox(height: 4),
             _RailItem(
               icon: Icons.settings_outlined,
               activeIcon: Icons.settings_rounded,
@@ -391,7 +405,7 @@ class _HomePageState extends State<HomePage> {
               selected: _selectedIndex == 5,
               onTap: () => _navigateToIndex(5),
             ),
-            const SizedBox(height: AppSpacing.sm),
+            const SizedBox(height: 12),
             Tooltip(
               message: user.fullName.isNotEmpty ? '${user.fullName} · Profilim' : 'Profilim',
               child: MouseRegion(
@@ -399,26 +413,26 @@ class _HomePageState extends State<HomePage> {
                 child: GestureDetector(
                   onTap: () => _navigateToIndex(4),
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.all(2),
+                    duration: const Duration(milliseconds: 200),
+                    padding: const EdgeInsets.all(3),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: _selectedIndex == 4 ? AppColors.accent : Colors.transparent,
-                        width: 2,
+                        width: 2.5,
                       ),
                     ),
                     child: ProfileAvatar(
                       imageUrl: user.profileImageUrl,
                       name: user.fullName,
-                      size: 38,
+                      size: 40,
                       isOnline: user.isOnline,
                     ),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: AppSpacing.lg),
+            const SizedBox(height: 20),
           ],
         ),
       ),
@@ -472,14 +486,14 @@ class _RailItemState extends State<_RailItem> {
     final selected = widget.selected;
     final bg = selected
         ? AppColors.accentSoft
-        : (_hovered ? AppColors.surfaceHover.withOpacity(0.6) : Colors.transparent);
+        : (_hovered ? AppColors.surfaceHover.withOpacity(0.5) : Colors.transparent);
     final fg = selected ? AppColors.accent : (_hovered ? AppColors.textPrimary : AppColors.textSecondary);
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
       child: SizedBox(
         width: 76,
-        height: 48,
+        height: 52,
         child: Stack(
           alignment: Alignment.center,
           clipBehavior: Clip.none,
@@ -488,19 +502,19 @@ class _RailItemState extends State<_RailItem> {
             Positioned(
               left: 0,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
+                duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOut,
-                width: 4,
-                height: selected ? 24 : (_hovered ? 10 : 0),
+                width: 3,
+                height: selected ? 28 : (_hovered ? 12 : 0),
                 decoration: BoxDecoration(
-                  color: selected ? AppColors.accent : AppColors.textSecondary,
-                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                  color: selected ? AppColors.accent : AppColors.textSecondary.withOpacity(0.6),
+                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
                 ),
               ),
             ),
             Tooltip(
               message: widget.tooltip,
-              waitDuration: const Duration(milliseconds: 300),
+              waitDuration: const Duration(milliseconds: 400),
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 onEnter: (_) => setState(() => _hovered = true),
@@ -509,22 +523,22 @@ class _RailItemState extends State<_RailItem> {
                   onTap: widget.onTap,
                   behavior: HitTestBehavior.opaque,
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: 48,
-                    height: 48,
+                    duration: const Duration(milliseconds: 180),
+                    width: 52,
+                    height: 52,
                     decoration: BoxDecoration(
                       color: bg,
-                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Stack(
                       clipBehavior: Clip.none,
                       alignment: Alignment.center,
                       children: [
-                        Icon(selected ? widget.activeIcon : widget.icon, color: fg, size: 22),
+                        Icon(selected ? widget.activeIcon : widget.icon, color: fg, size: 24),
                         if (widget.badgeCount > 0)
                           Positioned(
-                            top: 4,
-                            right: 2,
+                            top: 6,
+                            right: 4,
                             child: GhostBadge(count: widget.badgeCount),
                           ),
                       ],
