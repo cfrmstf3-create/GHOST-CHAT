@@ -40,9 +40,92 @@ class PinningPolicy {
   };
 
   /// host → izin verilen yaprak sertifika SHA-256 (hex, küçük harf) listesi.
-  /// Örn. kendi sunucun: `'api.ghostech.app': ['ab12…']`
-  /// Parmak izi almak için:
-  /// `openssl s_client -connect host:443 </dev/null | openssl x509 -outform DER | sha256sum`
+  ///
+  /// ## Kendi Backend'iniz İçin Fingerprint Ekleme
+  ///
+  /// Eğer Ghost Chat'i kendi sunucunuzla kullanıyorsanız, MITM saldırılarını
+  /// önlemek için sunucu sertifikanızın SHA-256 parmak izini bu listeye eklemelisiniz.
+  ///
+  /// ### Adım 1: Sertifika Parmak İzini Alın
+  ///
+  /// **Linux/macOS:**
+  /// ```bash
+  /// openssl s_client -connect api.example.com:443 </dev/null 2>/dev/null \
+  ///   | openssl x509 -outform DER \
+  ///   | sha256sum \
+  ///   | cut -d' ' -f1
+  /// ```
+  ///
+  /// **Windows PowerShell:**
+  /// ```powershell
+  /// $uri = "api.example.com:443"
+  /// $tcpClient = New-Object System.Net.Sockets.TcpClient($uri.Split(':')[0], 443)
+  /// $sslStream = New-Object System.Net.Security.SslStream($tcpClient.GetStream())
+  /// $sslStream.AuthenticateAsClient($uri.Split(':')[0])
+  /// $cert = $sslStream.RemoteCertificate
+  /// $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+  /// [System.BitConverter]::ToString($hash).Replace("-", "").ToLower()
+  /// ```
+  ///
+  /// **Alternatif: Online Araçlar**
+  /// - https://www.ssllabs.com/ssltest/ (Certificate #1 > Fingerprints > SHA-256)
+  /// - Browser'da siteyi ziyaret edin, sertifikayı görüntüle > Detaylar > Thumbprint (SHA-256)
+  ///
+  /// ### Adım 2: Fingerprint'i Aşağıdaki Map'e Ekleyin
+  ///
+  /// ```dart
+  /// static const Map<String, List<String>> fingerprints = {
+  ///   'api.example.com': [
+  ///     'a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456',
+  ///   ],
+  /// };
+  /// ```
+  ///
+  /// **Wildcard Subdomain Desteği:**
+  /// `'api.example.com'` tanımı aynı zamanda `*.api.example.com` için de geçerlidir.
+  ///
+  /// ### Adım 3: Sertifika Rotation (Yenileme)
+  ///
+  /// SSL sertifikaları genellikle 1-2 yılda bir yenilenir. Kullanıcıların
+  /// uygulama güncellemesi yapmadan servis kesintisi yaşamaması için:
+  ///
+  /// 1. Yeni sertifikayı deploy etmeden 30 gün önce yeni fingerprint'i listeye ekleyin
+  /// 2. Her iki fingerprint'i de (eski + yeni) listede tutun
+  /// 3. Sunucuda sertifikayı değiştirin
+  /// 4. 30 gün sonra eski fingerprint'i kaldıran yeni uygulama versiyonu yayınlayın
+  ///
+  /// ```dart
+  /// 'api.example.com': [
+  ///   'old_cert_fingerprint_expires_2025_06_01', // 30 gün sonra kaldırılacak
+  ///   'new_cert_fingerprint_expires_2026_06_01', // Aktif
+  /// ],
+  /// ```
+  ///
+  /// ### Adım 4: Test Edin
+  ///
+  /// ```dart
+  /// try {
+  ///   final response = await SecureHttp.client.get(Uri.parse('https://api.example.com/health'));
+  ///   print('Pinning OK: ${response.statusCode}');
+  /// } on CertificatePinningException catch (e) {
+  ///   print('Pinning FAILED: $e');
+  ///   // MITM aracı (Burp Suite, mitmproxy) tespit edildi
+  /// }
+  /// ```
+  ///
+  /// ## Güvenlik Notları
+  ///
+  /// ⚠️ **Fingerprint doğruluğu kritiktir:** Yanlış fingerprint tüm kullanıcıların
+  ///    backend'e erişimini engeller. Test ortamında doğrulayın.
+  ///
+  /// ⚠️ **Root'lu cihazlarda bypass edilebilir:** Frida, Xposed gibi araçlar runtime'da
+  ///    pinlemeyi atlatabilir. Root algılama ile birlikte kullanın (bkz. INTEGRATION_GUIDE.md).
+  ///
+  /// ⚠️ **Development modunda devre dışı bırakma:**
+  ///    `flutter run --dart-define=GHOST_PINNING=false` ile localhost'a bağlanabilirsiniz.
+  ///    Production build'de asla kapatmayın!
+  ///
+  /// Daha fazla bilgi için: `lib/core/security/INTEGRATION_GUIDE.md`
   static const Map<String, List<String>> fingerprints = {};
 
   static List<String>? _match(Map<String, List<String>> map, String host) {
