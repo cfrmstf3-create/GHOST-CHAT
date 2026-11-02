@@ -1,6 +1,7 @@
 # This is a generated file; do not edit or check into version control.
 cloud_firestore=/home/kpojk/.pub-cache/hosted/pub.dev/cloud_firestore-4.17.5/
 cloud_firestore_web=/home/kpojk/.pub-cache/hosted/pub.dev/cloud_firestore_web-3.12.5/
+device_info_plus=/home/kpojk/.pub-cache/hosted/pub.dev/device_info_plus-11.3.0/
 emoji_picker_flutter=/home/kpojk/.pub-cache/hosted/pub.dev/emoji_picker_flutter-3.1.0/
 file_picker=/home/kpojk/.pub-cache/hosted/pub.dev/file_picker-8.3.7/
 file_selector_linux=/home/kpojk/.pub-cache/hosted/pub.dev/file_selector_linux-0.9.3+2/
@@ -32,6 +33,11 @@ image_picker_ios=/home/kpojk/.pub-cache/hosted/pub.dev/image_picker_ios-0.8.12+2
 image_picker_linux=/home/kpojk/.pub-cache/hosted/pub.dev/image_picker_linux-0.2.1+2/
 image_picker_macos=/home/kpojk/.pub-cache/hosted/pub.dev/image_picker_macos-0.2.1+2/
 image_picker_windows=/home/kpojk/.pub-cache/hosted/pub.dev/image_picker_windows-0.2.1+1/
+local_auth=/home/kpojk/.pub-cache/hosted/pub.dev/local_auth-2.3.0/
+local_auth_android=/home/kpojk/.pub-cache/hosted/pub.dev/local_auth_android-1.0.47/
+local_auth_darwin=/home/kpojk/.pub-cache/hosted/pub.dev/local_auth_darwin-1.4.3/
+local_auth_windows=/home/kpojk/.pub-cache/hosted/pub.dev/local_auth_windows-1.0.11/
+package_info_plus=/home/kpojk/.pub-cache/hosted/pub.dev/package_info_plus-8.3.1/
 path_provider=/home/kpojk/.pub-cache/hosted/pub.dev/path_provider-2.1.5/
 path_provider_android=/home/kpojk/.pub-cache/hosted/pub.dev/path_provider_android-2.2.15/
 path_provider_foundation=/home/kpojk/.pub-cache/hosted/pub.dev/path_provider_foundation-2.4.1/

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../security/webrtc_e2ee_service.dart';
 import 'call_foreground_service.dart';
 import 'call_signaling_service.dart';
 
@@ -111,6 +112,7 @@ class WebRTCService {
   MediaStream? _remoteFallbackStream;
 
   String? _callId;
+  String? _peerUid;
   bool _isCaller = false;
   bool _remoteDescriptionSet = false;
   bool _offerHandled = false;
@@ -229,18 +231,29 @@ class WebRTCService {
   // PEER CONNECTION
   // =====================================================================
 
-  Future<void> createPeer({required String callId, required bool isCaller}) async {
+  Future<void> createPeer({required String callId, required String peerUid, required bool isCaller}) async {
     if (_closed) throw StateError('Arama kapatıldı');
     _callId = callId;
+    _peerUid = peerUid;
     _isCaller = isCaller;
 
-    final created = await createPeerConnection({
+    // E2EE başlat
+    await WebRTCE2EEService.instance.initCall(callId, peerUid);
+
+    final config = {
       'iceServers': iceServers,
       'sdpSemantics': 'unified-plan',
       'bundlePolicy': 'max-bundle',
       'rtcpMuxPolicy': 'require',
       'iceCandidatePoolSize': 2,
-    });
+    };
+    
+    // Web için encodedInsertableStreams desteği ekle (E2EE için gerekli)
+    if (kIsWeb && WebRTCE2EEService.isSupported) {
+      config['encodedInsertableStreams'] = true;
+    }
+
+    final created = await createPeerConnection(config);
 
     if (_closed) {
       await created.close();
@@ -323,12 +336,25 @@ class WebRTCService {
           ? await pc.addTransceiver(track: camTrack, kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit)
           : await pc.addTransceiver(kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit);
       _videoSender = videoTx.sender;
+
+      // E2EE sender cryptors kur
+      if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
+        await WebRTCE2EEService.instance.setupSenderCryptor(_audioSender!, callId, 'audio');
+        await WebRTCE2EEService.instance.setupSenderCryptor(_videoSender!, callId, 'video');
+      }
     }
   }
 
   Future<void> _onRemoteTrack(RTCTrackEvent event) async {
     if (_closed) return;
     debugPrint('WebRTC: uzak track geldi (${event.track.kind}), streams=${event.streams.length}');
+    
+    // E2EE receiver cryptor kur
+    if (_callId != null && WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
+      final receiver = event.receiver;
+      await WebRTCE2EEService.instance.setupReceiverCryptor(receiver, _callId!, event.track.kind ?? 'unknown');
+    }
+    
     MediaStream? stream = event.streams.isNotEmpty ? event.streams.first : null;
     if (stream == null) {
       try {
@@ -801,6 +827,11 @@ class WebRTCService {
     if (_closed) return;
     _closed = true;
     _screenSharing = false;
+
+    // E2EE temizlik
+    if (_callId != null) {
+      await WebRTCE2EEService.instance.cleanupCall(_callId!);
+    }
 
     await _disposeStream(_screenStream);
     await _disposeStream(_cameraStream);

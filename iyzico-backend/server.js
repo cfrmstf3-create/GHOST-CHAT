@@ -2,23 +2,55 @@ const express = require('express');
 const cors = require('cors');
 const Iyzipay = require('iyzipay');
 const admin = require('firebase-admin');
-const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const { body, validationResult } = require('express-validator');
 require('dotenv').config();
 
+// Import security middleware
+const authMiddleware = require('./middleware/authMiddleware');
+const { 
+  authLimiter, 
+  paymentLimiter, 
+  generalLimiter, 
+  webhookLimiter, 
+  speedLimiter 
+} = require('./middleware/rateLimiters');
+
 const app = express();
 
 // Güvenlik middleware'leri
+// Helmet: Güvenlik başlıklarını otomatik olarak ayarlar
+// - HSTS: TLS zorlaması (31536000 saniye = 1 yıl)
+// - X-Content-Type-Options: MIME sniffing koruması
+// - X-Frame-Options: Clickjacking koruması (aşağıda manuel ayarlandı)
+// - CSP devre dışı: İyzico ödeme sayfası redirect'i için gerekli
 app.use(helmet({
   contentSecurityPolicy: false, // İyzico redirect için
   hsts: {
     maxAge: 31536000,
-    includeSubDomains: true
-  }
+    includeSubDomains: true,
+    preload: true
+  },
+  frameguard: false // Manuel olarak aşağıda ayarlanacak
 }));
 
-// Request size limitleri (HTTP/2 flood koruması)
+// Ek güvenlik başlıkları
+// X-Frame-Options: DENY - İframe'de yüklenmesini engeller (clickjacking koruması)
+app.use((req, res, next) => {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  next();
+});
+
+// Request size limitleri
+// Mitigates HTTP/2 flood attacks (CVE-2026-56848, CVE-2026-56846)
+// Protects against:
+// - Large payload DoS attacks
+// - Memory exhaustion via oversized requests
+// - HTTP/2 HEADERS frame attacks
+// 10KB limit is sufficient for all API endpoints (payment data < 2KB typically)
 app.use(express.json({ 
   limit: '10kb',
   strict: true
@@ -27,7 +59,7 @@ app.use(express.json({
 app.use(express.urlencoded({ 
   limit: '10kb',
   extended: true,
-  parameterLimit: 100
+  parameterLimit: 100 // Prevents parameter pollution attacks
 }));
 
 // CORS - Sadece belirli originlere izin
@@ -46,30 +78,9 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 
-// Request timeout ve header limitleri
-const server = app.listen(PORT, () => {
-  console.log(`🚀 Ghost Chat İyzico Backend çalışıyor: ${PORT}`);
-  console.log(`📦 İyzico URI: ${process.env.IYZICO_URI || 'sandbox'}`);
-});
-
-// Güvenlik limitleri
-server.maxHeadersCount = 100;      // Max 100 HTTP header
-server.headersTimeout = 60000;     // 60 saniye header timeout
-server.requestTimeout = 60000;     // 60 saniye request timeout
-server.keepAliveTimeout = 65000;   // Keep-alive timeout
-
-// Rate limiting - DDoS koruması
-const createPaymentLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 dakika
-  max: 10, // IP başına 10 istek
-  message: { error: 'Çok fazla istek gönderdiniz, lütfen daha sonra tekrar deneyin.' }
-});
-
-const webhookLimiter = rateLimit({
-  windowMs: 1 * 60 * 1000, // 1 dakika
-  max: 20, // Webhook için daha fazla izin
-  message: { error: 'Webhook rate limit aşıldı.' }
-});
+// Progressive speed limiting - Yavaşlatma katmanı
+// Sert limitlerden önce devreye girer, meşru kullanıcıları etkilemez
+app.use(speedLimiter);
 
 // Firebase Admin SDK
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
@@ -95,17 +106,25 @@ const PLANS = {
   'onetime': { price: '100.00', name: 'Tek Seferlik Bağış' }
 };
 
-// Health check
-app.get('/', (req, res) => {
+// Health check - General rate limiting uygulanır
+app.get('/', generalLimiter, (req, res) => {
   res.json({ 
     status: 'ok', 
     message: 'Ghost Chat İyzico Backend',
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
+    security: {
+      rateLimiting: 'enabled',
+      authentication: admin.apps.length > 0 ? 'enabled' : 'disabled'
+    }
   });
 });
 
-// Ödeme başlat - Input validation ve rate limiting
-app.post('/create-payment', createPaymentLimiter, [
+// Ödeme başlat
+// Security layers (executed in order):
+// 1. authMiddleware - Requires valid Firebase token
+// 2. paymentLimiter - Rate limiting (10 req/15min per IP)
+// 3. Input validation - Sanitization and format checks
+app.post('/create-payment', authMiddleware, paymentLimiter, [
   body('planId').isIn(['monthly', 'yearly', 'onetime']).withMessage('Geçersiz plan'),
   body('userId').isLength({ min: 10, max: 128 }).trim().escape(),
   body('userEmail').isEmail().normalizeEmail().withMessage('Geçersiz email'),
@@ -122,9 +141,22 @@ app.post('/create-payment', createPaymentLimiter, [
   }
 
   try {
-    const { planId, userId, userEmail, userName, userToken } = req.body;
+    const { planId, userId, userEmail, userName } = req.body;
 
-    console.log('💳 Ödeme isteği:', { planId, userId, userEmail });
+    console.log('💳 Ödeme isteği:', { 
+      planId, 
+      userId, 
+      userEmail, 
+      authenticatedUid: req.user.uid 
+    });
+
+    // Verify authenticated user matches userId
+    if (req.user.uid !== userId) {
+      return res.status(403).json({ 
+        success: false, 
+        error: 'User ID mismatch. Cannot create payment for another user.' 
+      });
+    }
 
     // Parametre kontrolü
     if (!planId || !userId || !userEmail || !userName) {
@@ -329,16 +361,32 @@ app.post('/payment-callback', webhookLimiter, async (req, res) => {
 });
 
 // Supporter durumu kontrol
-app.post('/check-supporter', async (req, res) => {
+// Requires authentication to prevent enumeration attacks
+app.post('/check-supporter', authMiddleware, generalLimiter, async (req, res) => {
   try {
     const { userId } = req.body;
 
     if (!userId) {
-      return res.status(400).json({ error: 'userId eksik' });
+      return res.status(400).json({ 
+        success: false,
+        error: 'userId eksik' 
+      });
+    }
+
+    // Verify authenticated user matches requested userId
+    // Prevents users from checking other users' supporter status
+    if (req.user.uid !== userId) {
+      return res.status(403).json({ 
+        success: false,
+        error: 'Cannot check supporter status for another user' 
+      });
     }
 
     if (admin.apps.length === 0) {
-      return res.status(500).json({ error: 'Firebase bağlantısı yok' });
+      return res.status(500).json({ 
+        success: false,
+        error: 'Firebase bağlantısı yok' 
+      });
     }
 
     const userDoc = await admin.firestore().collection('users').doc(userId).get();
@@ -347,6 +395,7 @@ app.post('/check-supporter', async (req, res) => {
     const isSupporter = userData?.badge?.includes('SUPPORTER') || false;
 
     res.json({
+      success: true,
       isSupporter,
       supporterSince: userData?.supporterSince || null,
       supporterPlan: userData?.supporterPlan || null
@@ -354,9 +403,29 @@ app.post('/check-supporter', async (req, res) => {
 
   } catch (error) {
     console.error('❌ Check supporter hatası:', error);
-    res.status(500).json({ error: error.message });
+    res.status(500).json({ 
+      success: false,
+      error: error.message 
+    });
   }
 });
 
+// Start server with security configurations
 const PORT = process.env.PORT || 3000;
-// Server başlatma kodu yukarıda (maxHeadersCount ile)
+const server = app.listen(PORT, () => {
+  console.log(`🚀 Ghost Chat İyzico Backend çalışıyor: ${PORT}`);
+  console.log(`📦 İyzico URI: ${process.env.IYZICO_URI || 'sandbox'}`);
+  console.log(`🔒 Security Middleware:`, {
+    authentication: admin.apps.length > 0,
+    rateLimiting: true,
+    helmet: true,
+    inputValidation: true
+  });
+});
+
+// Server security limits
+// Mitigates HTTP/2 attacks and resource exhaustion
+server.maxHeadersCount = 100;      // Max 100 HTTP headers (CVE-2026-56848)
+server.headersTimeout = 60000;     // 60s header timeout
+server.requestTimeout = 60000;     // 60s request timeout
+server.keepAliveTimeout = 65000;   // Keep-alive timeout (slightly higher than request)

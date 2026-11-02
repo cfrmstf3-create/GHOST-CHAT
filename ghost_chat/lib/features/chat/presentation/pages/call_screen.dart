@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/webrtc_e2ee_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/firestore_service.dart';
@@ -267,7 +268,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
 
     if (!await _prepareMedia()) return;
     try {
-      await _rtc.createPeer(callId: _callId, isCaller: true);
+      await _rtc.createPeer(callId: _callId, peerUid: widget.remoteUser.uid, isCaller: true);
       await _rtc.makeOffer();
     } catch (e) {
       debugPrint('Offer oluşturulamadı: $e');
@@ -288,7 +289,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     if (!withVideo && _rtc.isCameraEnabled) await _rtc.setCameraEnabled(false);
 
     try {
-      await _rtc.createPeer(callId: _callId, isCaller: false);
+      await _rtc.createPeer(callId: _callId, peerUid: widget.remoteUser.uid, isCaller: false);
     } catch (e) {
       debugPrint('Peer oluşturulamadı: $e');
       _hangUp(reason: 'Bağlantı başlatılamadı');
@@ -691,10 +692,19 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
             ),
           ] else
             const Spacer(),
-          _pill(icon: Icons.lock_rounded, label: 'Uçtan uca şifreli'),
+          _buildE2EEIndicator(),
         ],
       ),
     );
+  }
+
+  Widget _buildE2EEIndicator() {
+    final isActive = WebRTCE2EEService.instance.isE2EEActive(_callId);
+    final label = isActive ? 'Şifreli Arama' : 'Şifrelenmemiş';
+    final icon = isActive ? Icons.lock_rounded : Icons.lock_open_rounded;
+    final color = isActive ? Colors.white.withOpacity(0.85) : Colors.orange.withOpacity(0.85);
+    
+    return _pill(icon: icon, label: label, color: color);
   }
 
   Widget _buildCallerInfo() {
@@ -986,7 +996,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     );
   }
 
-  Widget _pill({required IconData icon, required String label}) {
+  Widget _pill({required IconData icon, required String label, Color? color}) {
+    final iconColor = color ?? Colors.white.withOpacity(0.85);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -997,9 +1008,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: Colors.white.withOpacity(0.85)),
+          Icon(icon, size: 13, color: iconColor),
           const SizedBox(width: 6),
-          Text(label, style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 12, fontWeight: FontWeight.w500)),
+          Text(label, style: TextStyle(color: iconColor, fontSize: 12, fontWeight: FontWeight.w500)),
         ],
       ),
     );

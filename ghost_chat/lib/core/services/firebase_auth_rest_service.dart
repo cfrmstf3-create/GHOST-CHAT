@@ -5,6 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
 import 'app_data_service.dart';
+import 'token_service.dart';
+import 'session_service.dart';
+import 'mfa_service.dart';
 
 class FirebaseAuthRestService {
   static const String _apiKey = 'AIzaSyCck-ZZg8qWRthly8gs4JSQbF9M8_AYkIQ';
@@ -221,6 +224,16 @@ class FirebaseAuthRestService {
         final postsCount =
             int.tryParse('${fields['postsCount']?['integerValue'] ?? 0}') ?? 0;
 
+        // Check MFA status
+        final mfaEnabled = fields['mfaEnabled']?['booleanValue'] ?? false;
+        if (mfaEnabled) {
+          // MFA verification would be handled in the UI layer
+          debugPrint('MFA is enabled for user $uid');
+        }
+
+        // Create session and tokens after successful authentication
+        await _createSessionAndTokens(uid);
+
         return GhostUserModel(
           uid: uid,
           username: username,
@@ -252,7 +265,25 @@ class FirebaseAuthRestService {
     );
 
     await _saveFirestoreUser(newUser);
+    await _createSessionAndTokens(uid);
     return newUser;
+  }
+
+  /// Creates session and tokens after successful authentication
+  static Future<void> _createSessionAndTokens(String uid) async {
+    try {
+      // Generate and store tokens
+      final accessToken = TokenService.instance.generateAccessToken(uid);
+      final refreshToken = TokenService.instance.generateRefreshToken();
+      await TokenService.instance.storeTokens(accessToken, refreshToken);
+
+      // Create session
+      final sessionId = await SessionService.instance.createSession(uid);
+      debugPrint('Session created: $sessionId');
+    } catch (e) {
+      debugPrint('Error creating session and tokens: $e');
+      // Non-critical error, continue with login
+    }
   }
 
   /// Firestore REST API ile kullanıcı dokümanını kaydeder/günceller.
@@ -384,5 +415,29 @@ class FirebaseAuthRestService {
       return 'Geçersiz e-posta formatı girdiniz.';
     }
     return 'Giriş yapılamadı: $code';
+  }
+
+  /// Checks if MFA is enabled for a user (called before completing login)
+  static Future<bool> isMfaEnabled(String uid) async {
+    try {
+      return await MfaService.instance.isMfaEnabled(uid);
+    } catch (e) {
+      debugPrint('Error checking MFA status: $e');
+      return false;
+    }
+  }
+
+  /// Revokes session on logout
+  static Future<void> revokeCurrentSession(String uid) async {
+    try {
+      final sessionId = SessionService.instance.currentSessionId;
+      if (sessionId != null) {
+        await SessionService.instance.revokeSession(uid, sessionId);
+      }
+      await TokenService.instance.clearTokens();
+      SessionService.instance.clearCurrentSession();
+    } catch (e) {
+      debugPrint('Error revoking session: $e');
+    }
   }
 }

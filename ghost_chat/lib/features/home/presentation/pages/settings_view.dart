@@ -9,6 +9,9 @@ import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../auth/presentation/pages/login_page.dart';
+import '../../../auth/presentation/pages/mfa_setup_page.dart';
+import '../../../auth/presentation/pages/sessions_page.dart';
+import '../../../auth/presentation/pages/biometric_setup_page.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../admin/presentation/pages/admin_panel_view.dart';
 import 'intro_view.dart';
@@ -839,6 +842,38 @@ class _SettingsViewState extends State<SettingsView> {
               title: 'Sunucu üyelerinden doğrudan mesaj',
               subtitle: 'Ortak sunuculardaki kişilerin sana özel mesaj atabilmesini sağlar.',
               value: true,
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Kimlik Doğrulama ve Güvenlik',
+          children: [
+            GhostListTile(
+              icon: Icons.security_rounded,
+              title: 'İki faktörlü doğrulama',
+              subtitle: 'TOTP kodu ile hesabını koru',
+              trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const MfaSetupPage()),
+              ),
+            ),
+            GhostListTile(
+              icon: Icons.devices_rounded,
+              title: 'Aktif oturumlar',
+              subtitle: 'Giriş yapılmış cihazları yönet',
+              trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SessionsPage()),
+              ),
+            ),
+            GhostListTile(
+              icon: Icons.fingerprint_rounded,
+              title: 'Biyometrik giriş',
+              subtitle: 'Parmak izi veya yüz tanıma ile giriş yap',
+              trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const BiometricSetupPage()),
+              ),
             ),
           ],
         ),
