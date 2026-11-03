@@ -857,6 +857,23 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
         _SettingsGroup(
+          title: 'Medya Koruması',
+          children: [
+            _SwitchRow(
+              title: 'Ekran görüntüsü koruması',
+              subtitle: 'Sohbet ekranında ekran görüntüsünü engelle (Android)',
+              value: data.screenshotProtectionEnabled,
+              onChanged: (val) => data.toggleScreenshotProtection(val),
+            ),
+            _SwitchRow(
+              title: 'Görsel filigranı',
+              subtitle: 'Gönderilen görsellere görünmez kullanıcı damgası ekle',
+              value: data.watermarkingEnabled,
+              onChanged: (val) => data.toggleWatermarking(val),
+            ),
+          ],
+        ),
+        _SettingsGroup(
           title: 'Kimlik Doğrulama ve Güvenlik',
           children: [
             GhostListTile(

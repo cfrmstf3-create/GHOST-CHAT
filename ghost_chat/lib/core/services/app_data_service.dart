@@ -631,12 +631,16 @@ class AppDataService extends ChangeNotifier {
   bool _desktopNotifications = true;
   bool _hasSeenIntro = false;
   bool _urlProtectionEnabled = true; // Kötü amaçlı bağlantı koruması
+  bool _screenshotProtectionEnabled = false; // Ekran görüntüsü koruması (Android FLAG_SECURE)
+  bool _watermarkingEnabled = false; // Görsel filigranı (LSB watermarking)
 
   String get selectedTheme => _selectedTheme;
   bool get stealthMode => _stealthMode;
   bool get desktopNotifications => _desktopNotifications;
   bool get hasSeenIntro => _hasSeenIntro;
   bool get urlProtectionEnabled => _urlProtectionEnabled;
+  bool get screenshotProtectionEnabled => _screenshotProtectionEnabled;
+  bool get watermarkingEnabled => _watermarkingEnabled;
 
   void setHasSeenIntro(bool val) {
     _hasSeenIntro = val;
@@ -797,6 +801,10 @@ class AppDataService extends ChangeNotifier {
       // URL koruma ayarı
       _urlProtectionEnabled = prefs.getBool('url_protection_enabled') ?? true;
 
+      // Media protection ayarları
+      _screenshotProtectionEnabled = prefs.getBool('screenshot_protection_enabled') ?? false;
+      _watermarkingEnabled = prefs.getBool('watermarking_enabled') ?? false;
+
       // Tema ve Tanıtım Durumu
       _selectedTheme = prefs.getString('selected_theme') ?? 'Neon Mor';
       AppColors.setTheme(_selectedTheme);
@@ -885,6 +893,8 @@ class AppDataService extends ChangeNotifier {
       await prefs.setStringList('custom_tags', _tags);
       await prefs.setBool('desktop_notifications', _desktopNotifications);
       await prefs.setBool('url_protection_enabled', _urlProtectionEnabled);
+      await prefs.setBool('screenshot_protection_enabled', _screenshotProtectionEnabled);
+      await prefs.setBool('watermarking_enabled', _watermarkingEnabled);
       await prefs.setString('selected_theme', _selectedTheme);
       await prefs.setBool('has_seen_intro', _hasSeenIntro);
     } catch (e) {
@@ -1545,6 +1555,18 @@ class AppDataService extends ChangeNotifier {
 
   void toggleUrlProtection(bool val) {
     _urlProtectionEnabled = val;
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void toggleScreenshotProtection(bool val) {
+    _screenshotProtectionEnabled = val;
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void toggleWatermarking(bool val) {
+    _watermarkingEnabled = val;
     _saveToStorage();
     notifyListeners();
   }

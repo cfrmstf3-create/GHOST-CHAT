@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:mime/mime.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
+import '../security/watermark_service.dart';
+import 'app_data_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class MediaService {
   static const String _storageBucket = 'ghost-chat-ae9f9.appspot.com';
@@ -101,16 +104,32 @@ class MediaService {
         throw Exception(validationError);
       }
 
-      final bytes = await file.readAsBytes();
+      // Watermarking: Eğer ayarları açıksa filigran gömülür
+      File fileToUpload = file;
+      if (AppDataService.instance.watermarkingEnabled) {
+        final currentUser = FirebaseAuth.instance.currentUser;
+        if (currentUser != null) {
+          final watermarkData = '${currentUser.uid}|${DateTime.now().millisecondsSinceEpoch}';
+          final watermarkedFile = await WatermarkService.instance.embedWatermark(file, watermarkData);
+          if (watermarkedFile != null) {
+            fileToUpload = watermarkedFile;
+            debugPrint('✅ Watermark embedded before upload');
+          } else {
+            debugPrint('⚠️ Watermark embedding failed, uploading original');
+          }
+        }
+      }
+
+      final bytes = await fileToUpload.readAsBytes();
 
       final fileName =
-          'media_${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last.split('\\').last}';
+          'media_${DateTime.now().millisecondsSinceEpoch}_${fileToUpload.path.split('/').last.split('\\').last}';
 
       // 1. Firebase Storage REST upload dene
       try {
         // MIME type'ı magic bytes ile tespit edilenden al
         final detectedMime = FileSecurity.detectImageMime(bytes);
-        final contentType = detectedMime ?? lookupMimeType(file.path) ?? 'application/octet-stream';
+        final contentType = detectedMime ?? lookupMimeType(fileToUpload.path) ?? 'application/octet-stream';
 
         final uri = Uri.parse(
           'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=uploads/$fileName',
@@ -129,6 +148,14 @@ class MediaService {
           final downloadToken = data['downloadTokens'] ?? '';
           final publicUrl =
               'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/uploads%2F$fileName?alt=media&token=$downloadToken';
+          
+          // Watermarked geçici dosyayı temizle
+          if (fileToUpload != file) {
+            try {
+              await fileToUpload.delete();
+            } catch (_) {}
+          }
+          
           return publicUrl;
         }
       } catch (uploadErr) {
@@ -137,7 +164,16 @@ class MediaService {
       }
 
       // 2. Fallback: Base64 Data URI
-      return await fileToBase64DataUri(file);
+      final result = await fileToBase64DataUri(fileToUpload);
+      
+      // Watermarked geçici dosyayı temizle
+      if (fileToUpload != file) {
+        try {
+          await fileToUpload.delete();
+        } catch (_) {}
+      }
+      
+      return result;
     } catch (e) {
       debugPrint('MediaService.processAndUploadImage hatası: $e');
       return null;

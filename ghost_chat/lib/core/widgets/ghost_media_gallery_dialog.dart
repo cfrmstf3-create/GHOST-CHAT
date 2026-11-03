@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import '../constants/app_colors.dart';
+import '../security/watermark_service.dart';
 
 /// Sohbette paylaşılan görseller için yakınlaştırılabilir (pinch-to-zoom),
 /// tam ekran önizleme penceresi.
@@ -41,6 +44,8 @@ class GhostMediaGalleryDialog extends StatefulWidget {
 class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
   final TransformationController _transformController = TransformationController();
   bool _zoomed = false;
+  bool _checkingWatermark = false;
+  WatermarkInfo? _watermarkInfo;
 
   @override
   void initState() {
@@ -62,6 +67,111 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
 
   void _resetZoom() {
     _transformController.value = Matrix4.identity();
+  }
+
+  Future<void> _checkWatermark() async {
+    if (_checkingWatermark) return;
+    
+    setState(() {
+      _checkingWatermark = true;
+      _watermarkInfo = null;
+    });
+
+    try {
+      File? fileToCheck;
+      
+      // Yerel dosya varsa onu kullan
+      if (widget.localFile != null && widget.localFile!.existsSync()) {
+        fileToCheck = widget.localFile;
+      } 
+      // URL varsa indir
+      else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
+        final response = await http.get(Uri.parse(widget.imageUrl!));
+        if (response.statusCode == 200) {
+          final tempDir = await getTemporaryDirectory();
+          final tempFile = File('${tempDir.path}/temp_watermark_check.png');
+          await tempFile.writeAsBytes(response.bodyBytes);
+          fileToCheck = tempFile;
+        }
+      }
+
+      if (fileToCheck != null && mounted) {
+        final info = await WatermarkService.instance.extractWatermark(fileToCheck);
+        if (mounted) {
+          setState(() {
+            _watermarkInfo = info;
+            _checkingWatermark = false;
+          });
+          _showWatermarkDialog(info);
+        }
+      } else {
+        if (mounted) {
+          setState(() => _checkingWatermark = false);
+          _showWatermarkDialog(null);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _checkingWatermark = false);
+        _showWatermarkDialog(null);
+      }
+    }
+  }
+
+  void _showWatermarkDialog(WatermarkInfo? info) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(
+          'Filigran Bilgisi',
+          style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
+        ),
+        content: info != null && info.isValid
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Bu görselde gömülü filigran tespit edildi:',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  ),
+                  const SizedBox(height: 16),
+                  _InfoRow(label: 'Kullanıcı ID', value: info.userId),
+                  const SizedBox(height: 8),
+                  _InfoRow(
+                    label: 'Gönderim zamanı',
+                    value: _formatTimestamp(info.timestamp),
+                  ),
+                ],
+              )
+            : Text(
+                'Bu görselde filigran tespit edilemedi.',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text('Tamam', style: TextStyle(color: AppColors.accent)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTimestamp(DateTime timestamp) {
+    final now = DateTime.now();
+    final diff = now.difference(timestamp);
+    
+    if (diff.inDays > 0) {
+      return '${timestamp.day}/${timestamp.month}/${timestamp.year} ${timestamp.hour}:${timestamp.minute.toString().padLeft(2, '0')}';
+    } else if (diff.inHours > 0) {
+      return '${diff.inHours} saat önce';
+    } else if (diff.inMinutes > 0) {
+      return '${diff.inMinutes} dakika önce';
+    } else {
+      return 'Az önce';
+    }
   }
 
   @override
@@ -143,6 +253,12 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
                             tooltip: 'Yakınlaştırmayı sıfırla',
                             onPressed: _resetZoom,
                           ),
+                        const SizedBox(width: 8),
+                        _ControlButton(
+                          icon: Icons.info_outline_rounded,
+                          tooltip: 'Filigran Bilgisi',
+                          onPressed: _checkWatermark,
+                        ),
                         const SizedBox(width: 8),
                         _ControlButton(
                           icon: Icons.close_rounded,
@@ -235,6 +351,42 @@ class _ImageMessage extends StatelessWidget {
         Icon(icon, size: 56, color: Colors.white38),
         const SizedBox(height: 12),
         Text(text, style: const TextStyle(color: Colors.white60, fontSize: 14)),
+      ],
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  
+  const _InfoRow({required this.label, required this.value});
+  
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 120,
+          child: Text(
+            '$label:',
+            style: TextStyle(
+              color: AppColors.textMuted,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 13,
+            ),
+          ),
+        ),
       ],
     );
   }

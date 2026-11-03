@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/security/input_sanitizer.dart';
+import '../../../../core/security/screenshot_service.dart';
 import '../../../../core/security/url_security_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
@@ -68,6 +69,11 @@ class _ChatPageState extends State<ChatPage> {
     _userStream = FirestoreService.getUserStream(widget.otherUser['uid'] ?? '');
     _messagesStream = FirestoreService.getChatMessagesStream(widget.otherUser['uid'] ?? '');
     
+    // Screenshot protection kontrolü
+    if (AppDataService.instance.screenshotProtectionEnabled) {
+      ScreenshotService.instance.enableScreenshotProtection();
+    }
+    
     // Bildirimden gelince mesaj listesi en alta kaydır (görünür scroll olmadan)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
@@ -78,6 +84,10 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    // Screenshot protection'ı devre dışı bırak
+    if (AppDataService.instance.screenshotProtectionEnabled) {
+      ScreenshotService.instance.disableScreenshotProtection();
+    }
     _messageController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/screenshot_service.dart';
 import '../../../../core/security/url_security_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
@@ -42,6 +43,11 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    
+    // Screenshot protection kontrolü
+    if (AppDataService.instance.screenshotProtectionEnabled) {
+      ScreenshotService.instance.enableScreenshotProtection();
+    }
   }
 
   /// Liste ters (reverse) çalışır: ofset 0 = en alt, maxScrollExtent = en üst.
@@ -69,6 +75,10 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   @override
   void dispose() {
+    // Screenshot protection'ı devre dışı bırak
+    if (AppDataService.instance.screenshotProtectionEnabled) {
+      ScreenshotService.instance.disableScreenshotProtection();
+    }
     // Açık sohbetin taslağını kaybetme.
     if (_selectedUserUid != null && _messageController.text.trim().isNotEmpty) {
       OfflineSyncService.instance.saveDraft(_selectedUserUid!, _messageController.text);
