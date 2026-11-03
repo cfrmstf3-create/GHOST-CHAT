@@ -3,14 +3,17 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/url_security_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../../core/widgets/url_warning_dialog.dart';
 import 'call_screen.dart';
 import 'chat_page.dart';
 

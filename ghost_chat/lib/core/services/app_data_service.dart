@@ -630,11 +630,13 @@ class AppDataService extends ChangeNotifier {
   bool _stealthMode = false;
   bool _desktopNotifications = true;
   bool _hasSeenIntro = false;
+  bool _urlProtectionEnabled = true; // Kötü amaçlı bağlantı koruması
 
   String get selectedTheme => _selectedTheme;
   bool get stealthMode => _stealthMode;
   bool get desktopNotifications => _desktopNotifications;
   bool get hasSeenIntro => _hasSeenIntro;
+  bool get urlProtectionEnabled => _urlProtectionEnabled;
 
   void setHasSeenIntro(bool val) {
     _hasSeenIntro = val;
@@ -792,6 +794,9 @@ class AppDataService extends ChangeNotifier {
       // Masaüstü bildirim ayarı
       _desktopNotifications = prefs.getBool('desktop_notifications') ?? true;
 
+      // URL koruma ayarı
+      _urlProtectionEnabled = prefs.getBool('url_protection_enabled') ?? true;
+
       // Tema ve Tanıtım Durumu
       _selectedTheme = prefs.getString('selected_theme') ?? 'Neon Mor';
       AppColors.setTheme(_selectedTheme);
@@ -879,6 +884,7 @@ class AppDataService extends ChangeNotifier {
       await prefs.setStringList('follower_uids', _followerUids.toList());
       await prefs.setStringList('custom_tags', _tags);
       await prefs.setBool('desktop_notifications', _desktopNotifications);
+      await prefs.setBool('url_protection_enabled', _urlProtectionEnabled);
       await prefs.setString('selected_theme', _selectedTheme);
       await prefs.setBool('has_seen_intro', _hasSeenIntro);
     } catch (e) {
@@ -1534,6 +1540,12 @@ class AppDataService extends ChangeNotifier {
 
   void toggleNotifications(bool val) {
     _desktopNotifications = val;
+    notifyListeners();
+  }
+
+  void toggleUrlProtection(bool val) {
+    _urlProtectionEnabled = val;
+    _saveToStorage();
     notifyListeners();
   }
 

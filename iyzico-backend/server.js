@@ -412,6 +412,116 @@ app.post('/check-supporter', authMiddleware, generalLimiter, async (req, res) =>
   }
 });
 
+// URL güvenlik kontrolü (Google Safe Browsing API)
+// Public endpoint with general rate limiting
+app.get('/api/check-url', generalLimiter, async (req, res) => {
+  try {
+    const { url } = req.query;
+
+    if (!url) {
+      return res.status(400).json({ 
+        safe: false,
+        error: 'URL parametresi eksik' 
+      });
+    }
+
+    // URL formatı kontrolü
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch (e) {
+      return res.status(400).json({ 
+        safe: false,
+        error: 'Geçersiz URL formatı' 
+      });
+    }
+
+    // Sadece http/https destekle
+    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
+      return res.status(400).json({ 
+        safe: false,
+        error: 'Desteklenmeyen URL protokolü' 
+      });
+    }
+
+    // Google Safe Browsing API key kontrolü
+    const safeBrowsingApiKey = process.env.GOOGLE_SAFE_BROWSING_API_KEY;
+    if (!safeBrowsingApiKey) {
+      return res.json({ 
+        safe: true,
+        message: 'Safe Browsing API yapılandırılmamış, yerel kontrole geri dön',
+        threatTypes: []
+      });
+    }
+
+    // Google Safe Browsing API'ye istek
+    const apiUrl = `https://safebrowsing.googleapis.com/v4/threatMatches:find?key=${safeBrowsingApiKey}`;
+    const requestBody = {
+      client: {
+        clientId: 'ghost-chat-backend',
+        clientVersion: '1.0.0'
+      },
+      threatInfo: {
+        threatTypes: [
+          'MALWARE',
+          'SOCIAL_ENGINEERING',
+          'UNWANTED_SOFTWARE',
+          'POTENTIALLY_HARMFUL_APPLICATION'
+        ],
+        platformTypes: ['ANY_PLATFORM'],
+        threatEntryTypes: ['URL'],
+        threatEntries: [
+          { url: url }
+        ]
+      }
+    };
+
+    const fetch = (await import('node-fetch')).default;
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requestBody),
+      timeout: 5000
+    });
+
+    if (!response.ok) {
+      console.error('Safe Browsing API hatası:', response.status);
+      return res.json({ 
+        safe: true,
+        message: 'API kontrolü başarısız, yerel kontrole geri dön',
+        threatTypes: []
+      });
+    }
+
+    const data = await response.json();
+
+    // Tehdit var mı kontrol et
+    if (data.matches && data.matches.length > 0) {
+      const threatTypes = data.matches.map(m => m.threatType);
+      return res.json({
+        safe: false,
+        threatTypes: threatTypes,
+        message: 'URL tehlikeli olarak işaretlenmiş'
+      });
+    }
+
+    // Tehdit bulunamadı
+    res.json({
+      safe: true,
+      threatTypes: [],
+      message: 'URL güvenli görünüyor'
+    });
+
+  } catch (error) {
+    console.error('❌ URL kontrol hatası:', error);
+    res.status(500).json({ 
+      safe: true, // Hata durumunda güvenli kabul et (fail-safe)
+      error: error.message,
+      message: 'Kontrol başarısız, yerel kontrole geri dön' 
+    });
+  }
+});
+
 // Secure file upload endpoint
 // Security layers:
 // 1. authMiddleware - Requires valid Firebase token

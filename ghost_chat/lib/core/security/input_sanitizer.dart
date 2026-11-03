@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:mime/mime.dart';
+import 'url_security_service.dart';
 
 /// Kullanıcı girdilerini temizleme ve dosya güvenliği yardımcıları.
 class InputSanitizer {
@@ -39,6 +40,7 @@ class InputSanitizer {
 
   /// `javascript:`, `file:`, `data:`, `vbscript:`, özel URI şemaları
   /// (ör. `ms-msdt:`, `steam://`) engellenir.
+  /// Ayrıca yerel blacklist kontrolü yapılır.
   static Uri? safeLink(String? href) {
     if (href == null) return null;
     final trimmed = href.trim().replaceAll(_controlChars, '').replaceAll(_bidi, '');
@@ -48,6 +50,12 @@ class InputSanitizer {
     if ((uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isEmpty) {
       return null;
     }
+    
+    // Yerel blacklist kontrolü (senkron)
+    if (UrlSecurityService.isBlacklisted(uri)) {
+      return null;
+    }
+    
     return uri;
   }
 }

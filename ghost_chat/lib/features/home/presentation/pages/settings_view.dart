@@ -846,6 +846,17 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
         _SettingsGroup(
+          title: 'Bağlantı Güvenliği',
+          children: [
+            _SwitchRow(
+              title: 'Kötü amaçlı bağlantı koruması',
+              subtitle: 'Sohbetteki bağlantıları tara ve güvenli olmayan URL\'ler için uyar',
+              value: data.urlProtectionEnabled,
+              onChanged: (val) => data.toggleUrlProtection(val),
+            ),
+          ],
+        ),
+        _SettingsGroup(
           title: 'Kimlik Doğrulama ve Güvenlik',
           children: [
             GhostListTile(

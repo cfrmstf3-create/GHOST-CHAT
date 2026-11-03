@@ -8,9 +8,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/security/input_sanitizer.dart';
+import '../../../../core/security/url_security_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
@@ -19,6 +21,7 @@ import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_media_gallery_dialog.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../../core/widgets/url_warning_dialog.dart';
 import 'call_screen.dart';
 
 // =====================================================================
@@ -797,13 +800,69 @@ class ChatMessageBubble extends StatelessWidget {
     this.onLongPress,
   });
 
-  void _onLink(BuildContext context, String? href) {
+  void _onLink(BuildContext context, String? href) async {
     final safe = InputSanitizer.safeLink(href);
     if (safe == null) {
       showGhostToast(context, 'Güvenlik: Şüpheli veya zararlı bağlantı engellendi.', type: GhostToastType.error);
+      return;
+    }
+
+    final url = safe.toString();
+
+    // URL koruma ayarı kontrol et
+    final data = AppDataService.instance;
+    if (!data.urlProtectionEnabled) {
+      // Koruma kapalı, direkt aç
+      await _launchUrl(context, url);
+      return;
+    }
+
+    // URL güvenlik kontrolü
+    final safetyResult = await UrlSecurityService.checkUrlSafety(url);
+
+    if (safetyResult.requiresWarning) {
+      // Uyarı dialog'u göster
+      final shouldOpen = await UrlWarningDialog.show(
+        context,
+        url: url,
+        safetyResult: safetyResult,
+      );
+
+      if (shouldOpen == true) {
+        // Kullanıcı "Yine de Aç" dedi, oturum whitelist'ine ekle
+        UrlSecurityService.addToSessionWhitelist(url);
+        await _launchUrl(context, url);
+      }
+    } else if (safetyResult.isSafe) {
+      // Güvenli, direkt aç
+      await _launchUrl(context, url);
     } else {
-      Clipboard.setData(ClipboardData(text: safe.toString()));
-      showGhostToast(context, 'Bağlantı panoya kopyalandı');
+      // Hata durumu
+      showGhostToast(
+        context,
+        safetyResult.message ?? 'Bağlantı güvenlik kontrolü başarısız.',
+        type: GhostToastType.error,
+      );
+    }
+  }
+
+  Future<void> _launchUrl(BuildContext context, String url) async {
+    try {
+      final uri = Uri.parse(url);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        // Fallback: panoya kopyala
+        await Clipboard.setData(ClipboardData(text: url));
+        if (context.mounted) {
+          showGhostToast(context, 'Bağlantı açılamadı, panoya kopyalandı.');
+        }
+      }
+    } catch (e) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (context.mounted) {
+        showGhostToast(context, 'Bağlantı açılamadı, panoya kopyalandı.');
+      }
     }
   }
 
