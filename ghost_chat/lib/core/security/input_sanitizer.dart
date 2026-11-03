@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:mime/mime.dart';
 
 /// Kullanıcı girdilerini temizleme ve dosya güvenliği yardımcıları.
 class InputSanitizer {
@@ -56,9 +57,19 @@ class FileSecurity {
   FileSecurity._();
 
   static const int maxImageBytes = 8 * 1024 * 1024; // 8 MB
+  static const int maxVideoBytes = 50 * 1024 * 1024; // 50 MB
+  static const int maxDocumentBytes = 10 * 1024 * 1024; // 10 MB
 
   static const Set<String> allowedImageExtensions = {
     'png', 'jpg', 'jpeg', 'gif', 'webp',
+  };
+
+  static const Set<String> allowedVideoExtensions = {
+    'mp4', 'mkv', 'mov', 'webm', 'avi',
+  };
+
+  static const Set<String> allowedDocumentExtensions = {
+    'pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'ppt', 'pptx',
   };
 
   /// Açılmadan önce uyarı gösterilmesi gereken çalıştırılabilir uzantılar.
@@ -119,6 +130,83 @@ class FileSecurity {
       await raf.close();
     }
     return null;
+  }
+
+  /// Kapsamlı dosya doğrulama: uzantı, MIME type, magic bytes ve boyut kontrolü.
+  /// Resimler, videolar ve dokümanlar için çalışır.
+  /// Hata varsa açıklama döner, yoksa null.
+  static Future<String?> validateFileUpload(File file) async {
+    final ext = extensionOf(file.path);
+    final size = await file.length();
+
+    // Tehlikeli uzantıları reddet
+    if (dangerousExtensions.contains(ext)) {
+      return 'Çalıştırılabilir dosyalar yüklenemez (.$ext).';
+    }
+
+    // Dosya tipini belirle ve ilgili kontrolleri uygula
+    if (allowedImageExtensions.contains(ext)) {
+      // Görsel doğrulama
+      if (size > maxImageBytes) {
+        return 'Görsel çok büyük (${(size / 1048576).toStringAsFixed(1)} MB). '
+            'Sınır: 8 MB.';
+      }
+
+      // Magic bytes kontrolü
+      final raf = await file.open();
+      try {
+        final header = await raf.read(16);
+        final detectedMime = detectImageMime(header);
+        if (detectedMime == null) {
+          return 'Dosya içeriği bir görsel değil (uzantı sahte olabilir).';
+        }
+
+        // MIME type ve uzantı uyumu kontrolü
+        final expectedMime = lookupMimeType(file.path);
+        if (expectedMime != null && !_mimeMatches(detectedMime, expectedMime)) {
+          return 'Dosya uzantısı ve içeriği uyuşmuyor.';
+        }
+      } finally {
+        await raf.close();
+      }
+      return null;
+    } else if (allowedVideoExtensions.contains(ext)) {
+      // Video doğrulama
+      if (size > maxVideoBytes) {
+        return 'Video çok büyük (${(size / 1048576).toStringAsFixed(1)} MB). '
+            'Sınır: 50 MB.';
+      }
+
+      // MIME type kontrolü (video için magic bytes karmaşık, MIME yeterli)
+      final mimeType = lookupMimeType(file.path);
+      if (mimeType == null || !mimeType.startsWith('video/')) {
+        return 'Dosya geçerli bir video formatında değil.';
+      }
+      return null;
+    } else if (allowedDocumentExtensions.contains(ext)) {
+      // Doküman doğrulama
+      if (size > maxDocumentBytes) {
+        return 'Doküman çok büyük (${(size / 1048576).toStringAsFixed(1)} MB). '
+            'Sınır: 10 MB.';
+      }
+
+      // MIME type kontrolü
+      final mimeType = lookupMimeType(file.path);
+      if (mimeType == null) {
+        return 'Doküman formatı belirlenemedi.';
+      }
+      return null;
+    } else {
+      return 'Desteklenmeyen dosya türü (.$ext).';
+    }
+  }
+
+  /// MIME type'ların eşleşip eşleşmediğini kontrol eder (image/jpeg == image/jpg gibi).
+  static bool _mimeMatches(String detected, String expected) {
+    // Normalize MIME types
+    final detectedNorm = detected.toLowerCase().replaceAll('image/jpg', 'image/jpeg');
+    final expectedNorm = expected.toLowerCase().replaceAll('image/jpg', 'image/jpeg');
+    return detectedNorm == expectedNorm;
   }
 }
 

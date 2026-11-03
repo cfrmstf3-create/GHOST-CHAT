@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:mime/mime.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
 
@@ -94,8 +95,8 @@ class MediaService {
   /// Resmi önce Firebase Storage REST'e yüklemeyi dener; başarısız olursa optimize Base64 Data URI olarak döner.
   static Future<String?> processAndUploadImage(File file) async {
     try {
-      // Güvenlik: Magic-byte ve uzantı doğrulaması
-      final validationError = await FileSecurity.validateImageUpload(file);
+      // Güvenlik: Kapsamlı dosya doğrulama (uzantı, MIME, magic bytes, boyut)
+      final validationError = await FileSecurity.validateFileUpload(file);
       if (validationError != null) {
         throw Exception(validationError);
       }
@@ -107,12 +108,9 @@ class MediaService {
 
       // 1. Firebase Storage REST upload dene
       try {
-        final ext = file.path.split('.').last.toLowerCase();
-        final contentType = ext == 'png'
-            ? 'image/png'
-            : ext == 'gif'
-                ? 'image/gif'
-                : 'image/jpeg';
+        // MIME type'ı magic bytes ile tespit edilenden al
+        final detectedMime = FileSecurity.detectImageMime(bytes);
+        final contentType = detectedMime ?? lookupMimeType(file.path) ?? 'application/octet-stream';
 
         final uri = Uri.parse(
           'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=uploads/$fileName',

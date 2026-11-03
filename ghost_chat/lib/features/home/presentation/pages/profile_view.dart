@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/media_service.dart';
+import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../auth/presentation/pages/login_page.dart';
@@ -664,7 +666,35 @@ class ProfileView extends StatelessWidget {
                         final file = await MediaService.pickImage();
                         if (file == null) return;
                         setDialogState(() => uploading = true);
-                        final url = await MediaService.processAndUploadImage(file);
+                        
+                        // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
+                        String? url;
+                        try {
+                          url = await MediaSecurityService.uploadSecure(file);
+                        } on _BackendUnavailableException catch (e) {
+                          // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
+                          debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
+                          if (ctx.mounted) {
+                            showGhostToast(
+                              ctx,
+                              '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
+                              type: GhostToastType.warning,
+                            );
+                          }
+                          url = await MediaService.processAndUploadImage(file);
+                        } catch (e) {
+                          // Virüs, rate limit, auth hataları - fallback yapma
+                          if (ctx.mounted) {
+                            setDialogState(() => uploading = false);
+                            showGhostToast(
+                              ctx,
+                              '❌ Yükleme hatası: $e',
+                              type: GhostToastType.error,
+                            );
+                          }
+                          return; // Profil güncellemesini yapma
+                        }
+                        
                         if (ctx.mounted) setDialogState(() => uploading = false);
                         if (url != null) {
                           data.updateProfile(profileImageUrl: url);

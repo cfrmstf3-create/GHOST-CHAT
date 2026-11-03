@@ -73,6 +73,7 @@ dependencies:
   local_auth_darwin: ^1.4.1
   device_info_plus: ^11.1.1
   package_info_plus: ^8.1.2
+  mime: ^1.0.6
 
 dev_dependencies:
   flutter_test:

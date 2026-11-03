@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
+import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
@@ -80,7 +82,34 @@ class _FeedViewState extends State<FeedView> {
     String? uploadedUrl;
     if (_selectedImage != null) {
       setState(() => _isUploadingImage = true);
-      uploadedUrl = await MediaService.processAndUploadImage(_selectedImage!);
+      
+      // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
+      try {
+        uploadedUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
+      } on _BackendUnavailableException catch (e) {
+        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
+        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
+        if (mounted) {
+          showGhostToast(
+            context,
+            '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
+            type: GhostToastType.warning,
+          );
+        }
+        uploadedUrl = await MediaService.processAndUploadImage(_selectedImage!);
+      } catch (e) {
+        // Virüs, rate limit, auth hataları - fallback yapma
+        if (mounted) {
+          setState(() => _isUploadingImage = false);
+          showGhostToast(
+            context,
+            '❌ Yükleme hatası: $e',
+            type: GhostToastType.error,
+          );
+        }
+        return; // Post'u gönderme
+      }
+      
       if (mounted) setState(() => _isUploadingImage = false);
     }
 

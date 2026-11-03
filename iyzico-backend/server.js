@@ -8,6 +8,8 @@ require('dotenv').config();
 
 // Import security middleware
 const authMiddleware = require('./middleware/authMiddleware');
+const uploadMiddleware = require('./middleware/uploadMiddleware');
+const scanMiddleware = require('./middleware/scanMiddleware');
 const { 
   authLimiter, 
   paymentLimiter, 
@@ -406,6 +408,74 @@ app.post('/check-supporter', authMiddleware, generalLimiter, async (req, res) =>
     res.status(500).json({ 
       success: false,
       error: error.message 
+    });
+  }
+});
+
+// Secure file upload endpoint
+// Security layers:
+// 1. authMiddleware - Requires valid Firebase token
+// 2. uploadMiddleware - Rate limiting (10/hour) + multer (10MB limit, file filtering)
+// 3. scanMiddleware - ClamAV virus scanning + filename sanitization + EXIF stripping
+app.post('/api/upload', authMiddleware, uploadMiddleware, scanMiddleware, async (req, res) => {
+  try {
+    const file = req.file;
+    
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        error: 'Dosya yüklenmedi',
+      });
+    }
+
+    console.log(`📤 Uploading to Firebase Storage: ${file.sanitizedFilename}`);
+
+    // Upload to Firebase Storage using Admin SDK
+    if (admin.apps.length === 0) {
+      return res.status(500).json({
+        success: false,
+        error: 'Firebase bağlantısı yok',
+      });
+    }
+
+    const bucket = admin.storage().bucket();
+    const fileName = `uploads/${Date.now()}_${file.sanitizedFilename}`;
+    const fileRef = bucket.file(fileName);
+
+    // Upload file buffer
+    await fileRef.save(file.buffer, {
+      metadata: {
+        contentType: file.mimetype,
+        metadata: {
+          uploadedBy: req.user.uid,
+          originalName: file.sanitizedFilename,
+          uploadedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    // Make file publicly accessible
+    await fileRef.makePublic();
+
+    // Get public URL
+    const publicUrl = `https://storage.googleapis.com/${bucket.name}/${fileName}`;
+
+    console.log(`✅ File uploaded successfully: ${publicUrl}`);
+
+    res.json({
+      success: true,
+      downloadUrl: publicUrl,
+      fileName: file.sanitizedFilename,
+      size: file.size,
+      mimeType: file.mimetype,
+    });
+
+  } catch (error) {
+    console.error('❌ Upload endpoint error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Dosya yükleme hatası',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined,
     });
   }
 });

@@ -15,6 +15,7 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
+import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_media_gallery_dialog.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
@@ -98,7 +99,37 @@ class _ChatPageState extends State<ChatPage> {
     String? imageUrl;
     if (_selectedImage != null) {
       setState(() => _isUploading = true);
-      imageUrl = await MediaService.processAndUploadImage(_selectedImage!);
+      
+      // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
+      try {
+        imageUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
+      } on _BackendUnavailableException catch (e) {
+        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
+        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor'),
+              duration: Duration(seconds: 3),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        imageUrl = await MediaService.processAndUploadImage(_selectedImage!);
+      } catch (e) {
+        // Virüs, rate limit, auth hataları - fallback yapma
+        if (mounted) {
+          setState(() => _isUploading = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('❌ Yükleme hatası: $e'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return; // Mesajı gönderme
+      }
+      
       if (mounted) setState(() => _isUploading = false);
     }
 

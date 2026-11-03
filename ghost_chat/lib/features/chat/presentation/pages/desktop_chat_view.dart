@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,6 +8,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
 import '../../../../core/services/media_service.dart';
+import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'call_screen.dart';
@@ -175,7 +177,34 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     String? imageUrl;
     if (_selectedChatImage != null) {
       setState(() => _isUploadingMedia = true);
-      imageUrl = await MediaService.processAndUploadImage(_selectedChatImage!);
+      
+      // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
+      try {
+        imageUrl = await MediaSecurityService.uploadSecure(_selectedChatImage!);
+      } on _BackendUnavailableException catch (e) {
+        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
+        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
+        if (mounted) {
+          showGhostToast(
+            context,
+            '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
+            type: GhostToastType.warning,
+          );
+        }
+        imageUrl = await MediaService.processAndUploadImage(_selectedChatImage!);
+      } catch (e) {
+        // Virüs, rate limit, auth hataları - fallback yapma
+        if (mounted) {
+          setState(() => _isUploadingMedia = false);
+          showGhostToast(
+            context,
+            '❌ Yükleme hatası: $e',
+            type: GhostToastType.error,
+          );
+        }
+        return; // Mesajı gönderme
+      }
+      
       if (mounted) setState(() => _isUploadingMedia = false);
     }
 
