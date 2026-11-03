@@ -70,7 +70,7 @@ class MediaSecurityService {
       final streamedResponse = await request.send().timeout(
         const Duration(seconds: 30),
         onTimeout: () {
-          throw _BackendUnavailableException('Timeout');
+          throw BackendUnavailableException('Timeout');
         },
       );
 
@@ -84,7 +84,7 @@ class MediaSecurityService {
           debugPrint('✅ Dosya güvenli yükleme ile başarılı: $downloadUrl');
           return downloadUrl;
         } else {
-          throw _BackendUnavailableException(data['error'] ?? 'Backend error');
+          throw BackendUnavailableException(data['error'] ?? 'Backend error');
         }
       } else if (response.statusCode == 422) {
         // Virüs tespit edildi - FALLBACK YAPMA!
@@ -100,12 +100,12 @@ class MediaSecurityService {
         throw Exception('Oturum süresi doldu. Lütfen yeniden giriş yapın.');
       } else if (response.statusCode >= 500) {
         // Server hatası - fallback yapılabilir
-        throw _BackendUnavailableException('Server error ${response.statusCode}');
+        throw BackendUnavailableException('Server error ${response.statusCode}');
       } else {
         // Diğer hatalar - fallback yapılabilir
-        throw _BackendUnavailableException('Backend error ${response.statusCode}');
+        throw BackendUnavailableException('Backend error ${response.statusCode}');
       }
-    } on _BackendUnavailableException catch (e) {
+    } on BackendUnavailableException catch (e) {
       debugPrint('⚠️  Backend kullanılamıyor: ${e.message}');
       rethrow; // Caller fallback yapacak
     } catch (e) {
@@ -120,15 +120,15 @@ class MediaSecurityService {
       }
       // Network hataları vs. - fallback yapılabilir
       debugPrint('⚠️  Backend bağlantı hatası: $e');
-      throw _BackendUnavailableException(e.toString());
+      throw BackendUnavailableException(e.toString());
     }
   }
 }
 
 /// Backend kullanılamaz durumu (fallback yapılabilir)
-class _BackendUnavailableException implements Exception {
+class BackendUnavailableException implements Exception {
   final String message;
-  _BackendUnavailableException(this.message);
+  BackendUnavailableException(this.message);
   
   @override
   String toString() => 'BackendUnavailable: $message';

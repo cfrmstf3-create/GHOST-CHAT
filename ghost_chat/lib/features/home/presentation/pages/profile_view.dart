@@ -671,7 +671,7 @@ class ProfileView extends StatelessWidget {
                         String? url;
                         try {
                           url = await MediaSecurityService.uploadSecure(file);
-                        } on _BackendUnavailableException catch (e) {
+                        } on BackendUnavailableException catch (e) {
                           // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
                           debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
                           if (ctx.mounted) {

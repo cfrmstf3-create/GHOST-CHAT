@@ -86,7 +86,7 @@ class _FeedViewState extends State<FeedView> {
       // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
       try {
         uploadedUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
-      } on _BackendUnavailableException catch (e) {
+      } on BackendUnavailableException catch (e) {
         // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
         debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
         if (mounted) {

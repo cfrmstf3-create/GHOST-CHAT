@@ -116,7 +116,7 @@ class _ChatPageState extends State<ChatPage> {
       // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
       try {
         imageUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
-      } on _BackendUnavailableException catch (e) {
+      } on BackendUnavailableException catch (e) {
         // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
         debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
         if (mounted) {
