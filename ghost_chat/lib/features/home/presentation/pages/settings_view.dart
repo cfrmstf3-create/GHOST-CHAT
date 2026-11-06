@@ -212,6 +212,63 @@ class _SettingsViewState extends State<SettingsView> {
     _localTick.value++;
   }
 
+  /// Build sidebar items for desktop layout.
+  List<Widget> _buildDesktopSidebarItems(GhostUserModel user) {
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+        child: Text(
+          'Ayarlar',
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.3,
+          ),
+        ),
+      ),
+      GhostListTile(
+        dense: true,
+        leading: GhostAvatar(
+          imageUrl: user.profileImageUrl,
+          name: user.fullName,
+          size: 34,
+        ),
+        title: user.fullName.isNotEmpty ? user.fullName : 'Kullanıcı',
+        subtitle: '@${user.username}',
+        onTap: () => _openSection(1),
+      ),
+      for (final group in _settingsGroups) ...[
+        GhostSectionHeader(
+          title: group.title,
+          padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
+        ),
+        for (final s in group.sections)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: GhostListTile(
+              dense: true,
+              icon: s.icon,
+              title: s.title,
+              selected: _selectedTab == s.id,
+              iconColor: _selectedTab == s.id ? AppColors.accent : null,
+              onTap: () => _openSection(s.id),
+            ),
+          ),
+      ],
+      const SizedBox(height: 12),
+      Divider(color: AppColors.border, height: 1),
+      const SizedBox(height: 8),
+      GhostListTile(
+        dense: true,
+        icon: Icons.logout_rounded,
+        title: 'Çıkış Yap',
+        destructive: true,
+        onTap: _confirmLogout,
+      ),
+    ];
+  }
+
   Future<void> _saveProfile() async {
     final fullName = _fullNameCtrl.text.trim();
     final username = _usernameCtrl.text.trim();
@@ -344,6 +401,7 @@ class _SettingsViewState extends State<SettingsView> {
   // ──────────────────────────── GENİŞ EKRAN ────────────────────────────────
   Widget _buildDesktopLayout(AppDataService data, GhostUserModel user) {
     final canPop = Navigator.of(context).canPop();
+    final desktopItems = _buildDesktopSidebarItems(user);
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Row(
@@ -357,61 +415,12 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             child: SafeArea(
               right: false,
-              child: ListView(
+              child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 20, 12, 20),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-                    child: Text(
-                      'Ayarlar',
-                      style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                  ),
-                  GhostListTile(
-                    dense: true,
-                    leading: GhostAvatar(
-                      imageUrl: user.profileImageUrl,
-                      name: user.fullName,
-                      size: 34,
-                    ),
-                    title: user.fullName.isNotEmpty ? user.fullName : 'Kullanıcı',
-                    subtitle: '@${user.username}',
-                    onTap: () => _openSection(1),
-                  ),
-                  for (final group in _settingsGroups) ...[
-                    GhostSectionHeader(
-                      title: group.title,
-                      padding: const EdgeInsets.fromLTRB(12, 18, 12, 6),
-                    ),
-                    for (final s in group.sections)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: GhostListTile(
-                          dense: true,
-                          icon: s.icon,
-                          title: s.title,
-                          selected: _selectedTab == s.id,
-                          iconColor: _selectedTab == s.id ? AppColors.accent : null,
-                          onTap: () => _openSection(s.id),
-                        ),
-                      ),
-                  ],
-                  const SizedBox(height: 12),
-                  Divider(color: AppColors.border, height: 1),
-                  const SizedBox(height: 8),
-                  GhostListTile(
-                    dense: true,
-                    icon: Icons.logout_rounded,
-                    title: 'Çıkış Yap',
-                    destructive: true,
-                    onTap: _confirmLogout,
-                  ),
-                ],
+                itemCount: desktopItems.length,
+                itemBuilder: (context, index) {
+                  return desktopItems[index];
+                },
               ),
             ),
           ),
@@ -448,88 +457,97 @@ class _SettingsViewState extends State<SettingsView> {
 
   // ──────────────────────────── MOBİL ──────────────────────────────────────
   Widget _buildMobileLayout(AppDataService data, GhostUserModel user) {
+    final mobileItems = _buildMobileSidebarItems(data, user);
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: ListView(
+        child: ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
-          children: [
-            const GhostPageHeader(
-              title: 'Ayarlar',
-              padding: EdgeInsets.fromLTRB(4, 16, 4, 12),
-            ),
-            GhostCard(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              onTap: () => _openSection(0),
-              child: Row(
-                children: [
-                  GhostAvatar(
-                    imageUrl: user.profileImageUrl,
-                    name: user.fullName,
-                    size: 52,
-                    isOnline: !data.stealthMode,
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          user.fullName.isNotEmpty ? user.fullName : 'Kullanıcı',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '@${user.username}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                ],
-              ),
-            ),
-            for (final group in _settingsGroups) ...[
-              GhostSectionHeader(title: group.title),
-              GhostCard(
-                padding: const EdgeInsets.all(AppSpacing.xs),
-                child: Column(
-                  children: [
-                    for (final s in group.sections)
-                      GhostListTile(
-                        icon: s.icon,
-                        title: s.title,
-                        subtitle: s.subtitle,
-                        trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                        onTap: () => _openSection(s.id),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-            const SizedBox(height: AppSpacing.xl),
-            GhostCard(
-              padding: const EdgeInsets.all(AppSpacing.xs),
-              child: GhostListTile(
-                icon: Icons.logout_rounded,
-                title: 'Çıkış Yap',
-                destructive: true,
-                onTap: _confirmLogout,
-              ),
-            ),
-          ],
+          itemCount: mobileItems.length,
+          itemBuilder: (context, index) {
+            return mobileItems[index];
+          },
         ),
       ),
     );
+  }
+
+  /// Build sidebar items for mobile layout.
+  List<Widget> _buildMobileSidebarItems(AppDataService data, GhostUserModel user) {
+    return [
+      const GhostPageHeader(
+        title: 'Ayarlar',
+        padding: EdgeInsets.fromLTRB(4, 16, 4, 12),
+      ),
+      GhostCard(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        onTap: () => _openSection(0),
+        child: Row(
+          children: [
+            GhostAvatar(
+              imageUrl: user.profileImageUrl,
+              name: user.fullName,
+              size: 52,
+              isOnline: !data.stealthMode,
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    user.fullName.isNotEmpty ? user.fullName : 'Kullanıcı',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '@${user.username}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+          ],
+        ),
+      ),
+      for (final group in _settingsGroups) ...[
+        GhostSectionHeader(title: group.title),
+        GhostCard(
+          padding: const EdgeInsets.all(AppSpacing.xs),
+          child: Column(
+            children: [
+              for (final s in group.sections)
+                GhostListTile(
+                  icon: s.icon,
+                  title: s.title,
+                  subtitle: s.subtitle,
+                  trailing: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  onTap: () => _openSection(s.id),
+                ),
+            ],
+          ),
+        ),
+      ],
+      const SizedBox(height: AppSpacing.xl),
+      GhostCard(
+        padding: const EdgeInsets.all(AppSpacing.xs),
+        child: GhostListTile(
+          icon: Icons.logout_rounded,
+          title: 'Çıkış Yap',
+          destructive: true,
+          onTap: _confirmLogout,
+        ),
+      ),
+    ];
   }
 
   // ──────────────────────────── BÖLÜM İÇERİKLERİ ───────────────────────────

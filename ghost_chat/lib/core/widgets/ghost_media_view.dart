@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../constants/app_colors.dart';
 
 /// Network, Base64 Data URI veya yerel dosya görsellerini otomatik algılayıp
@@ -47,26 +48,23 @@ class GhostMediaView extends StatelessWidget {
     } else if (imageSource.startsWith('http://') ||
         imageSource.startsWith('https://')) {
       // Web / Network URL
-      imageWidget = Image.network(
-        imageSource,
+      imageWidget = CachedNetworkImage(
+        imageUrl: imageSource,
         width: width,
         height: height,
         fit: fit,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return Container(
-            width: width,
-            height: height ?? 160,
-            color: AppColors.surfaceColor,
-            child: Center(
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppColors.lightNeonPurple,
-              ),
+        placeholder: (context, url) => Container(
+          width: width,
+          height: height ?? 160,
+          color: AppColors.surfaceColor,
+          child: Center(
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.lightNeonPurple,
             ),
-          );
-        },
-        errorBuilder: (_, __, ___) => _buildErrorWidget(),
+          ),
+        ),
+        errorWidget: (context, url, error) => _buildErrorWidget(),
       );
     } else {
       // Yerel dosya yolu

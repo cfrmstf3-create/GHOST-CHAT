@@ -7,6 +7,8 @@ import 'features/auth/presentation/pages/splash_page.dart';
 
 import 'core/services/offline_sync_service.dart';
 import 'core/services/global_shortcut_service.dart';
+import 'core/performance/image_cache_manager.dart';
+import 'core/performance/memory_manager.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +24,12 @@ void main() async {
 
   // Çevrimdışı kuyruk ve taslak servisini başlat
   await OfflineSyncService.instance.init();
+  
+  // Configure image cache for performance
+  ImageCacheManager.configure();
+  
+  // Initialize periodic memory cleanup
+  MemoryManager.initialize();
   
   runApp(const GhostChatApp());
 }

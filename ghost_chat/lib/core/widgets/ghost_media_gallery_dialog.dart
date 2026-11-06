@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../constants/app_colors.dart';
 import '../security/watermark_service.dart';
 
@@ -284,23 +285,18 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
         fit: BoxFit.contain,
       );
     } else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
-      return Image.network(
-        widget.imageUrl!,
+      return CachedNetworkImage(
+        imageUrl: widget.imageUrl!,
         fit: BoxFit.contain,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          final total = progress.expectedTotalBytes;
-          return SizedBox(
-            width: 48,
-            height: 48,
-            child: CircularProgressIndicator(
-              strokeWidth: 3,
-              color: AppColors.accent,
-              value: total != null && total > 0 ? progress.cumulativeBytesLoaded / total : null,
-            ),
-          );
-        },
-        errorBuilder: (context, error, stackTrace) => const _ImageMessage(
+        placeholder: (context, url) => SizedBox(
+          width: 48,
+          height: 48,
+          child: CircularProgressIndicator(
+            strokeWidth: 3,
+            color: AppColors.accent,
+          ),
+        ),
+        errorWidget: (context, url, error) => const _ImageMessage(
           icon: Icons.broken_image_outlined,
           text: 'Görsel yüklenemedi',
         ),

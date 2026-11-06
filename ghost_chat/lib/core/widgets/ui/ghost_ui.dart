@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../constants/app_colors.dart';
 import '../../theme/app_theme.dart';
@@ -30,7 +31,7 @@ ImageProvider? ghostImageProvider(String? source) {
   if (s.isEmpty) return null;
   try {
     if (s.startsWith('http://') || s.startsWith('https://')) {
-      return NetworkImage(s);
+      return CachedNetworkImageProvider(s);
     }
     if (s.startsWith('data:image')) {
       final bytes = _base64Cache.putIfAbsent(s, () {

@@ -64,3 +64,22 @@
 -dontwarn org.webrtc.**
 -keep class com.cloudwebrtc.webrtc.** { *; }
 -dontwarn com.cloudwebrtc.webrtc.**
+
+## İyzico Payment Integration
+-keep class com.iyzipay.** { *; }
+
+## Aggressive Optimization Flags for 80%+ Obfuscation
+-repackageclasses 'o'
+-allowaccessmodification
+-overloadaggressively
+
+## Strip debug logs in release builds
+-assumenosideeffects class android.util.Log {
+    public static *** d(...);
+    public static *** v(...);
+    public static *** i(...);
+}
+
+## Safe optimizations
+-optimizations !code/simplification/arithmetic,!code/simplification/cast,!field/*,!class/merging/*
+-optimizationpasses 5
