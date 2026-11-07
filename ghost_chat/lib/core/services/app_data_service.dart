@@ -11,6 +11,7 @@ import 'desktop_notification_service.dart';
 import 'firestore_service.dart';
 import 'firestore_rest.dart';
 import 'call_signaling_service.dart';
+import 'market_service.dart';
 import '../constants/app_colors.dart';
 
 class GhostUserModel {
@@ -329,7 +330,8 @@ class GhostServer {
   final String description;
   final DateTime createdAt;
   final String code; // Toplantı / Katılım Kodu (örn: 1C7-C05D-DA0)
-  final String category; // 'Destek', 'Oyun', 'Topluluk', 'Yazılım', 'Yayıncı', 'Sohbet'
+  final String
+      category; // 'Destek', 'Oyun', 'Topluluk', 'Yazılım', 'Yayıncı', 'Sohbet'
   final int memberCount;
   final int onlineCount;
   final String? imageUrl;
@@ -576,7 +578,8 @@ class AppDataService extends ChangeNotifier {
         isOnline: false,
       );
 
-  bool get isAuthenticated => _currentUser != null && _currentUser!.uid.isNotEmpty;
+  bool get isAuthenticated =>
+      _currentUser != null && _currentUser!.uid.isNotEmpty;
 
   final List<GhostUserModel> _allUsers = [];
   List<GhostUserModel> get allUsers => List.unmodifiable(_allUsers);
@@ -585,12 +588,14 @@ class AppDataService extends ChangeNotifier {
   List<GhostPostModel> get posts => List.unmodifiable(_posts);
 
   final Map<String, List<GhostChatMessage>> _chatMessages = {};
-  Map<String, List<GhostChatMessage>> get chatMessages => Map.unmodifiable(_chatMessages);
+  Map<String, List<GhostChatMessage>> get chatMessages =>
+      Map.unmodifiable(_chatMessages);
 
   int get totalUnreadDirectMessagesCount {
     int count = 0;
     _chatMessages.forEach((_, list) {
-      count += list.where((m) => m.senderUid != currentUser.uid && !m.isRead).length;
+      count +=
+          list.where((m) => m.senderUid != currentUser.uid && !m.isRead).length;
     });
     return count;
   }
@@ -601,8 +606,7 @@ class AppDataService extends ChangeNotifier {
 
   // Kayıtlı hesaplar (Hesap değiştir özelliği için)
   final List<GhostUserModel> _savedAccounts = [];
-  List<GhostUserModel> get savedAccounts =>
-      List.unmodifiable(_savedAccounts);
+  List<GhostUserModel> get savedAccounts => List.unmodifiable(_savedAccounts);
 
   // Kayıtlı / bilinen kullanıcılar (arama için)
   final List<GhostUserModel> _registeredUsers = [];
@@ -631,8 +635,10 @@ class AppDataService extends ChangeNotifier {
   bool _desktopNotifications = true;
   bool _hasSeenIntro = false;
   bool _urlProtectionEnabled = true; // Kötü amaçlı bağlantı koruması
-  bool _screenshotProtectionEnabled = false; // Ekran görüntüsü koruması (Android FLAG_SECURE)
+  bool _screenshotProtectionEnabled =
+      false; // Ekran görüntüsü koruması (Android FLAG_SECURE)
   bool _watermarkingEnabled = false; // Görsel filigranı (LSB watermarking)
+  bool _spamFilterEnabled = true; // Bot ve spam içerik filtresi
 
   String get selectedTheme => _selectedTheme;
   bool get stealthMode => _stealthMode;
@@ -641,6 +647,7 @@ class AppDataService extends ChangeNotifier {
   bool get urlProtectionEnabled => _urlProtectionEnabled;
   bool get screenshotProtectionEnabled => _screenshotProtectionEnabled;
   bool get watermarkingEnabled => _watermarkingEnabled;
+  bool get spamFilterEnabled => _spamFilterEnabled;
 
   void setHasSeenIntro(bool val) {
     _hasSeenIntro = val;
@@ -802,8 +809,12 @@ class AppDataService extends ChangeNotifier {
       _urlProtectionEnabled = prefs.getBool('url_protection_enabled') ?? true;
 
       // Media protection ayarları
-      _screenshotProtectionEnabled = prefs.getBool('screenshot_protection_enabled') ?? false;
+      _screenshotProtectionEnabled =
+          prefs.getBool('screenshot_protection_enabled') ?? false;
       _watermarkingEnabled = prefs.getBool('watermarking_enabled') ?? false;
+
+      // Spam filtresi ayarı
+      _spamFilterEnabled = prefs.getBool('spam_filter_enabled') ?? true;
 
       // Tema ve Tanıtım Durumu
       _selectedTheme = prefs.getString('selected_theme') ?? 'Neon Mor';
@@ -820,10 +831,19 @@ class AppDataService extends ChangeNotifier {
   }
 
   Future<void> _saveToStorage() async {
+    // Debounce: yoğun işlem döngülerinde her çağrıda disk yazımını önler
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), _doSaveToStorage);
+  }
+
+  Timer? _saveTimer;
+
+  Future<void> _doSaveToStorage() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (_currentUser != null) {
-        await prefs.setString('current_user', jsonEncode(_currentUser!.toJson()));
+        await prefs.setString(
+            'current_user', jsonEncode(_currentUser!.toJson()));
       } else {
         await prefs.remove('current_user');
       }
@@ -893,8 +913,10 @@ class AppDataService extends ChangeNotifier {
       await prefs.setStringList('custom_tags', _tags);
       await prefs.setBool('desktop_notifications', _desktopNotifications);
       await prefs.setBool('url_protection_enabled', _urlProtectionEnabled);
-      await prefs.setBool('screenshot_protection_enabled', _screenshotProtectionEnabled);
+      await prefs.setBool(
+          'screenshot_protection_enabled', _screenshotProtectionEnabled);
       await prefs.setBool('watermarking_enabled', _watermarkingEnabled);
+      await prefs.setBool('spam_filter_enabled', _spamFilterEnabled);
       await prefs.setString('selected_theme', _selectedTheme);
       await prefs.setBool('has_seen_intro', _hasSeenIntro);
     } catch (e) {
@@ -917,6 +939,9 @@ class AppDataService extends ChangeNotifier {
     _saveToStorage();
     notifyListeners();
     _onUserActive();
+
+    // Kullanıcı envanterini yükle
+    MarketService.instance.loadUserInventory(user.uid);
   }
 
   // ── BULUT SENKRONIZASYONU ───────────────────────────────────────
@@ -1074,7 +1099,8 @@ class AppDataService extends ChangeNotifier {
       final comments = postIds.isEmpty
           ? <Map<String, dynamic>>[]
           : await FirestoreService.fetchCommentsForPosts(postIds);
-      comments.sort((a, b) => _dt(a['createdAt']).compareTo(_dt(b['createdAt'])));
+      comments
+          .sort((a, b) => _dt(a['createdAt']).compareTo(_dt(b['createdAt'])));
       final commentsByPost = <String, List<String>>{};
       for (final c in comments) {
         commentsByPost
@@ -1133,12 +1159,15 @@ class AppDataService extends ChangeNotifier {
 
         // Karşıdan gelen yepyeni okunmamış mesaj için masaüstü bildirimi tetikle
         if (sender != me && !isRead) {
-          final isAlreadyKnown = _chatMessages[other]?.any((x) => x.id == id) ?? false;
+          final isAlreadyKnown =
+              _chatMessages[other]?.any((x) => x.id == id) ?? false;
           if (!isAlreadyKnown) {
             final senderName = '${m['senderUsername'] ?? 'Bir Hayalet'}';
             final notifBody = msgText.isNotEmpty
                 ? msgText
-                : (imgUrl != null ? '📷 Bir fotoğraf gönderdi' : 'Yeni bir mesajın var');
+                : (imgUrl != null
+                    ? '📷 Bir fotoğraf gönderdi'
+                    : 'Yeni bir mesajın var');
             DesktopNotificationService.showNotification(
               title: '💬 $senderName',
               body: notifBody,
@@ -1239,7 +1268,8 @@ class AppDataService extends ChangeNotifier {
 
       // Platformdaki diğer kullanıcıları da getir (Keşfet ve aramada görünmesi için)
       try {
-        final recentPlatformUsers = await FirestoreService.fetchRecentUsers(limit: 50);
+        final recentPlatformUsers =
+            await FirestoreService.fetchRecentUsers(limit: 50);
         for (final uMap in recentPlatformUsers) {
           final uUid = '${uMap['uid'] ?? ''}';
           if (uUid.isEmpty || uUid == me) continue;
@@ -1247,7 +1277,8 @@ class AppDataService extends ChangeNotifier {
             _allUsers.add(GhostUserModel(
               uid: uUid,
               username: '${uMap['username'] ?? 'kullanici'}',
-              fullName: '${uMap['fullName'] ?? uMap['username'] ?? 'Kullanıcı'}',
+              fullName:
+                  '${uMap['fullName'] ?? uMap['username'] ?? 'Kullanıcı'}',
               email: '${uMap['email'] ?? ''}',
               profileImageUrl: uMap['profileImageUrl'] as String?,
               bio: '${uMap['bio'] ?? ''}',
@@ -1292,7 +1323,8 @@ class AppDataService extends ChangeNotifier {
           .map((m) => '${m['serverId']}')
           .toSet();
       final myTextChannelIds = channelsRaw
-          .where((c) => myServerIds.contains(c['serverId']) && c['type'] != 'voice')
+          .where((c) =>
+              myServerIds.contains(c['serverId']) && c['type'] != 'voice')
           .map((c) => '${c['_docId']}')
           .toList();
       final chMsgsRaw = myTextChannelIds.isEmpty
@@ -1315,7 +1347,8 @@ class AppDataService extends ChangeNotifier {
           .toList();
       final serverIdSet = serverIds.toSet();
       newServers.addAll(_servers.where((s) =>
-          !serverIdSet.contains(s.id) && now.difference(s.createdAt) < _pendingGrace));
+          !serverIdSet.contains(s.id) &&
+          now.difference(s.createdAt) < _pendingGrace));
 
       final newChannels = channelsRaw
           .map((c) => GhostChannel(
@@ -1349,7 +1382,8 @@ class AppDataService extends ChangeNotifier {
       newMembers.addAll(_members.where((m) =>
           pendingServerIds.contains(m.serverId) ||
           (m.userId == me &&
-              !newMembers.any((x) => x.serverId == m.serverId && x.userId == me) &&
+              !newMembers
+                  .any((x) => x.serverId == m.serverId && x.userId == me) &&
               now.difference(m.joinedAt) < _pendingGrace)));
 
       final newChMsgs = <String, List<GhostChannelMessage>>{};
@@ -1357,7 +1391,9 @@ class AppDataService extends ChangeNotifier {
       for (final m in chMsgsRaw) {
         final id = '${m['_docId']}';
         chMsgIds.add(id);
-        newChMsgs.putIfAbsent('${m['channelId']}', () => []).add(GhostChannelMessage(
+        newChMsgs
+            .putIfAbsent('${m['channelId']}', () => [])
+            .add(GhostChannelMessage(
               id: id,
               channelId: '${m['channelId']}',
               senderUid: '${m['senderUid'] ?? ''}',
@@ -1571,6 +1607,12 @@ class AppDataService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void toggleSpamFilter(bool val) {
+    _spamFilterEnabled = val;
+    _saveToStorage();
+    notifyListeners();
+  }
+
   // --- INSTAGRAM TARZI ARKADAŞ / TAKİP SİSTEMİ (GT) ---
   void toggleFollow(String targetUid) {
     if (targetUid.isEmpty || targetUid == currentUser.uid) return;
@@ -1626,7 +1668,8 @@ class AppDataService extends ChangeNotifier {
   }
 
   // --- GERÇEK GÖNDERİ PAYLAŞMA ---
-  void addPost(String content, {String? tag, String? mediaUrl, String? videoUrl}) {
+  void addPost(String content,
+      {String? tag, String? mediaUrl, String? videoUrl}) {
     if (currentUser.isBanned) {
       throw Exception('Hesabınız askıya alınmıştır. Gönderi paylaşamazsınız.');
     }
@@ -1652,7 +1695,8 @@ class AppDataService extends ChangeNotifier {
 
     _posts.insert(0, newPost);
     if (_currentUser != null) {
-      _currentUser = _currentUser!.copyWith(postsCount: _currentUser!.postsCount + 1);
+      _currentUser =
+          _currentUser!.copyWith(postsCount: _currentUser!.postsCount + 1);
     }
 
     // Firestore'a kaydetmeyi dene
@@ -1675,7 +1719,8 @@ class AppDataService extends ChangeNotifier {
   void deletePost(String postId) {
     _posts.removeWhere((p) => p.id == postId);
     if (_currentUser != null && _currentUser!.postsCount > 0) {
-      _currentUser = _currentUser!.copyWith(postsCount: _currentUser!.postsCount - 1);
+      _currentUser =
+          _currentUser!.copyWith(postsCount: _currentUser!.postsCount - 1);
     }
     try {
       FirestoreService.deletePost(postId);
@@ -1702,7 +1747,8 @@ class AppDataService extends ChangeNotifier {
               userUid: post.authorUid,
               type: 'like',
               title: 'Yeni Beğeni ❤️',
-              body: '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username} gönderini beğendi.',
+              body:
+                  '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username} gönderini beğendi.',
               relatedUserUid: currentUser.uid,
               relatedEntityId: postId,
             );
@@ -1739,7 +1785,8 @@ class AppDataService extends ChangeNotifier {
             userUid: post.authorUid,
             type: 'comment',
             title: 'Yeni Yorum 💬',
-            body: '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username}: "$commentText"',
+            body:
+                '${currentUser.fullName.isNotEmpty ? currentUser.fullName : currentUser.username}: "$commentText"',
             relatedUserUid: currentUser.uid,
             relatedEntityId: postId,
           );
@@ -1769,7 +1816,8 @@ class AppDataService extends ChangeNotifier {
 
   void sendDirectMessage(String receiverUid, String text, {String? imageUrl}) {
     if (currentUser.isBanned) {
-      throw Exception('Hesabınız askıya alınmıştır. Sebep: ${currentUser.banReason}');
+      throw Exception(
+          'Hesabınız askıya alınmıştır. Sebep: ${currentUser.banReason}');
     }
 
     final sanitized = InputSanitizer.sanitizeMessage(text);
@@ -1793,7 +1841,8 @@ class AppDataService extends ChangeNotifier {
     () async {
       String wireText = sanitized;
       if (sanitized.isNotEmpty && E2EEService.instance.isReady) {
-        wireText = await E2EEService.instance.encryptFor(receiverUid, sanitized);
+        wireText =
+            await E2EEService.instance.encryptFor(receiverUid, sanitized);
       }
       try {
         FirestoreService.sendMessage(
@@ -1845,12 +1894,12 @@ class AppDataService extends ChangeNotifier {
   /// Firebase online ise Firestore'dan ara, offline ise lokal ara.
   Future<List<GhostUserModel>> searchUsers(String query) async {
     if (query.trim().isEmpty) return [];
-    
+
     // Önce local'de ara (hızlı sonuç)
     final q = query.trim().toLowerCase();
     final seen = <String>{};
     final results = <GhostUserModel>[];
-    
+
     for (final u in [..._registeredUsers, ..._allUsers]) {
       if (u.uid == currentUser.uid) continue;
       if (seen.contains(u.uid)) continue;
@@ -1861,12 +1910,12 @@ class AppDataService extends ChangeNotifier {
         results.add(u);
       }
     }
-    
+
     // Firestore'dan da ara (arka planda)
     try {
       final firestoreResults = await FirestoreService.searchUsers(query)
           .timeout(const Duration(seconds: 3));
-      
+
       if (firestoreResults.isNotEmpty) {
         final fsUsers = firestoreResults
             .map(userFromMap)
@@ -1878,7 +1927,7 @@ class AppDataService extends ChangeNotifier {
           if (!seen.contains(u.uid)) {
             seen.add(u.uid);
             results.add(u);
-            
+
             // _allUsers'a da ekle
             final idx = _allUsers.indexWhere((x) => x.uid == u.uid);
             if (idx >= 0) {
@@ -1892,7 +1941,7 @@ class AppDataService extends ChangeNotifier {
     } catch (e) {
       debugPrint('Firestore search timed out or failed: $e');
     }
-    
+
     return results;
   }
 
@@ -1910,21 +1959,26 @@ class AppDataService extends ChangeNotifier {
   }
 
   /// Süper Yönetici: Kullanıcıyı Banla / Banını Kaldır
-  void toggleUserBan(String uid, {String reason = 'Süper Yönetici tarafından askıya alındı.'}) {
+  void toggleUserBan(String uid,
+      {String reason = 'Süper Yönetici tarafından askıya alındı.'}) {
     for (int i = 0; i < _allUsers.length; i++) {
       if (_allUsers[i].uid == uid) {
         final cur = _allUsers[i];
-        _allUsers[i] = cur.copyWith(isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
+        _allUsers[i] = cur.copyWith(
+            isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
       }
     }
     for (int i = 0; i < _registeredUsers.length; i++) {
       if (_registeredUsers[i].uid == uid) {
         final cur = _registeredUsers[i];
-        _registeredUsers[i] = cur.copyWith(isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
+        _registeredUsers[i] = cur.copyWith(
+            isBanned: !cur.isBanned, banReason: !cur.isBanned ? reason : '');
       }
     }
     if (_currentUser?.uid == uid) {
-      _currentUser = _currentUser!.copyWith(isBanned: !_currentUser!.isBanned, banReason: !_currentUser!.isBanned ? reason : '');
+      _currentUser = _currentUser!.copyWith(
+          isBanned: !_currentUser!.isBanned,
+          banReason: !_currentUser!.isBanned ? reason : '');
     }
     _saveToStorage();
     notifyListeners();
@@ -1945,7 +1999,8 @@ class AppDataService extends ChangeNotifier {
       }
     }
     if (_currentUser?.uid == uid) {
-      _currentUser = _currentUser!.copyWith(isVerified: !_currentUser!.isVerified);
+      _currentUser =
+          _currentUser!.copyWith(isVerified: !_currentUser!.isVerified);
     }
     _saveToStorage();
     notifyListeners();
@@ -2009,7 +2064,9 @@ class AppDataService extends ChangeNotifier {
   int get totalUnreadMessages {
     int total = 0;
     for (final entry in _chatMessages.entries) {
-      total += entry.value.where((m) => !m.isRead && m.senderUid == entry.key).length;
+      total += entry.value
+          .where((m) => !m.isRead && m.senderUid == entry.key)
+          .length;
     }
     return total;
   }
@@ -2140,7 +2197,8 @@ class AppDataService extends ChangeNotifier {
     final cleanNoHyphen = clean.replaceAll('-', '');
 
     for (final s in _servers) {
-      final sCode = s.code.toUpperCase().replaceAll('-', '').replaceAll(' ', '');
+      final sCode =
+          s.code.toUpperCase().replaceAll('-', '').replaceAll(' ', '');
       final sId = s.id.toUpperCase();
       if (s.code.toUpperCase() == clean ||
           sCode == cleanNoHyphen ||
@@ -2211,7 +2269,8 @@ class AppDataService extends ChangeNotifier {
     int pos = 0;
     for (final ch in channelsList) {
       final safeName = ch['name'] ?? 'kanal';
-      final chId = '${serverId}_${pos}_${safeName.replaceAll(' ', '-').toLowerCase()}';
+      final chId =
+          '${serverId}_${pos}_${safeName.replaceAll(' ', '-').toLowerCase()}';
       _channels.add(GhostChannel(
         id: chId,
         serverId: serverId,
@@ -2253,7 +2312,8 @@ class AppDataService extends ChangeNotifier {
       final cloudServers = await FirestoreService.fetchServers();
       bool changed = false;
       for (final sData in cloudServers) {
-        final sid = sData['id']?.toString() ?? sData['_docId']?.toString() ?? '';
+        final sid =
+            sData['id']?.toString() ?? sData['_docId']?.toString() ?? '';
         if (sid.isEmpty || sid.startsWith('srv_topluyo_')) continue;
         final existingIdx = _servers.indexWhere((s) => s.id == sid);
         final server = GhostServer.fromJson(sData);
@@ -2311,8 +2371,7 @@ class AppDataService extends ChangeNotifier {
       ),
     );
     if (server.ownerId == user.uid) return; // Owner ayrılamaz
-    _members.removeWhere(
-        (m) => m.serverId == serverId && m.userId == user.uid);
+    _members.removeWhere((m) => m.serverId == serverId && m.userId == user.uid);
 
     try {
       FirestoreService.leaveServer(serverId: serverId, userId: user.uid);
@@ -2324,8 +2383,7 @@ class AppDataService extends ChangeNotifier {
 
   /// Sunucuya yeni kanal ekler.
   void createChannel(String serverId, String name, String type) {
-    final position =
-        _channels.where((c) => c.serverId == serverId).length;
+    final position = _channels.where((c) => c.serverId == serverId).length;
     final channelId = 'ch_${DateTime.now().millisecondsSinceEpoch}';
     _channels.add(GhostChannel(
       id: channelId,
@@ -2398,10 +2456,9 @@ class AppDataService extends ChangeNotifier {
       _channelMessages[channelId] ?? [];
 
   /// Üyenin takma adını ayarlar.
-  void setMemberNickname(
-      String serverId, String userId, String nickname) {
-    final idx = _members.indexWhere(
-        (m) => m.serverId == serverId && m.userId == userId);
+  void setMemberNickname(String serverId, String userId, String nickname) {
+    final idx = _members
+        .indexWhere((m) => m.serverId == serverId && m.userId == userId);
     if (idx < 0) return;
     _members[idx] = _members[idx].copyWith(nickname: nickname.trim());
     _saveToStorage();

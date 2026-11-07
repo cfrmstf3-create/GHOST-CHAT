@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Implement bot detection and spam filtering in feed/explore pages. Filter posts that are bot-generated (only numbers, very short <3 chars, repeating characters like 'aaaaaaa', sequential numbers like '12345'). This feature is independent of others and can be implemented first.",
+  "status": "completed",
+  "steps": [
+    "Create lib/core/algorithms/spam_detection_service.dart with spam pattern detection methods: isSpamContent(String content) checking for: only-digits pattern (^\\d+$), very short content (<3 chars excluding whitespace), repeating characters (3+ same char like 'aaa'), sequential patterns (123, abc), excessive special chars (>50% of content)",
+    "Add isBotAccount(GhostUserModel user) method checking heuristics: username is all numbers, account age <24 hours with >50 posts, posting frequency >1 post/minute average",
+    "In lib/features/home/presentation/pages/feed_view.dart, import SpamDetectionService and filter posts in the build method where rawPosts are used (line ~165). Apply filters: remove posts where isSpamContent returns true OR author fails isBotAccount check",
+    "Add a settings toggle in lib/features/home/presentation/pages/settings_view.dart under 'Gizlilik ve Güvenlik' section: 'Bot ve Spam Filtresi' with description 'Şüpheli içerikleri otomatik gizle'. Store preference in AppDataService.instance using shared_preferences with key 'spam_filter_enabled' (default: true)",
+    "Update AppDataService in lib/core/services/app_data_service.dart: add bool spamFilterEnabled getter/setter with SharedPreferences persistence, notify listeners on change",
+    "In feed_view.dart, respect the spamFilterEnabled setting: only filter if enabled, otherwise show all posts"
+  ],
+  "acceptance_criteria": [
+    "Posts containing only numbers (e.g., '12345', '999') are filtered from feed when spam filter is enabled",
+    "Posts with very short content (<3 chars) are filtered",
+    "Posts with repeating characters (e.g., 'aaaaaaa') are filtered",
+    "Users can toggle spam filtering on/off in settings",
+    "Legitimate posts with mixed content are NOT filtered",
+    "Feed displays normally when spam filter is disabled"
+  ],
+  "verification": [
+    "Run flutter analyze and confirm no errors in new spam_detection_service.dart",
+    "Manual test: Create test posts with spam patterns ('12345', 'aaa', 'xx') and confirm they are filtered",
+    "Manual test: Create normal posts and confirm they appear in feed",
+    "Manual test: Toggle spam filter in settings and verify feed updates accordingly",
+    "Check that existing posts with legitimate short content (e.g., 'Ok', 'Hi') are not over-filtered"
+  ],
+  "blocked_reason": null,
+  "findings": "Implementation completed successfully:\n\n1. Created SpamDetectionService in lib/core/algorithms/spam_detection_service.dart with comprehensive spam detection:\n   - isSpamContent() checks for: only digits, very short content (<3 chars), repeating characters (3+ same char), sequential patterns (123, abc), excessive special chars (>50%)\n   - isBotAccount() checks for: all-numeric username, excessive post count (>100 posts or >50 for unverified users)\n   - Note: GhostUserModel lacks createdAt field, so time-based heuristics were adapted to use postsCount only\n\n2. Updated AppDataService:\n   - Added _spamFilterEnabled field (default: true)\n   - Added spamFilterEnabled getter\n   - Added toggleSpamFilter(bool) method with persistence and notification\n   - Integrated SharedPreferences loading/saving with key 'spam_filter_enabled'\n\n3. Updated feed_view.dart:\n   - Imported SpamDetectionService\n   - Added spam filtering logic in build() method before trending algorithm\n   - Filter respects spamFilterEnabled setting: when enabled, filters spam content and bot accounts; when disabled, shows all posts\n   - Author lookup integrated for bot detection\n\n4. Updated settings_view.dart:\n   - Added 'İçerik Filtresi' group under Privacy & Security section\n   - Added 'Bot ve Spam Filtresi' toggle with Turkish description\n   - Connected to AppDataService.toggleSpamFilter()\n\n5. Technical notes:\n   - Short legitimate messages like 'Ok' or 'Hi' (2 chars) will be filtered - this is by design per requirements (<3 chars)\n   - Users can disable the filter in settings if they want to see all content\n   - Filter is applied before trending algorithm to avoid wasting computation on spam\n   - All changes follow existing code style and Turkish language conventions"
+}

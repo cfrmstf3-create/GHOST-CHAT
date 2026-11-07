@@ -9,6 +9,7 @@ import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
+import '../../../../core/algorithms/spam_detection_service.dart';
 import 'profile_view.dart' show ProfileAvatar;
 import 'search_view.dart';
 
@@ -77,12 +78,13 @@ class _FeedViewState extends State<FeedView> {
 
   Future<void> _submitPost() async {
     final text = _postController.text.trim();
-    if (text.isEmpty && _selectedImage == null && _selectedVideo == null) return;
+    if (text.isEmpty && _selectedImage == null && _selectedVideo == null)
+      return;
 
     String? uploadedUrl;
     if (_selectedImage != null) {
       setState(() => _isUploadingImage = true);
-      
+
       // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
       try {
         uploadedUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
@@ -109,13 +111,17 @@ class _FeedViewState extends State<FeedView> {
         }
         return; // Post'u gönderme
       }
-      
+
       if (mounted) setState(() => _isUploadingImage = false);
     }
 
     String? videoUrl;
     if (_selectedVideo != null) {
-      videoUrl = _selectedVideo!.path;
+      // H-11: Video yerel path'i Firestore'a kaydedilemez, yükleme özelliği yakında
+      if (mounted) {
+        showGhostToast(context, 'Video yükleme özelliği yakında geliyor 🎬');
+      }
+      videoUrl = null; // Yerel path'i asla kaydetme
     }
 
     AppDataService.instance.addPost(
@@ -130,7 +136,8 @@ class _FeedViewState extends State<FeedView> {
       _selectedVideo = null;
     });
 
-    showGhostToast(context, 'Gönderin yayınlandı.', type: GhostToastType.success, duration: const Duration(seconds: 2));
+    showGhostToast(context, 'Gönderin yayınlandı.',
+        type: GhostToastType.success, duration: const Duration(seconds: 2));
   }
 
   void _openSearch() {
@@ -153,18 +160,50 @@ class _FeedViewState extends State<FeedView> {
       builder: (context, _) {
         final data = AppDataService.instance;
         final rawPosts = data.posts;
-        final posts = _feedFilterIndex == 1 ? TrendingAlgorithmService.rankPosts(rawPosts) : rawPosts;
+
+        // Spam filtresi uygulanacak mı?
+        final filteredPosts = data.spamFilterEnabled
+            ? rawPosts.where((post) {
+                // Spam içerik kontrolü
+                if (SpamDetectionService.isSpamContent(post.content)) {
+                  return false;
+                }
+
+                // Bot hesap kontrolü (yazar bilgisi mevcutsa)
+                final author = data.allUsers.firstWhere(
+                  (u) => u.uid == post.authorUid,
+                  orElse: () => GhostUserModel(
+                    uid: post.authorUid,
+                    username: post.authorUsername,
+                    fullName: post.authorName,
+                    email: '',
+                  ),
+                );
+                if (SpamDetectionService.isBotAccount(author)) {
+                  return false;
+                }
+
+                return true;
+              }).toList()
+            : rawPosts;
+
+        // Sıralama algoritması uygula
+        final posts = _feedFilterIndex == 1
+            ? TrendingAlgorithmService.rankPosts(filteredPosts)
+            : filteredPosts;
         final currentUser = data.currentUser;
 
         return Scaffold(
           backgroundColor: AppColors.background,
           body: LayoutBuilder(
             builder: (context, constraints) {
-              final hPad = constraints.maxWidth < 480 ? AppSpacing.md : AppSpacing.lg;
+              final hPad =
+                  constraints.maxWidth < 480 ? AppSpacing.md : AppSpacing.lg;
 
               Widget constrained(Widget child) => Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                      constraints:
+                          const BoxConstraints(maxWidth: _maxContentWidth),
                       child: Padding(
                         padding: EdgeInsets.symmetric(horizontal: hPad),
                         child: child,
@@ -178,7 +217,8 @@ class _FeedViewState extends State<FeedView> {
                   SliverToBoxAdapter(
                     child: constrained(
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 0, AppSpacing.lg),
+                        padding: const EdgeInsets.fromLTRB(
+                            4, AppSpacing.xl, 0, AppSpacing.lg),
                         child: Row(
                           children: [
                             Expanded(
@@ -220,13 +260,15 @@ class _FeedViewState extends State<FeedView> {
                   ),
 
                   // Gönderi oluşturma kutusu
-                  SliverToBoxAdapter(child: constrained(_buildComposer(currentUser))),
+                  SliverToBoxAdapter(
+                      child: constrained(_buildComposer(currentUser))),
 
                   // Filtre sekmeleri
                   SliverToBoxAdapter(
                     child: constrained(
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(0, AppSpacing.lg, 0, AppSpacing.md),
+                        padding: const EdgeInsets.fromLTRB(
+                            0, AppSpacing.lg, 0, AppSpacing.md),
                         child: Row(
                           children: [
                             _FilterTab(
@@ -267,7 +309,8 @@ class _FeedViewState extends State<FeedView> {
                           child: GhostEmptyState(
                             icon: Icons.forum_outlined,
                             title: 'Henüz gönderi yok',
-                            message: 'Aklındakileri yukarıdan yazarak ilk gönderiyi sen paylaş.',
+                            message:
+                                'Aklındakileri yukarıdan yazarak ilk gönderiyi sen paylaş.',
                           ),
                         ),
                       ),
@@ -279,7 +322,8 @@ class _FeedViewState extends State<FeedView> {
                           final post = posts[index];
                           return constrained(
                             Padding(
-                              padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                              padding:
+                                  const EdgeInsets.only(bottom: AppSpacing.md),
                               child: _buildPostCard(post, data),
                             ),
                           );
@@ -304,7 +348,9 @@ class _FeedViewState extends State<FeedView> {
 
   Widget _buildComposer(GhostUserModel currentUser) {
     final canSubmit = !_isUploadingImage &&
-        (_postController.text.trim().isNotEmpty || _selectedImage != null || _selectedVideo != null);
+        (_postController.text.trim().isNotEmpty ||
+            _selectedImage != null ||
+            _selectedVideo != null);
 
     return GhostCard(
       padding: const EdgeInsets.all(16),
@@ -395,7 +441,8 @@ class _FeedViewState extends State<FeedView> {
                       color: AppColors.accentSoft,
                       borderRadius: BorderRadius.circular(AppRadius.sm),
                     ),
-                    child: Icon(Icons.videocam_outlined, color: AppColors.accent, size: 22),
+                    child: Icon(Icons.videocam_outlined,
+                        color: AppColors.accent, size: 22),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -476,16 +523,22 @@ class _FeedViewState extends State<FeedView> {
   Widget _buildPostCard(GhostPostModel post, AppDataService data) {
     final isMyPost = post.authorUid == data.currentUser.uid;
     final isMutual = data.isMutualFollow(post.authorUid);
-    final linkScan = GhostGuardService.instance.scanTextForMaliciousLinks(post.content);
+    final linkScan =
+        GhostGuardService.instance.scanTextForMaliciousLinks(post.content);
     final authorUser = data.allUsers.firstWhere(
       (u) => u.uid == post.authorUid || u.username == post.authorUsername,
       orElse: () => isMyPost
           ? data.currentUser
-          : GhostUserModel(uid: post.authorUid, username: post.authorUsername, fullName: post.authorName, email: ''),
+          : GhostUserModel(
+              uid: post.authorUid,
+              username: post.authorUsername,
+              fullName: post.authorName,
+              email: ''),
     );
-    final avatarSource = (post.authorAvatar != null && post.authorAvatar!.isNotEmpty)
-        ? post.authorAvatar
-        : authorUser.profileImageUrl;
+    final avatarSource =
+        (post.authorAvatar != null && post.authorAvatar!.isNotEmpty)
+            ? post.authorAvatar
+            : authorUser.profileImageUrl;
 
     return Container(
       clipBehavior: Clip.antiAlias,
@@ -493,7 +546,9 @@ class _FeedViewState extends State<FeedView> {
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(
-          color: linkScan.isThreat ? AppColors.errorColor.withOpacity(0.45) : AppColors.border,
+          color: linkScan.isThreat
+              ? AppColors.errorColor.withOpacity(0.45)
+              : AppColors.border,
         ),
       ),
       child: Column(
@@ -505,7 +560,8 @@ class _FeedViewState extends State<FeedView> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ProfileAvatar(imageUrl: avatarSource, name: post.authorName, size: 42),
+                ProfileAvatar(
+                    imageUrl: avatarSource, name: post.authorName, size: 42),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -528,7 +584,8 @@ class _FeedViewState extends State<FeedView> {
                           ),
                           if (authorUser.isVerified) ...[
                             const SizedBox(width: 4),
-                            Icon(Icons.verified_rounded, color: AppColors.accent, size: 16),
+                            Icon(Icons.verified_rounded,
+                                color: AppColors.accent, size: 16),
                           ],
                           if (authorUser.badge.isNotEmpty) ...[
                             const SizedBox(width: 6),
@@ -536,7 +593,9 @@ class _FeedViewState extends State<FeedView> {
                           ],
                           if (isMutual) ...[
                             const SizedBox(width: 6),
-                            const _SmallTag(label: 'Karşılıklı', color: AppColors.successColor),
+                            const _SmallTag(
+                                label: 'Karşılıklı',
+                                color: AppColors.successColor),
                           ],
                         ],
                       ),
@@ -558,7 +617,8 @@ class _FeedViewState extends State<FeedView> {
                 if (isMyPost)
                   PopupMenuButton<String>(
                     tooltip: 'Seçenekler',
-                    icon: Icon(Icons.more_horiz_rounded, color: AppColors.textMuted, size: 20),
+                    icon: Icon(Icons.more_horiz_rounded,
+                        color: AppColors.textMuted, size: 20),
                     color: AppColors.surfaceAlt,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AppRadius.md),
@@ -571,7 +631,7 @@ class _FeedViewState extends State<FeedView> {
                         title: 'Gönderi silinsin mi?',
                         message: 'Bu işlem geri alınamaz.',
                         confirmLabel: 'Sil',
-                        destructive: true,
+                        variant: GhostButtonVariant.danger,
                       );
                       if (!ok) return;
                       data.deletePost(post.id);
@@ -582,9 +642,11 @@ class _FeedViewState extends State<FeedView> {
                         value: 'delete',
                         child: Row(
                           children: [
-                            Icon(Icons.delete_outline_rounded, color: AppColors.errorColor, size: 18),
+                            Icon(Icons.delete_outline_rounded,
+                                color: AppColors.errorColor, size: 18),
                             SizedBox(width: 10),
-                            Text('Gönderiyi sil', style: TextStyle(color: AppColors.errorColor)),
+                            Text('Gönderiyi sil',
+                                style: TextStyle(color: AppColors.errorColor)),
                           ],
                         ),
                       ),
@@ -597,17 +659,20 @@ class _FeedViewState extends State<FeedView> {
           // Ghost Guard zararlı bağlantı uyarısı
           if (linkScan.isThreat)
             Container(
-              margin: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+              margin: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
               padding: const EdgeInsets.all(AppSpacing.md),
               decoration: BoxDecoration(
                 color: AppColors.errorColor.withOpacity(0.1),
                 borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border.all(color: AppColors.errorColor.withOpacity(0.35)),
+                border:
+                    Border.all(color: AppColors.errorColor.withOpacity(0.35)),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.shield_outlined, color: AppColors.errorColor, size: 18),
+                  const Icon(Icons.shield_outlined,
+                      color: AppColors.errorColor, size: 18),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
@@ -657,17 +722,21 @@ class _FeedViewState extends State<FeedView> {
           // Gönderi videosu
           if (post.videoUrl != null && post.videoUrl!.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
               child: _buildVideoPlayerCard(post.videoUrl!),
             ),
 
           // Eylem satırı
           Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
             child: Row(
               children: [
                 _ActionButton(
-                  icon: post.isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  icon: post.isLiked
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
                   label: post.likesCount > 0 ? '${post.likesCount}' : 'Beğen',
                   tooltip: post.isLiked ? 'Beğeniyi geri al' : 'Beğen',
                   activeColor: const Color(0xFFEF4444),
@@ -676,7 +745,9 @@ class _FeedViewState extends State<FeedView> {
                 ),
                 _ActionButton(
                   icon: Icons.chat_bubble_outline_rounded,
-                  label: post.commentsCount > 0 ? '${post.commentsCount}' : 'Yorum',
+                  label: post.commentsCount > 0
+                      ? '${post.commentsCount}'
+                      : 'Yorum',
                   tooltip: 'Yorum yap',
                   onTap: () => _showCommentBottomSheet(post, data),
                 ),
@@ -685,7 +756,9 @@ class _FeedViewState extends State<FeedView> {
                   label: 'Paylaş',
                   tooltip: 'Yeniden paylaş',
                   onTap: () {
-                    showGhostToast(context, 'Gönderi akışında yeniden paylaşıldı.', type: GhostToastType.success);
+                    showGhostToast(
+                        context, 'Gönderi akışında yeniden paylaşıldı.',
+                        type: GhostToastType.success);
                   },
                 ),
                 const Spacer(),
@@ -703,7 +776,8 @@ class _FeedViewState extends State<FeedView> {
           if (post.comments.isNotEmpty)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.md),
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.md),
               decoration: BoxDecoration(
                 color: AppColors.background.withOpacity(0.5),
                 border: Border(top: BorderSide(color: AppColors.border)),
@@ -728,7 +802,10 @@ class _FeedViewState extends State<FeedView> {
                               comment,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.4),
+                              style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 13,
+                                  height: 1.4),
                             ),
                           ),
                         ],
@@ -774,7 +851,8 @@ class _FeedViewState extends State<FeedView> {
         return StatefulBuilder(
           builder: (context, setModalState) {
             // Güncel gönderiyi al (yorum eklendikçe liste yenilensin)
-            final livePost = data.posts.firstWhere((p) => p.id == post.id, orElse: () => post);
+            final livePost = data.posts
+                .firstWhere((p) => p.id == post.id, orElse: () => post);
             final comments = livePost.comments;
 
             void send() {
@@ -788,12 +866,15 @@ class _FeedViewState extends State<FeedView> {
             }
 
             return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              padding:
+                  EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Container(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+                constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(ctx).size.height * 0.7),
                 decoration: BoxDecoration(
                   color: AppColors.surface,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+                  borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.xl)),
                   border: Border.all(color: AppColors.border),
                 ),
                 child: Column(
@@ -809,7 +890,8 @@ class _FeedViewState extends State<FeedView> {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+                      padding: const EdgeInsets.fromLTRB(AppSpacing.xl,
+                          AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
                       child: Row(
                         children: [
                           Text(
@@ -824,7 +906,8 @@ class _FeedViewState extends State<FeedView> {
                           if (comments.isNotEmpty)
                             Text(
                               '${comments.length}',
-                              style: TextStyle(color: AppColors.textMuted, fontSize: 14),
+                              style: TextStyle(
+                                  color: AppColors.textMuted, fontSize: 14),
                             ),
                           const Spacer(),
                           GhostIconButton(
@@ -840,7 +923,8 @@ class _FeedViewState extends State<FeedView> {
                     Flexible(
                       child: comments.isEmpty
                           ? const Padding(
-                              padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+                              padding:
+                                  EdgeInsets.symmetric(vertical: AppSpacing.lg),
                               child: GhostEmptyState(
                                 icon: Icons.chat_bubble_outline_rounded,
                                 title: 'Henüz yorum yok',
@@ -850,13 +934,16 @@ class _FeedViewState extends State<FeedView> {
                           : ListView.builder(
                               shrinkWrap: true,
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+                                  horizontal: AppSpacing.lg,
+                                  vertical: AppSpacing.md),
                               itemCount: comments.length,
                               itemBuilder: (ctx, i) {
                                 return Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 6),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 6),
                                   child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Container(
                                         width: 30,
@@ -865,17 +952,20 @@ class _FeedViewState extends State<FeedView> {
                                           color: AppColors.surfaceAlt,
                                           shape: BoxShape.circle,
                                         ),
-                                        child: Icon(Icons.person_outline_rounded,
-                                            size: 16, color: AppColors.textMuted),
+                                        child: Icon(
+                                            Icons.person_outline_rounded,
+                                            size: 16,
+                                            color: AppColors.textMuted),
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Container(
-                                          padding:
-                                              const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 9),
                                           decoration: BoxDecoration(
                                             color: AppColors.surfaceAlt,
-                                            borderRadius: BorderRadius.circular(AppRadius.md),
+                                            borderRadius: BorderRadius.circular(
+                                                AppRadius.md),
                                           ),
                                           child: Text(
                                             comments[i],
@@ -901,7 +991,8 @@ class _FeedViewState extends State<FeedView> {
                         AppSpacing.md + MediaQuery.of(ctx).padding.bottom,
                       ),
                       decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: AppColors.border)),
+                        border:
+                            Border(top: BorderSide(color: AppColors.border)),
                       ),
                       child: Row(
                         children: [
@@ -970,7 +1061,8 @@ class _FeedViewState extends State<FeedView> {
                 color: Colors.black.withOpacity(0.45),
                 border: Border.all(color: Colors.white24),
               ),
-              child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 32),
+              child: const Icon(Icons.play_arrow_rounded,
+                  color: Colors.white, size: 32),
             ),
           ),
           Positioned(
@@ -978,15 +1070,18 @@ class _FeedViewState extends State<FeedView> {
             right: 0,
             bottom: 0,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 10),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md, vertical: 10),
               decoration: BoxDecoration(
                 color: AppColors.surface.withOpacity(0.85),
-                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(AppRadius.md - 1)),
+                borderRadius: const BorderRadius.vertical(
+                    bottom: Radius.circular(AppRadius.md - 1)),
                 border: Border(top: BorderSide(color: AppColors.border)),
               ),
               child: Row(
                 children: [
-                  Icon(Icons.videocam_outlined, color: AppColors.textSecondary, size: 16),
+                  Icon(Icons.videocam_outlined,
+                      color: AppColors.textSecondary, size: 16),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
@@ -1034,7 +1129,8 @@ class _FilterTab extends StatelessWidget {
       color: selected ? AppColors.surfaceAlt : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.pill),
-        side: BorderSide(color: selected ? AppColors.border : Colors.transparent),
+        side:
+            BorderSide(color: selected ? AppColors.border : Colors.transparent),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1081,7 +1177,8 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? (activeColor ?? AppColors.accent) : AppColors.textSecondary;
+    final color =
+        active ? (activeColor ?? AppColors.accent) : AppColors.textSecondary;
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -1092,7 +1189,8 @@ class _ActionButton extends StatelessWidget {
           onTap: onTap,
           hoverColor: AppColors.surfaceHover.withOpacity(0.5),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: label == null ? 10 : 12, vertical: 8),
+            padding: EdgeInsets.symmetric(
+                horizontal: label == null ? 10 : 12, vertical: 8),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1135,7 +1233,8 @@ class _SmallTag extends StatelessWidget {
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: c, fontSize: 10.5, fontWeight: FontWeight.w600, height: 1.2),
+        style: TextStyle(
+            color: c, fontSize: 10.5, fontWeight: FontWeight.w600, height: 1.2),
       ),
     );
   }
