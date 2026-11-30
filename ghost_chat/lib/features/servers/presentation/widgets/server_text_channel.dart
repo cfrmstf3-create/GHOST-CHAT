@@ -7,8 +7,10 @@ import '../../../../core/chat/link_preview_fetch.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/widgets/ghost_rich_text.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'community_hub.dart';
+import 'mention_suggest_bar.dart';
 import 'server_common.dart';
 
 /// Metin kanalı: başlık, mesaj akışı ve mesaj yazma alanı.
@@ -310,6 +312,10 @@ class _ServerTextChannelState extends State<ServerTextChannel> {
                 ],
               ),
             ),
+          MentionSuggestBar(
+            controller: widget.messageController,
+            server: server,
+          ),
           _Composer(
             controller: widget.messageController,
             channelName: channel.name,
@@ -522,14 +528,11 @@ class _MessageRow extends StatelessWidget {
                       ),
                     )
                   else
-                  SelectableText(
-                    CommunityDesk.instance.expandEmoji(serverId, message.text),
-                    style: TextStyle(
-                      color: AppColors.textPrimary.withOpacity(0.92),
+                    GhostRichText(
+                      text: CommunityDesk.instance.expandEmoji(
+                          serverId, message.text),
                       fontSize: AppDataService.instance.chatFontSize,
-                      height: 1.4,
                     ),
-                  ),
                   if (!message.text.startsWith('[dosya:') && !message.text.startsWith('!['))
                     _LinkLine(text: message.text),
                   if (message.editedAt != null)

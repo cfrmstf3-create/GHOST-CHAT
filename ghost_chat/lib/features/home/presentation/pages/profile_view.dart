@@ -5,8 +5,10 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
+import '../../../../core/services/custom_status_service.dart';
 import '../../../../core/services/market_service.dart';
 import '../../../../core/models/market_item_model.dart';
+import '../../../../core/widgets/custom_status_dialog.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
@@ -250,6 +252,16 @@ class ProfileView extends StatelessWidget {
           icon: Icons.lock_outline_rounded,
           compact: true,
           onPressed: () => showGhostStoreComingSoonDialog(context),
+        ),
+        ListenableBuilder(
+          listenable: CustomStatusService.instance,
+          builder: (context, _) => GhostButton.secondary(
+            label:
+                CustomStatusService.instance.current?.formatted ?? 'Durum Ayarla',
+            icon: Icons.mood_rounded,
+            compact: true,
+            onPressed: () => showCustomStatusDialog(context),
+          ),
         ),
         GhostButton.secondary(
           label: 'Hesap Değiştir',

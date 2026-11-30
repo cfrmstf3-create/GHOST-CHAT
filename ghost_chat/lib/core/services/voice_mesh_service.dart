@@ -26,6 +26,7 @@ class VoicePeerState {
   DateTime? emoteAt;
   bool knock;
   String admitUid;
+  double volume;
   final RTCVideoRenderer renderer = RTCVideoRenderer();
   RTCPeerConnection? pc;
   RTCRtpSender? audioSender;
@@ -48,6 +49,7 @@ class VoicePeerState {
     this.emoteAt,
     this.knock = false,
     this.admitUid = '',
+    this.volume = 1.0,
   });
 }
 
@@ -71,6 +73,44 @@ class VoiceMeshService extends ChangeNotifier {
   String? _myAvatar;
   bool _muted = false;
   bool _deafened = false;
+  bool _pushToTalk = false;
+  bool _pttActive = false;
+  bool get pushToTalk => _pushToTalk;
+  bool get isPttTalking => _pttActive;
+
+  double getPeerVolume(String uid) => _peers[uid]?.volume ?? 1.0;
+
+  /// Belirli bir katılımcının yerel ses seviyesini %0–%200 arasında ayarlar.
+  Future<void> setPeerVolume(String uid, double volume) async {
+    final clamped = volume.clamp(0.0, 2.0);
+    final peer = _peers[uid];
+    if (peer == null) return;
+    peer.volume = clamped;
+    for (final track in (peer.remoteStream?.getAudioTracks() ?? const [])) {
+      try {
+        await Helper.setVolume(clamped, track);
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  /// Bas-Konuş (Push-to-Talk) modunu açıp kapatır.
+  Future<void> setPushToTalk(bool enabled) async {
+    _pushToTalk = enabled;
+    _pttActive = false;
+    if (enabled) {
+      await updateLocalMedia(muted: true);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// Bas-Konuş tuşuna basılı tutulduğunda mikrofonu geçici olarak açar.
+  Future<void> setPttTalking(bool active) async {
+    if (!_pushToTalk) return;
+    _pttActive = active;
+    await updateLocalMedia(muted: !active);
+  }
   bool _cameraOn = false;
   bool _screenOn = false;
   bool _videoAllowed = true;

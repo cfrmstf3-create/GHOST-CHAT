@@ -147,6 +147,7 @@ class ServerVoiceRoom extends StatelessWidget {
           ),
           _VoiceStrip(channelId: channel.id),
           _SoundAndStage(server: server, channel: channel, user: user),
+          const _PushToTalkBar(),
           _ControlDock(
             isMuted: isMuted,
             isDeafened: isDeafened,
@@ -226,16 +227,19 @@ class _TalkGrid extends StatelessWidget {
               );
             }
             final peer = peers[index - 1];
-            return _ParticipantTile(
-              name: peer.name,
-              avatar: peer.avatar,
-              isMe: false,
-              speaking: !peer.muted,
-              isMuted: peer.muted,
-              isCameraOn: peer.camera,
-              isScreenSharing: peer.screen,
-              renderer: peer.renderer,
-              pulse: pulse,
+            return GestureDetector(
+              onTap: () => _showPeerVolumeDialog(context, peer),
+              child: _ParticipantTile(
+                name: peer.name,
+                avatar: peer.avatar,
+                isMe: false,
+                speaking: !peer.muted,
+                isMuted: peer.muted,
+                isCameraOn: peer.camera,
+                isScreenSharing: peer.screen,
+                renderer: peer.renderer,
+                pulse: pulse,
+              ),
             );
           },
         );
@@ -343,6 +347,119 @@ class _ParticipantTile extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+void _showPeerVolumeDialog(BuildContext context, VoicePeerState peer) {
+  var vol = VoiceMeshService.instance.getPeerVolume(peer.uid);
+  showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          '${peer.name} · Ses Seviyesi',
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '%${(vol * 100).round()}',
+              style: TextStyle(
+                color: AppColors.accent,
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            Slider(
+              value: vol,
+              min: 0.0,
+              max: 2.0,
+              divisions: 20,
+              onChanged: (v) {
+                setLocal(() => vol = v);
+                VoiceMeshService.instance.setPeerVolume(peer.uid, v);
+              },
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              setLocal(() => vol = 1.0);
+              VoiceMeshService.instance.setPeerVolume(peer.uid, 1.0);
+            },
+            child: const Text('Sıfırla (%100)'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tamam'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _PushToTalkBar extends StatelessWidget {
+  const _PushToTalkBar();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: VoiceMeshService.instance,
+      builder: (context, _) {
+        final mesh = VoiceMeshService.instance;
+        final ptt = mesh.pushToTalk;
+        final talking = mesh.isPttTalking;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            children: [
+              FilterChip(
+                selected: ptt,
+                label: const Text('Bas-Konuş (PTT)'),
+                avatar: Icon(
+                  ptt ? Icons.radio_button_checked : Icons.mic_none_rounded,
+                  size: 16,
+                ),
+                onSelected: (v) => mesh.setPushToTalk(v),
+              ),
+              if (ptt)
+                GestureDetector(
+                  onTapDown: (_) => mesh.setPttTalking(true),
+                  onTapUp: (_) => mesh.setPttTalking(false),
+                  onTapCancel: () => mesh.setPttTalking(false),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: talking
+                          ? const Color(0xFF22C55E)
+                          : AppColors.accent,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(
+                      talking ? 'Konuşuyorsun...' : 'Basılı Tutarak Konuş',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -679,3 +796,4 @@ class _VoiceStripState extends State<_VoiceStrip> {
     );
   }
 }
+
