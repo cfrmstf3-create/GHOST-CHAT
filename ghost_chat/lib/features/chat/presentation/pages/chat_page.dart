@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -38,17 +39,22 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   final _inputFocusNode = FocusNode();
-  // Karşı tarafın yazıyor durumu (şimdilik dış kaynaktan beslenmiyor).
-  final bool _isTyping = false;
+  // Karşı tarafın yazıyor durumu.
+  bool _isTyping = false;
+  Timer? _typingTimer;
   File? _selectedImage;
   bool _isUploading = false;
 
   Stream<DocumentSnapshot>? _userStream;
   late final Stream<QuerySnapshot> _messagesStream;
+
+  // Keyboard scroll jump fix
+  double _lastViewInsetBottom = 0.0;
+  double _savedScrollOffset = 0.0;
 
   String get _otherUid => widget.otherUser['uid']?.toString() ?? '';
 
@@ -61,37 +67,84 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final otherUid = _otherUid;
     if (otherUid.isNotEmpty) {
       AppDataService.instance.markMessagesAsRead(otherUid);
     }
     // Akışlar her yeniden çizimde yeniden abone olmasın diye bir kez oluşturulur.
     _userStream = FirestoreService.getUserStream(widget.otherUser['uid'] ?? '');
-    _messagesStream = FirestoreService.getChatMessagesStream(widget.otherUser['uid'] ?? '');
-    
+    _messagesStream =
+        FirestoreService.getChatMessagesStream(widget.otherUser['uid'] ?? '');
+
     // Screenshot protection kontrolü
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.enableScreenshotProtection();
     }
-    
+
     // Bildirimden gelince mesaj listesi en alta kaydır (görünür scroll olmadan)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
-        _scrollController.jumpTo(0); // ListView reverse olduğu için 0 = en yeni mesajlar
+        _scrollController
+            .jumpTo(0); // ListView reverse olduğu için 0 = en yeni mesajlar
       }
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // Screenshot protection'ı devre dışı bırak
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.disableScreenshotProtection();
     }
+    _typingTimer?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    // Detect keyboard open/close to fix scroll jumping
+    final bottomInset = View.of(context).viewInsets.bottom;
+
+    if (_scrollController.hasClients) {
+      // Keyboard is opening (inset increased)
+      if (bottomInset > _lastViewInsetBottom) {
+        _savedScrollOffset = _scrollController.offset;
+      }
+      // Keyboard opened or closed - adjust scroll position after frame
+      else if (bottomInset != _lastViewInsetBottom) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollController.hasClients && mounted) {
+            // If we were at bottom (offset near 0 in reverse list), stay at bottom
+            if (_savedScrollOffset < 50) {
+              _scrollController.jumpTo(0);
+            }
+          }
+        });
+      }
+    }
+
+    _lastViewInsetBottom = bottomInset;
+  }
+
+  // Yazıyor göstergesi — mesaj kutusu değişince çağrılır
+  void _onMessageChanged(String val) {
+    if (!mounted) return;
+    if (val.trim().isNotEmpty && !_isTyping) {
+      setState(() => _isTyping = true);
+    }
+    _typingTimer?.cancel();
+    _typingTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _isTyping = false);
+    });
+    if (val.trim().isEmpty && _isTyping) {
+      setState(() => _isTyping = false);
+    }
   }
 
   Future<void> _pickImage() async {
@@ -112,7 +165,7 @@ class _ChatPageState extends State<ChatPage> {
     String? imageUrl;
     if (_selectedImage != null) {
       setState(() => _isUploading = true);
-      
+
       // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
       try {
         imageUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
@@ -122,7 +175,8 @@ class _ChatPageState extends State<ChatPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor'),
+              content: Text(
+                  '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor'),
               duration: Duration(seconds: 3),
               backgroundColor: Colors.orange,
             ),
@@ -142,7 +196,7 @@ class _ChatPageState extends State<ChatPage> {
         }
         return; // Mesajı gönderme
       }
-      
+
       if (mounted) setState(() => _isUploading = false);
     }
 
@@ -165,9 +219,11 @@ class _ChatPageState extends State<ChatPage> {
       final currentUid = AppDataService.instance.currentUser.uid.isNotEmpty
           ? AppDataService.instance.currentUser.uid
           : FirebaseAuth.instance.currentUser?.uid;
-      final currentUsername = AppDataService.instance.currentUser.username.isNotEmpty
-          ? AppDataService.instance.currentUser.username
-          : (FirebaseAuth.instance.currentUser?.email?.split('@')[0] ?? 'Birisi');
+      final currentUsername =
+          AppDataService.instance.currentUser.username.isNotEmpty
+              ? AppDataService.instance.currentUser.username
+              : (FirebaseAuth.instance.currentUser?.email?.split('@')[0] ??
+                  'Birisi');
 
       if (FirestoreService.isAvailable) {
         // Create notification
@@ -175,17 +231,24 @@ class _ChatPageState extends State<ChatPage> {
           userUid: widget.otherUser['uid'],
           type: 'message',
           title: 'Yeni Mesaj',
-          body: text.isNotEmpty ? '$currentUsername: $text' : '$currentUsername sana bir fotoğraf gönderdi',
+          body: text.isNotEmpty
+              ? '$currentUsername: $text'
+              : '$currentUsername sana bir fotoğraf gönderdi',
           relatedUserUid: currentUid,
         );
       }
 
       if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
+        // Use post frame callback to ensure scroll happens after layout
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollController.hasClients && mounted) {
+            _scrollController.animateTo(
+              0,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOut,
+            );
+          }
+        });
       }
     } catch (e) {
       AppDataService.instance.sendDirectMessage(
@@ -202,7 +265,9 @@ class _ChatPageState extends State<ChatPage> {
     return GhostUserModel(
       uid: widget.otherUser['uid'] ?? '',
       username: widget.otherUser['username'] ?? 'kullanici',
-      fullName: widget.otherUser['fullName'] ?? widget.otherUser['username'] ?? 'Kullanıcı',
+      fullName: widget.otherUser['fullName'] ??
+          widget.otherUser['username'] ??
+          'Kullanıcı',
       email: widget.otherUser['email'] ?? '',
       profileImageUrl: widget.otherUser['profileImageUrl'],
       isOnline: true,
@@ -244,7 +309,8 @@ class _ChatPageState extends State<ChatPage> {
             child: AnimatedBuilder(
               animation: AppDataService.instance,
               builder: (context, _) {
-                final localMessages = AppDataService.instance.getMessagesForUser(_otherUid);
+                final localMessages =
+                    AppDataService.instance.getMessagesForUser(_otherUid);
                 return StreamBuilder<QuerySnapshot>(
                   stream: _messagesStream,
                   builder: (context, snapshot) {
@@ -263,32 +329,38 @@ class _ChatPageState extends State<ChatPage> {
                       );
                     }
 
-                    final remoteMessages = snapshot.hasData ? snapshot.data!.docs : <QueryDocumentSnapshot>[];
+                    final remoteMessages = snapshot.hasData
+                        ? snapshot.data!.docs
+                        : <QueryDocumentSnapshot>[];
                     final hasRemote = remoteMessages.isNotEmpty;
 
                     if (!hasRemote && localMessages.isEmpty) {
                       return GhostEmptyState(
                         icon: Icons.waving_hand_rounded,
                         title: 'Henüz mesaj yok',
-                        message: '$_displayName ile ilk mesajı göndererek sohbeti başlat.',
+                        message:
+                            '$_displayName ile ilk mesajı göndererek sohbeti başlat.',
                       );
                     }
 
                     final List<ChatMessageItem> items;
                     if (hasRemote) {
-                      final myUid = AppDataService.instance.currentUser.uid.isNotEmpty
-                          ? AppDataService.instance.currentUser.uid
-                          : FirebaseAuth.instance.currentUser?.uid;
+                      final myUid =
+                          AppDataService.instance.currentUser.uid.isNotEmpty
+                              ? AppDataService.instance.currentUser.uid
+                              : FirebaseAuth.instance.currentUser?.uid;
                       // Akış createdAt'e göre artan sıralı gelir (kronolojik).
                       items = remoteMessages.map((doc) {
-                        final message = (doc.data() as Map<String, dynamic>?) ?? const {};
+                        final message =
+                            (doc.data() as Map<String, dynamic>?) ?? const {};
                         final ts = message['createdAt'];
                         final sender = message['senderUid']?.toString() ?? '';
                         return ChatMessageItem(
                           id: doc.id,
                           senderUid: sender,
                           text: (message['messageText'] ?? '').toString(),
-                          imageUrl: message['imageUrl'] as String? ?? message['mediaUrl'] as String?,
+                          imageUrl: message['imageUrl'] as String? ??
+                              message['mediaUrl'] as String?,
                           isMe: sender == myUid,
                           time: ts is Timestamp ? ts.toDate() : null,
                           isRead: message['isRead'] == true,
@@ -306,7 +378,8 @@ class _ChatPageState extends State<ChatPage> {
                       messages: items,
                       controller: _scrollController,
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                      onMessageLongPress: (item, _) => _showMobileMessageActions(item),
+                      onMessageLongPress: (item, _) =>
+                          _showMobileMessageActions(item),
                     );
                   },
                 );
@@ -360,7 +433,9 @@ class _ChatPageState extends State<ChatPage> {
                     enabled: isMutual,
                     sending: _isUploading,
                     hasAttachment: _selectedImage != null,
-                    hint: isMutual ? 'Mesaj yaz...' : 'Mesajlaşmak için karşılıklı takipleşin (GT)',
+                    hint: isMutual
+                        ? 'Mesaj yaz...'
+                        : 'Mesajlaşmak için karşılıklı takipleşin (GT)',
                     onAttach: isMutual ? _pickImage : null,
                     onSend: _sendMessage,
                     submitOnEnter: chatIsDesktopPlatform,
@@ -427,7 +502,9 @@ class _ChatPageState extends State<ChatPage> {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
-                        color: isOnline ? AppColors.onlineIndicator : AppColors.hintText,
+                        color: isOnline
+                            ? AppColors.onlineIndicator
+                            : AppColors.hintText,
                       ),
                     ),
                   ],
@@ -481,7 +558,8 @@ class _ChatPageState extends State<ChatPage> {
                   onTap: () {
                     Navigator.pop(ctx);
                     Clipboard.setData(ClipboardData(text: item.text));
-                    showGhostToast(context, 'Mesaj panoya kopyalandı', type: GhostToastType.success);
+                    showGhostToast(context, 'Mesaj panoya kopyalandı',
+                        type: GhostToastType.success);
                   },
                 ),
               if (item.imageUrl != null && item.imageUrl!.isNotEmpty)
@@ -490,7 +568,8 @@ class _ChatPageState extends State<ChatPage> {
                   title: 'Görseli aç',
                   onTap: () {
                     Navigator.pop(ctx);
-                    GhostMediaGalleryDialog.show(context, imageUrl: item.imageUrl!, title: 'Paylaşılan Medya');
+                    GhostMediaGalleryDialog.show(context,
+                        imageUrl: item.imageUrl!, title: 'Paylaşılan Medya');
                   },
                 ),
             ],
@@ -503,8 +582,11 @@ class _ChatPageState extends State<ChatPage> {
   void _showEncryptionSecurityModal(BuildContext context) {
     final myUid = AppDataService.instance.currentUser.uid;
     final otherUid = widget.otherUser['uid']?.toString() ?? '';
-    final otherName = widget.otherUser['fullName'] ?? widget.otherUser['username'] ?? 'Kullanıcı';
-    final safetyCode = GhostGuardService.instance.generateSafetyFingerprint(myUid, otherUid);
+    final otherName = widget.otherUser['fullName'] ??
+        widget.otherUser['username'] ??
+        'Kullanıcı';
+    final safetyCode =
+        GhostGuardService.instance.generateSafetyFingerprint(myUid, otherUid);
 
     showModalBottomSheet(
       context: context,
@@ -528,11 +610,12 @@ class _ChatPageState extends State<ChatPage> {
                     borderRadius: BorderRadius.circular(AppRadius.lg),
                     color: AppColors.successColor.withOpacity(0.14),
                   ),
-                  child: const Icon(Icons.lock_rounded, color: AppColors.successColor, size: 28),
+                  child: const Icon(Icons.lock_rounded,
+                      color: AppColors.successColor, size: 28),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '256-Bit Uçtan Uca Şifreli',
+                  '256-Bit Uçtan Uca Şifreleme (Beta)',
                   style: TextStyle(
                     color: AppColors.primaryText,
                     fontWeight: FontWeight.w700,
@@ -541,9 +624,12 @@ class _ChatPageState extends State<ChatPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Bu sohbetteki mesajlar, aramalar ve paylaşımlar cihazınızda şifrelenir. Ghost sunucuları dahil 3. şahıslar verileri okuyamaz veya dinleyemez.',
+                  'Bu sohbetteki mesajlar, aramalar ve paylaşımlar cihazınızda şifrelenir. Ghost sunucuları dahil 3. şahıslar verileri okuyamaz veya dinleyemez. Bu özellik entegrasyon sürecindedir.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.secondaryText, fontSize: 13.5, height: 1.45),
+                  style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 13.5,
+                      height: 1.45),
                 ),
                 const SizedBox(height: 18),
                 Container(
@@ -558,7 +644,8 @@ class _ChatPageState extends State<ChatPage> {
                     children: [
                       Text(
                         'Güvenlik Kodu ($otherName ile)',
-                        style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                        style: TextStyle(
+                            color: AppColors.secondaryText, fontSize: 12),
                       ),
                       const SizedBox(height: 6),
                       SelectableText(
@@ -602,11 +689,27 @@ bool get chatIsDesktopPlatform =>
         defaultTargetPlatform == TargetPlatform.macOS);
 
 const List<String> _trMonths = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
 ];
 const List<String> _trWeekdays = [
-  'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar',
+  'Pazartesi',
+  'Salı',
+  'Çarşamba',
+  'Perşembe',
+  'Cuma',
+  'Cumartesi',
+  'Pazar',
 ];
 
 /// 14:05 biçiminde saat.
@@ -646,7 +749,8 @@ String chatPreviewText(GhostChatMessage msg, String myUid) {
   return msg.senderUid == myUid ? 'Sen: $body' : body;
 }
 
-bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
 
 /// Görünüm katmanının kullandığı sade mesaj modeli.
 class ChatMessageItem {
@@ -672,7 +776,8 @@ class ChatMessageItem {
     this.source,
   });
 
-  factory ChatMessageItem.fromLocal(GhostChatMessage msg, String myUid) => ChatMessageItem(
+  factory ChatMessageItem.fromLocal(GhostChatMessage msg, String myUid) =>
+      ChatMessageItem(
         id: msg.id,
         senderUid: msg.senderUid,
         text: msg.text,
@@ -693,8 +798,10 @@ class ChatMessageList extends StatelessWidget {
   final List<ChatMessageItem> messages;
   final ScrollController? controller;
   final EdgeInsetsGeometry padding;
-  final void Function(ChatMessageItem item, Offset globalPosition)? onMessageContextMenu;
-  final void Function(ChatMessageItem item, Offset globalPosition)? onMessageLongPress;
+  final void Function(ChatMessageItem item, Offset globalPosition)?
+      onMessageContextMenu;
+  final void Function(ChatMessageItem item, Offset globalPosition)?
+      onMessageLongPress;
   final Widget? header;
 
   const ChatMessageList({
@@ -733,20 +840,24 @@ class ChatMessageList extends StatelessWidget {
         final next = k < n - 1 ? messages[k + 1] : null;
 
         final showDate = msg.time != null &&
-            (prev == null || prev.time == null || !_sameDay(prev.time!, msg.time!));
+            (prev == null ||
+                prev.time == null ||
+                !_sameDay(prev.time!, msg.time!));
         final groupedPrev = prev != null && !showDate && _grouped(prev, msg);
         final nextShowsDate = next != null &&
             next.time != null &&
             msg.time != null &&
             !_sameDay(msg.time!, next.time!);
-        final groupedNext = next != null && !nextShowsDate && _grouped(msg, next);
+        final groupedNext =
+            next != null && !nextShowsDate && _grouped(msg, next);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showDate) ChatDateSeparator(date: msg.time!),
             Padding(
-              padding: EdgeInsets.only(top: groupedPrev ? 2 : (showDate ? 0 : 10)),
+              padding:
+                  EdgeInsets.only(top: groupedPrev ? 2 : (showDate ? 0 : 10)),
               child: ChatMessageBubble(
                 item: msg,
                 groupedWithPrevious: groupedPrev,
@@ -798,7 +909,8 @@ class ChatMessageBubble extends StatelessWidget {
   final ChatMessageItem item;
   final bool groupedWithPrevious;
   final bool groupedWithNext;
-  final void Function(ChatMessageItem item, Offset globalPosition)? onContextMenu;
+  final void Function(ChatMessageItem item, Offset globalPosition)?
+      onContextMenu;
   final void Function(ChatMessageItem item, Offset globalPosition)? onLongPress;
 
   const ChatMessageBubble({
@@ -813,7 +925,9 @@ class ChatMessageBubble extends StatelessWidget {
   void _onLink(BuildContext context, String? href) async {
     final safe = InputSanitizer.safeLink(href);
     if (safe == null) {
-      showGhostToast(context, 'Güvenlik: Şüpheli veya zararlı bağlantı engellendi.', type: GhostToastType.error);
+      showGhostToast(
+          context, 'Güvenlik: Şüpheli veya zararlı bağlantı engellendi.',
+          type: GhostToastType.error);
       return;
     }
 
@@ -879,7 +993,8 @@ class ChatMessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isMe = item.isMe;
-    final bg = isMe ? AppColors.sentMessageColor : AppColors.receivedMessageColor;
+    final bg =
+        isMe ? AppColors.sentMessageColor : AppColors.receivedMessageColor;
     final fg = isMe ? Colors.white : AppColors.primaryText;
     final meta = isMe ? Colors.white.withOpacity(0.72) : AppColors.hintText;
 
@@ -931,7 +1046,8 @@ class ChatMessageBubble extends StatelessWidget {
                 onTapLink: (text, href, title) => _onLink(context, href),
                 styleSheet: _markdownStyle(fg, isMe),
               ),
-              Padding(padding: const EdgeInsets.only(bottom: 1), child: metaRow),
+              Padding(
+                  padding: const EdgeInsets.only(bottom: 1), child: metaRow),
             ],
           );
         }
@@ -968,7 +1084,8 @@ class ChatMessageBubble extends StatelessWidget {
                       right: 8,
                       bottom: 8,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 4),
                         decoration: BoxDecoration(
                           color: Colors.black.withOpacity(0.45),
                           borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -983,12 +1100,17 @@ class ChatMessageBubble extends StatelessWidget {
                                 if (item.time != null)
                                   Text(
                                     chatClockTime(item.time!),
-                                    style: const TextStyle(fontSize: 10.5, color: Colors.white, height: 1),
+                                    style: const TextStyle(
+                                        fontSize: 10.5,
+                                        color: Colors.white,
+                                        height: 1),
                                   ),
                                 if (isMe) ...[
                                   const SizedBox(width: 3),
                                   Icon(
-                                    item.isRead ? Icons.done_all_rounded : Icons.done_rounded,
+                                    item.isRead
+                                        ? Icons.done_all_rounded
+                                        : Icons.done_rounded,
                                     size: 14,
                                     color: Colors.white,
                                   ),
@@ -1023,7 +1145,9 @@ class ChatMessageBubble extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: radius,
-            border: isMe ? null : Border.all(color: AppColors.borderColor.withOpacity(0.6)),
+            border: isMe
+                ? null
+                : Border.all(color: AppColors.borderColor.withOpacity(0.6)),
           ),
           child: content,
         );
@@ -1045,7 +1169,8 @@ class ChatMessageBubble extends StatelessWidget {
   }
 
   MarkdownStyleSheet _markdownStyle(Color fg, bool isMe) {
-    final codeBg = isMe ? Colors.black.withOpacity(0.22) : AppColors.veryLightGray;
+    final codeBg =
+        isMe ? Colors.black.withOpacity(0.22) : AppColors.veryLightGray;
     return MarkdownStyleSheet(
       p: TextStyle(color: fg, fontSize: 14.5, height: 1.38),
       a: TextStyle(
@@ -1055,7 +1180,8 @@ class ChatMessageBubble extends StatelessWidget {
       ),
       strong: TextStyle(color: fg, fontWeight: FontWeight.w700),
       em: TextStyle(color: fg, fontStyle: FontStyle.italic),
-      del: TextStyle(color: fg.withOpacity(0.7), decoration: TextDecoration.lineThrough),
+      del: TextStyle(
+          color: fg.withOpacity(0.7), decoration: TextDecoration.lineThrough),
       code: TextStyle(
         backgroundColor: codeBg,
         color: fg,
@@ -1070,11 +1196,15 @@ class ChatMessageBubble extends StatelessWidget {
       blockquote: TextStyle(color: fg.withOpacity(0.85), fontSize: 14),
       blockquotePadding: const EdgeInsets.fromLTRB(10, 4, 8, 4),
       blockquoteDecoration: BoxDecoration(
-        color: isMe ? Colors.black.withOpacity(0.14) : AppColors.veryLightGray.withOpacity(0.6),
+        color: isMe
+            ? Colors.black.withOpacity(0.14)
+            : AppColors.veryLightGray.withOpacity(0.6),
         borderRadius: const BorderRadius.horizontal(right: Radius.circular(6)),
         border: Border(
           left: BorderSide(
-            color: isMe ? Colors.white.withOpacity(0.75) : AppColors.primaryNeonPurple,
+            color: isMe
+                ? Colors.white.withOpacity(0.75)
+                : AppColors.primaryNeonPurple,
             width: 3,
           ),
         ),
@@ -1118,7 +1248,8 @@ class _ChatComposerState extends State<ChatComposer> {
   bool _showEmoji = false;
   FocusNode? _ownFocusNode;
 
-  FocusNode get _focusNode => widget.focusNode ?? (_ownFocusNode ??= FocusNode());
+  FocusNode get _focusNode =>
+      widget.focusNode ?? (_ownFocusNode ??= FocusNode());
 
   @override
   void dispose() {
@@ -1140,9 +1271,11 @@ class _ChatComposerState extends State<ChatComposer> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
-    if (!isEnter || HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
+    if (!isEnter || HardwareKeyboard.instance.isShiftPressed)
+      return KeyEventResult.ignored;
     // IME kompozisyonu sürerken Enter'ı yutma.
-    if (widget.controller.value.composing.isValid) return KeyEventResult.ignored;
+    if (widget.controller.value.composing.isValid)
+      return KeyEventResult.ignored;
     if (widget.enabled && !widget.sending) widget.onSend();
     return KeyEventResult.handled;
   }
@@ -1170,11 +1303,15 @@ class _ChatComposerState extends State<ChatComposer> {
                     icon: Icons.attach_file_rounded,
                     tooltip: 'Fotoğraf Ekle',
                     onPressed: enabled ? widget.onAttach : null,
-                    color: enabled && widget.onAttach != null ? null : AppColors.hintText.withOpacity(0.5),
+                    color: enabled && widget.onAttach != null
+                        ? null
+                        : AppColors.hintText.withOpacity(0.5),
                   ),
                 ),
                 for (final a in widget.extraActions)
-                  Padding(padding: const EdgeInsets.only(bottom: 2, left: 2), child: a),
+                  Padding(
+                      padding: const EdgeInsets.only(bottom: 2, left: 2),
+                      child: a),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Container(
@@ -1201,7 +1338,10 @@ class _ChatComposerState extends State<ChatComposer> {
                               keyboardType: TextInputType.multiline,
                               textCapitalization: TextCapitalization.sentences,
                               cursorColor: AppColors.primaryNeonPurple,
-                              style: TextStyle(color: AppColors.primaryText, fontSize: 14.5, height: 1.35),
+                              style: TextStyle(
+                                  color: AppColors.primaryText,
+                                  fontSize: 14.5,
+                                  height: 1.35),
                               onTap: () {
                                 if (_showEmoji && !chatIsDesktopPlatform) {
                                   setState(() => _showEmoji = false);
@@ -1210,14 +1350,16 @@ class _ChatComposerState extends State<ChatComposer> {
                               decoration: InputDecoration(
                                 hintText: widget.hint,
                                 hintMaxLines: 1,
-                                hintStyle: TextStyle(color: AppColors.hintText, fontSize: 14),
+                                hintStyle: TextStyle(
+                                    color: AppColors.hintText, fontSize: 14),
                                 filled: false,
                                 isDense: true,
                                 border: InputBorder.none,
                                 enabledBorder: InputBorder.none,
                                 focusedBorder: InputBorder.none,
                                 disabledBorder: InputBorder.none,
-                                contentPadding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+                                contentPadding:
+                                    const EdgeInsets.fromLTRB(16, 12, 4, 12),
                               ),
                             ),
                           ),
@@ -1225,7 +1367,9 @@ class _ChatComposerState extends State<ChatComposer> {
                         Padding(
                           padding: const EdgeInsets.only(right: 4, bottom: 4),
                           child: GhostIconButton(
-                            icon: _showEmoji ? Icons.keyboard_alt_outlined : Icons.emoji_emotions_outlined,
+                            icon: _showEmoji
+                                ? Icons.keyboard_alt_outlined
+                                : Icons.emoji_emotions_outlined,
                             tooltip: _showEmoji ? 'Klavyeye Dön' : 'Emoji',
                             size: 36,
                             active: _showEmoji,
@@ -1266,12 +1410,15 @@ class _ChatComposerState extends State<ChatComposer> {
                                   ? const SizedBox(
                                       width: 18,
                                       height: 18,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2, color: Colors.white),
                                     )
                                   : Icon(
                                       Icons.send_rounded,
                                       size: 20,
-                                      color: canSend ? Colors.white : AppColors.hintText,
+                                      color: canSend
+                                          ? Colors.white
+                                          : AppColors.hintText,
                                     ),
                             ),
                           ),
@@ -1302,8 +1449,10 @@ class _ChatComposerState extends State<ChatComposer> {
                   iconColorSelected: AppColors.primaryNeonPurple,
                   indicatorColor: AppColors.primaryNeonPurple,
                 ),
-                bottomActionBarConfig: const BottomActionBarConfig(enabled: false),
-                searchViewConfig: SearchViewConfig(backgroundColor: AppColors.surfaceColor),
+                bottomActionBarConfig:
+                    const BottomActionBarConfig(enabled: false),
+                searchViewConfig:
+                    SearchViewConfig(backgroundColor: AppColors.surfaceColor),
               ),
             ),
           ),
@@ -1347,14 +1496,20 @@ class ChatAttachmentPreview extends StatelessWidget {
               children: [
                 Text(
                   uploading ? 'Fotoğraf yükleniyor…' : 'Fotoğraf eklendi',
-                  style: TextStyle(color: AppColors.primaryText, fontSize: 13.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                      color: AppColors.primaryText,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  uploading ? 'Lütfen bekleyin' : 'İstersen bir açıklama yazıp gönder',
+                  uploading
+                      ? 'Lütfen bekleyin'
+                      : 'İstersen bir açıklama yazıp gönder',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: AppColors.secondaryText, fontSize: 12),
+                  style:
+                      TextStyle(color: AppColors.secondaryText, fontSize: 12),
                 ),
               ],
             ),
@@ -1365,11 +1520,15 @@ class ChatAttachmentPreview extends StatelessWidget {
               child: SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primaryNeonPurple),
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: AppColors.primaryNeonPurple),
               ),
             )
           else
-            GhostIconButton(icon: Icons.close_rounded, tooltip: 'Kaldır', onPressed: onRemove),
+            GhostIconButton(
+                icon: Icons.close_rounded,
+                tooltip: 'Kaldır',
+                onPressed: onRemove),
         ],
       ),
     );
@@ -1394,13 +1553,16 @@ class ChatFollowBanner extends StatelessWidget {
 
     final title = followsMe
         ? 'Bu kullanıcı seni takip ediyor'
-        : (iFollow ? 'Geri takip bekleniyor' : 'Mesajlaşmak için takipleşmelisiniz');
+        : (iFollow
+            ? 'Geri takip bekleniyor'
+            : 'Mesajlaşmak için takipleşmelisiniz');
     final subtitle = followsMe
         ? 'Mesaj gönderebilmek için sen de geri takip et (GT).'
         : (iFollow
             ? 'Karşı taraf seni geri takip ettiğinde mesajlaşma açılacak.'
             : 'Mesaj gönderebilmek için karşılıklı takipleşmeniz (GT) gerekir.');
-    final iconColor = followsMe ? AppColors.successColor : AppColors.primaryNeonPurple;
+    final iconColor =
+        followsMe ? AppColors.successColor : AppColors.primaryNeonPurple;
 
     return Container(
       width: double.infinity,
@@ -1421,7 +1583,9 @@ class ChatFollowBanner extends StatelessWidget {
             child: Icon(
               followsMe
                   ? Icons.person_add_alt_1_rounded
-                  : (iFollow ? Icons.hourglass_top_rounded : Icons.lock_outline_rounded),
+                  : (iFollow
+                      ? Icons.hourglass_top_rounded
+                      : Icons.lock_outline_rounded),
               color: iconColor,
               size: 18,
             ),
@@ -1434,12 +1598,18 @@ class ChatFollowBanner extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.w600, fontSize: 13.5),
+                  style: TextStyle(
+                      color: AppColors.primaryText,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13.5),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: TextStyle(color: AppColors.secondaryText, fontSize: 12, height: 1.35),
+                  style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 12,
+                      height: 1.35),
                 ),
               ],
             ),
@@ -1490,7 +1660,8 @@ class ChatConversationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasUnread = unread > 0;
-    final name = user.fullName.trim().isNotEmpty ? user.fullName : user.username;
+    final name =
+        user.fullName.trim().isNotEmpty ? user.fullName : user.username;
     return Material(
       color: selected ? AppColors.accentSoft : Colors.transparent,
       borderRadius: BorderRadius.circular(AppRadius.md),
@@ -1524,18 +1695,21 @@ class ChatConversationTile extends StatelessWidget {
                             style: TextStyle(
                               color: AppColors.primaryText,
                               fontSize: 14.5,
-                              fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
+                              fontWeight:
+                                  hasUnread ? FontWeight.w700 : FontWeight.w600,
                             ),
                           ),
                         ),
                         if (user.isVerified) ...[
                           const SizedBox(width: 4),
-                          Icon(Icons.verified_rounded, size: 14, color: AppColors.primaryNeonPurple),
+                          Icon(Icons.verified_rounded,
+                              size: 14, color: AppColors.primaryNeonPurple),
                         ],
                         if (isMutual) ...[
                           const SizedBox(width: 6),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
                               color: AppColors.successColor.withOpacity(0.14),
                               borderRadius: BorderRadius.circular(4),
@@ -1558,8 +1732,12 @@ class ChatConversationTile extends StatelessWidget {
                               time,
                               style: TextStyle(
                                 fontSize: 11.5,
-                                color: hasUnread ? AppColors.primaryNeonPurple : AppColors.hintText,
-                                fontWeight: hasUnread ? FontWeight.w600 : FontWeight.w400,
+                                color: hasUnread
+                                    ? AppColors.primaryNeonPurple
+                                    : AppColors.hintText,
+                                fontWeight: hasUnread
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
                               ),
                             ),
                           ),
@@ -1575,11 +1753,16 @@ class ChatConversationTile extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 13,
-                              fontStyle: previewIsPlaceholder ? FontStyle.italic : FontStyle.normal,
+                              fontStyle: previewIsPlaceholder
+                                  ? FontStyle.italic
+                                  : FontStyle.normal,
                               color: hasUnread
                                   ? AppColors.primaryText
-                                  : (previewIsPlaceholder ? AppColors.hintText : AppColors.secondaryText),
-                              fontWeight: hasUnread ? FontWeight.w500 : FontWeight.w400,
+                                  : (previewIsPlaceholder
+                                      ? AppColors.hintText
+                                      : AppColors.secondaryText),
+                              fontWeight:
+                                  hasUnread ? FontWeight.w500 : FontWeight.w400,
                             ),
                           ),
                         ),
@@ -1618,7 +1801,11 @@ class ChatUnreadPill extends StatelessWidget {
       ),
       child: Text(
         count > 99 ? '99+' : '$count',
-        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700, height: 1),
+        style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            height: 1),
       ),
     );
   }
@@ -1630,7 +1817,8 @@ class ChatUserPicker extends StatefulWidget {
   final ValueChanged<GhostUserModel> onSelected;
   final double maxListHeight;
 
-  const ChatUserPicker({super.key, required this.onSelected, this.maxListHeight = 300});
+  const ChatUserPicker(
+      {super.key, required this.onSelected, this.maxListHeight = 300});
 
   @override
   State<ChatUserPicker> createState() => _ChatUserPickerState();
@@ -1670,7 +1858,8 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
     final data = AppDataService.instance;
     final query = _searchCtrl.text.trim();
     final mutualFriends = data.allUsers
-        .where((u) => u.uid != data.currentUser.uid && data.isMutualFollow(u.uid))
+        .where(
+            (u) => u.uid != data.currentUser.uid && data.isMutualFollow(u.uid))
         .toList();
     final showingResults = query.isNotEmpty;
     final list = showingResults ? _results : mutualFriends;
@@ -1683,7 +1872,8 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
           child: SizedBox(
             width: 22,
             height: 22,
-            child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primaryNeonPurple),
+            child: CircularProgressIndicator(
+                strokeWidth: 2, color: AppColors.primaryNeonPurple),
           ),
         ),
       );
@@ -1696,7 +1886,8 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
                 ? 'Kayıtlı kullanıcı bulunamadı.'
                 : 'Henüz karşılıklı takipleştiğin (GT) kimse yok.\nKeşfet sekmesinden kullanıcıları takip edebilirsin.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.hintText, fontSize: 13, height: 1.45),
+            style: TextStyle(
+                color: AppColors.hintText, fontSize: 13, height: 1.45),
           ),
         ),
       );
@@ -1722,7 +1913,8 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
               subtitle: '@${u.username}',
               trailing: isGT
                   ? const GhostChip(label: 'GT', color: AppColors.successColor)
-                  : Icon(Icons.chevron_right_rounded, color: AppColors.hintText, size: 20),
+                  : Icon(Icons.chevron_right_rounded,
+                      color: AppColors.hintText, size: 20),
               onTap: () => widget.onSelected(u),
             );
           },
@@ -1741,7 +1933,8 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
           onChanged: _onChanged,
         ),
         GhostSectionHeader(
-          title: showingResults ? 'Arama sonuçları' : 'Takipleştiğin kişiler (GT)',
+          title:
+              showingResults ? 'Arama sonuçları' : 'Takipleştiğin kişiler (GT)',
           padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
         ),
         body,
@@ -1777,7 +1970,8 @@ class _TypingIndicator extends StatefulWidget {
   State<_TypingIndicator> createState() => _TypingIndicatorState();
 }
 
-class _TypingIndicatorState extends State<_TypingIndicator> with SingleTickerProviderStateMixin {
+class _TypingIndicatorState extends State<_TypingIndicator>
+    with SingleTickerProviderStateMixin {
   late AnimationController _controller;
 
   @override
