@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import '../../../../core/chat/slash_commands.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
@@ -11,6 +12,7 @@ import '../../../../core/services/voice_mesh_service.dart';
 import '../../../../core/services/voice_room_policy.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../widgets/burner_room_dialog.dart';
 import '../widgets/channel_sidebar.dart';
 import '../widgets/discord_create_server_dialog.dart';
 import '../widgets/server_common.dart';
@@ -201,11 +203,61 @@ class _ServersViewState extends State<ServersView>
   }
 
   Future<void> _sendMessage() async {
-    final text = _msgController.text.trim();
+    var text = _msgController.text.trim();
     if (text.isEmpty || _selectedChannelId == null) return;
     final desk = CommunityDesk.instance;
-    var threadId = desk.focusThreadId ?? '';
     final serverId = _selectedServerId;
+
+    // Slash Komutları (/) yorumla
+    if (SlashCommands.isCommand(text)) {
+      final cmdResult = SlashCommands.execute(text);
+      _msgController.clear();
+      if (cmdResult == null) return;
+      if (cmdResult.openBurnerMinutes != null) {
+        if (mounted) {
+          await showBurnerRoomDialog(
+            context,
+            initialMinutes: cmdResult.openBurnerMinutes!,
+          );
+        }
+        return;
+      }
+      if (cmdResult.poll != null && serverId != null) {
+        final (q, opts) = cmdResult.poll!;
+        final err = await AppDataService.instance.sendChannelMessage(
+          _selectedChannelId!,
+          '📊 Anket: $q',
+          threadId: desk.focusThreadId ?? '',
+        );
+        if (err == null) {
+          final msgs =
+              AppDataService.instance.getChannelMessages(_selectedChannelId!);
+          final msgId = msgs.isNotEmpty
+              ? msgs.last.id
+              : '${DateTime.now().millisecondsSinceEpoch}';
+          await desk.addPoll(
+            serverId: serverId,
+            messageId: msgId,
+            question: q,
+            options: opts,
+          );
+          if (mounted) {
+            showGhostToast(context, 'Anket oluşturuldu: $q');
+          }
+        }
+        return;
+      }
+      if (cmdResult.toastText != null) {
+        if (mounted) {
+          showGhostToast(context, cmdResult.toastText!);
+        }
+        return;
+      }
+      if (cmdResult.messageText == null) return;
+      text = cmdResult.messageText!;
+    }
+
+    var threadId = desk.focusThreadId ?? '';
     if (serverId != null &&
         desk.kindOf(serverId, _selectedChannelId!) == 'forum' &&
         threadId.isEmpty) {

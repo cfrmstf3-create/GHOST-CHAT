@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
@@ -431,6 +432,24 @@ class _PushToTalkBar extends StatelessWidget {
                 ),
                 onSelected: (v) => mesh.setPushToTalk(v),
               ),
+              FilterChip(
+                selected: mesh.proximityAudio,
+                label: const Text('3D Mesafe Sesi'),
+                avatar: Icon(
+                  mesh.proximityAudio
+                      ? Icons.spatial_audio_rounded
+                      : Icons.volume_up_rounded,
+                  size: 16,
+                ),
+                onSelected: (v) => mesh.setProximityAudio(v),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.live_tv_rounded, size: 16),
+                label: Text(mesh.watchUrl.isEmpty
+                    ? 'Birlikte İzle'
+                    : '🎬 ${mesh.watchTitle}'),
+                onPressed: () => _showWatchTogetherDialog(context),
+              ),
               if (ptt)
                 GestureDetector(
                   onTapDown: (_) => mesh.setPttTalking(true),
@@ -462,6 +481,80 @@ class _PushToTalkBar extends StatelessWidget {
       },
     );
   }
+}
+
+Future<void> _showWatchTogetherDialog(BuildContext context) async {
+  final mesh = VoiceMeshService.instance;
+  final urlCtrl = TextEditingController(text: mesh.watchUrl);
+  final titleCtrl = TextEditingController(text: mesh.watchTitle);
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        'Birlikte İzle (Watch-Together)',
+        style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: titleCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Başlık (isteğe bağlı)',
+              hintText: 'Örn. Lo-Fi Kamp Ateşi',
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: urlCtrl,
+            decoration: const InputDecoration(
+              labelText: 'YouTube veya Video Bağlantısı',
+              hintText: 'https://youtube.com/...',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        if (mesh.watchUrl.isNotEmpty)
+          TextButton(
+            onPressed: () {
+              final uri = Uri.tryParse(mesh.watchUrl);
+              if (uri != null) {
+                launchUrl(uri, mode: LaunchMode.externalApplication);
+              }
+            },
+            child: const Text('Aç'),
+          ),
+        if (mesh.watchUrl.isNotEmpty)
+          TextButton(
+            onPressed: () {
+              mesh.clearWatchTogether();
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Durdur',
+                style: TextStyle(color: Colors.redAccent)),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('İptal'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final raw = urlCtrl.text.trim();
+            if (raw.startsWith('https://') || raw.startsWith('http://')) {
+              mesh.setWatchTogether(url: raw, title: titleCtrl.text);
+              Navigator.of(ctx).pop();
+            }
+          },
+          child: const Text('Paylaş'),
+        ),
+      ],
+    ),
+  );
+  urlCtrl.dispose();
+  titleCtrl.dispose();
 }
 
 class _Tag extends StatelessWidget {

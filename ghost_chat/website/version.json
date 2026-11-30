@@ -1,7 +1,7 @@
 {
-  "version": "2.7.0",
-  "build": 10,
+  "version": "3.0.0",
+  "build": 11,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "Spoiler, kod blokları, @mention/#kanal tamamlama, kişi bazlı ses seviyesi (%0-%200), Bas-Konuş (PTT) ve Özel Durum eklendi."
+  "notes": "v3.0: 3D Mesafe Bazlı Ses + Birlikte İzle, Slash Komutları (/), Buharlaşan Odalar ve paralel başlangıç optimizasyonu."
 }

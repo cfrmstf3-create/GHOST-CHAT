@@ -75,8 +75,48 @@ class VoiceMeshService extends ChangeNotifier {
   bool _deafened = false;
   bool _pushToTalk = false;
   bool _pttActive = false;
+  bool _proximityAudio = true;
+  String _watchUrl = '';
+  String _watchTitle = '';
   bool get pushToTalk => _pushToTalk;
   bool get isPttTalking => _pttActive;
+  bool get proximityAudio => _proximityAudio;
+  String get watchUrl => _watchUrl;
+  String get watchTitle => _watchTitle;
+
+  void setProximityAudio(bool enabled) {
+    _proximityAudio = enabled;
+    _applySpatial();
+    notifyListeners();
+  }
+
+  /// Oda içinde ortak izleme (Watch-Together) bağlantısını ayarlar.
+  void setWatchTogether({required String url, String title = ''}) {
+    final clean = url.trim();
+    if (clean.isEmpty) return;
+    _watchUrl = clean;
+    _watchTitle = title.trim().isEmpty ? clean : title.trim();
+    notifyListeners();
+  }
+
+  void clearWatchTogether() {
+    _watchUrl = '';
+    _watchTitle = '';
+    notifyListeners();
+  }
+
+  /// İki nokta arasındaki mesafeye göre mekânsal ses katsayısı (0.08–1.0).
+  static double computeProximityGain(
+    double x1,
+    double y1,
+    double x2,
+    double y2,
+  ) {
+    final dx = x2 - x1;
+    final dy = y2 - y1;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    return (1.15 - dist * 1.35).clamp(0.08, 1.0);
+  }
 
   double getPeerVolume(String uid) => _peers[uid]?.volume ?? 1.0;
 
@@ -395,7 +435,8 @@ class VoiceMeshService extends ChangeNotifier {
   void _applySpatial() {
     for (final peer in _peers.values) {
       final tracks = peer.remoteStream?.getAudioTracks() ?? const [];
-      final volume = _deafened ? 0.0 : _volumeFor(peer.x, peer.y);
+      final base = _deafened ? 0.0 : _volumeFor(peer.x, peer.y);
+      final volume = (base * peer.volume).clamp(0.0, 2.0);
       for (final track in tracks) {
         track.enabled = volume > 0.02;
         if (volume > 0.02) {
@@ -406,10 +447,8 @@ class VoiceMeshService extends ChangeNotifier {
   }
 
   double _volumeFor(double x, double y) {
-    final dx = x - _x;
-    final dy = y - _y;
-    final dist = math.sqrt(dx * dx + dy * dy);
-    final level = (1.15 - dist * 1.35).clamp(0.08, 1.0);
+    final level =
+        _proximityAudio ? computeProximityGain(_x, _y, x, y) : 1.0;
     return (level * AppDataService.instance.speakerGain).toDouble();
   }
 

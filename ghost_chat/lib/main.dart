@@ -16,6 +16,7 @@ import 'core/performance/memory_manager.dart';
 import 'core/services/market_service.dart';
 import 'core/security/root_detection_service.dart';
 import 'core/security/screenshot_service.dart';
+import 'core/services/custom_status_service.dart';
 import 'core/services/ghost_error_log.dart';
 import 'core/services/push_notification_service.dart';
 
@@ -51,9 +52,13 @@ void main() async {
     debugPrint('Firebase offline or running local desktop mode: $e');
   }
 
-  // Çoklu dil tercihini ve kalıcı güvenlik günlüklerini yükle
-  await AppL10n.instance.init();
-  await GhostGuardService.instance.loadPersistedLogs();
+  // Açılış I/O görevlerini paralel çalıştır (daha hızlı başlangıç)
+  await Future.wait([
+    AppL10n.instance.init(),
+    GhostGuardService.instance.loadPersistedLogs(),
+    OfflineSyncService.instance.init(),
+    CustomStatusService.instance.load(),
+  ]);
   RootDetectionService.instance.isRooted().then((rooted) {
     if (rooted) {
       GhostGuardService.instance.logSecurityEvent(
@@ -64,9 +69,6 @@ void main() async {
       );
     }
   });
-
-  // Çevrimdışı kuyruk ve taslak servisini başlat
-  await OfflineSyncService.instance.init();
 
   // Configure image cache for performance
   ImageCacheManager.configure();

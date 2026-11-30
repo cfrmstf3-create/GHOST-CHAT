@@ -73,14 +73,13 @@ class _SplashPageState extends State<SplashPage>
     await AppDataService.instance.ready;
     if (!mounted) return; // H-6: mounted kontrolü
 
-    // Market ürünlerini ve envanteri arka planda yükle (açılışı bloklama)
-    MarketService.instance.loadMarketItems();
+    // Market ürünleri main() içinde zaten yükleniyor; yalnızca kullanıcı envanterini getir
     if (AppDataService.instance.isAuthenticated) {
       final user = AppDataService.instance.currentUser;
       MarketService.instance.loadUserInventory(user.uid);
     }
 
-    await Future.delayed(const Duration(milliseconds: 650));
+    await Future.delayed(const Duration(milliseconds: 350));
     _navigate();
   }
 

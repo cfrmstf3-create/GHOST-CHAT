@@ -12,6 +12,7 @@ import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'community_hub.dart';
 import 'mention_suggest_bar.dart';
 import 'server_common.dart';
+import 'slash_command_bar.dart';
 
 /// Metin kanalı: başlık, mesaj akışı ve mesaj yazma alanı.
 class ServerTextChannel extends StatefulWidget {
@@ -221,6 +222,7 @@ class _ServerTextChannelState extends State<ServerTextChannel> {
                 ? _WelcomeState(channel: channel)
                 : ListView.builder(
                     controller: widget.scrollController,
+                    cacheExtent: 600,
                     padding: const EdgeInsets.only(top: 16, bottom: 12),
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
@@ -312,6 +314,7 @@ class _ServerTextChannelState extends State<ServerTextChannel> {
                 ],
               ),
             ),
+          SlashCommandBar(controller: widget.messageController),
           MentionSuggestBar(
             controller: widget.messageController,
             server: server,
