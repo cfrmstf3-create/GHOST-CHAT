@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/biometric_service.dart';
+import '../widgets/hardware_key_card.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 
 /// Biometric setup page for enabling/disabling biometric login.
@@ -55,10 +56,11 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
     if (enable) {
       // Test biometric authentication first
       setState(() => _toggling = true);
-      final authenticated = await BiometricService.instance.authenticateWithBiometric(
+      final authenticated =
+          await BiometricService.instance.authenticateWithBiometric(
         reason: 'Biyometrik girişi etkinleştirmek için kimliğini doğrula',
       );
-      
+
       if (!authenticated) {
         if (mounted) {
           showGhostToast(
@@ -109,7 +111,9 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         elevation: 0,
-        leading: const GhostBackButton(),
+        leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.pop(context)),
         title: Text(
           'Biyometrik Giriş',
           style: TextStyle(color: AppColors.textPrimary),
@@ -123,7 +127,16 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 600),
-                  child: _available ? _buildAvailableView() : _buildUnavailableView(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _available
+                          ? _buildAvailableView()
+                          : _buildUnavailableView(),
+                      const SizedBox(height: AppSpacing.lg),
+                      const HardwareKeyCard(),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -209,7 +222,8 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.info_outline_rounded, color: AppColors.accent, size: 20),
+                  Icon(Icons.info_outline_rounded,
+                      color: AppColors.accent, size: 20),
                   const SizedBox(width: AppSpacing.sm),
                   Text(
                     'Biyometrik Giriş Hakkında',
@@ -232,7 +246,8 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
               ),
               _InfoItem(
                 icon: Icons.lock_outline_rounded,
-                text: 'İstediğiniz zaman kapatabilir veya şifre ile giriş yapabilirsiniz.',
+                text:
+                    'İstediğiniz zaman kapatabilir veya şifre ile giriş yapabilirsiniz.',
               ),
             ],
           ),

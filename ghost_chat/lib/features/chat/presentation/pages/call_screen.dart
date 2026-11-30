@@ -44,7 +44,8 @@ class CallScreen extends StatefulWidget {
   State<CallScreen> createState() => _CallScreenState();
 }
 
-class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateMixin {
+class _CallScreenState extends State<CallScreen>
+    with SingleTickerProviderStateMixin {
   late final String _callId;
   late final bool _isCaller;
   final WebRTCService _rtc = WebRTCService();
@@ -69,15 +70,17 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
   bool _busy = false; // ekran paylaşımı / kamera geçişi sürerken
   Offset? _pipOffset;
 
-  bool _mirrorLocal = false; // Sağa çevirince sağa, sola çevirince sola (doğal yön)
+  bool _mirrorLocal =
+      false; // Sağa çevirince sağa, sola çevirince sola (doğal yön)
 
   final List<StreamSubscription> _subs = [];
 
   late final AnimationController _pulse;
 
   bool get _isVideoCall => widget.callType == CallType.video;
-  String get _remoteName =>
-      widget.remoteUser.fullName.isNotEmpty ? widget.remoteUser.fullName : widget.remoteUser.username;
+  String get _remoteName => widget.remoteUser.fullName.isNotEmpty
+      ? widget.remoteUser.fullName
+      : widget.remoteUser.username;
 
   // =====================================================================
   // YAŞAM DÖNGÜSÜ
@@ -93,11 +96,17 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       ]);
     }
     _isCaller = !widget.isIncoming;
-    _callId = widget.callId ?? 'call_${DateTime.now().millisecondsSinceEpoch}_${AppDataService.instance.currentUser.uid}';
+    _callId = widget.callId ??
+        'call_${DateTime.now().millisecondsSinceEpoch}_${AppDataService.instance.currentUser.uid}';
     _speakerOn = _isVideoCall;
 
-    _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
-    _renderersReady = Future.wait([_localRenderer.initialize(), _remoteRenderer.initialize()]);
+    _pulse = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1600))
+      ..repeat();
+    _renderersReady = Future.wait([
+      _localRenderer.initialize().catchError((_) {}),
+      _remoteRenderer.initialize().catchError((_) {}),
+    ]);
 
     _listenCallUpdates();
 
@@ -130,9 +139,12 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     _remoteRenderer.srcObject = null;
     _localRenderer.dispose();
     _remoteRenderer.dispose();
-    _rtc.dispose();
-    CallSignalingService.instance.cleanupCall(_callId);
-    FirestoreService.cleanupCallSignaling(_callId);
+    // H-2: _hangUp içinde zaten dispose çağrılmış olabilir, tekrar çağırmaktan kaçın
+    if (!_hangingUp) {
+      _rtc.dispose();
+      CallSignalingService.instance.cleanupCall(_callId);
+      FirestoreService.cleanupCallSignaling(_callId);
+    }
     super.dispose();
   }
 
@@ -149,20 +161,28 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
   // =====================================================================
 
   void _listenCallUpdates() {
-    _subs.add(CallSignalingService.instance.listenToCallUpdates(_callId).listen((data) {
+    _subs.add(CallSignalingService.instance
+        .listenToCallUpdates(_callId)
+        .listen((data) {
       if (!mounted || _state == CallState.ended) return;
       final status = data['status']?.toString();
 
       if (status == 'rejected') {
-        _hangUp(remote: true, reason: _isCaller ? 'Arama reddedildi' : 'Arama sonlandı');
+        _hangUp(
+            remote: true,
+            reason: _isCaller ? 'Arama reddedildi' : 'Arama sonlandı');
         return;
       }
       if (status == 'ended' || status == 'cancelled') {
-        _hangUp(remote: true, reason: _isCaller ? 'Arama sonlandı' : 'Arayan kapattı');
+        _hangUp(
+            remote: true,
+            reason: _isCaller ? 'Arama sonlandı' : 'Arayan kapattı');
         return;
       }
 
-      if (_isCaller && (status == 'inCall' || status == 'accepted') && _state == CallState.ringing) {
+      if (_isCaller &&
+          (status == 'inCall' || status == 'accepted') &&
+          _state == CallState.ringing) {
         _ringTimeout?.cancel();
         setState(() => _state = CallState.connecting);
         _armConnectTimeout();
@@ -172,7 +192,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         _rtc.handleAnswer(Map<String, dynamic>.from(data['answer'] as Map));
       }
 
-      final remoteMedia = _isCaller ? data['answererMedia'] : data['callerMedia'];
+      final remoteMedia =
+          _isCaller ? data['answererMedia'] : data['callerMedia'];
       if (remoteMedia != null) _rtc.applyRemoteState(remoteMedia);
     }));
   }
@@ -206,7 +227,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       final msg = e.toString();
       String reason = 'Mikrofona erişilemedi';
       if (msg.contains('NotFound')) reason = 'Mikrofon bulunamadı';
-      if (msg.contains('NotReadable')) reason = 'Mikrofon başka bir uygulama tarafından kullanılıyor';
+      if (msg.contains('NotReadable')) {
+        reason = 'Mikrofon başka bir uygulama tarafından kullanılıyor';
+      }
       _hangUp(reason: reason);
       return false;
     }
@@ -237,7 +260,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       return;
     }
 
-    _subs.add(CallSignalingService.instance.listenToAnswer(_callId).listen((answer) {
+    _subs.add(
+        CallSignalingService.instance.listenToAnswer(_callId).listen((answer) {
       if (answer.isEmpty) return;
       _ringTimeout?.cancel();
       if (mounted && _state == CallState.ringing) {
@@ -266,9 +290,13 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       if (_state == CallState.ringing) _hangUp(reason: 'Cevap verilmedi');
     });
 
+    if (WebRTCService.isMobile) {
+      await _rtc.startCallForegroundService();
+    }
     if (!await _prepareMedia()) return;
     try {
-      await _rtc.createPeer(callId: _callId, peerUid: widget.remoteUser.uid, isCaller: true);
+      await _rtc.createPeer(
+          callId: _callId, peerUid: widget.remoteUser.uid, isCaller: true);
       await _rtc.makeOffer();
     } catch (e) {
       debugPrint('Offer oluşturulamadı: $e');
@@ -285,18 +313,23 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       _hangUp(reason: 'Mikrofon izni gerekli');
       return;
     }
+    if (WebRTCService.isMobile) {
+      await _rtc.startCallForegroundService();
+    }
     if (!await _prepareMedia()) return;
     if (!withVideo && _rtc.isCameraEnabled) await _rtc.setCameraEnabled(false);
 
     try {
-      await _rtc.createPeer(callId: _callId, peerUid: widget.remoteUser.uid, isCaller: false);
+      await _rtc.createPeer(
+          callId: _callId, peerUid: widget.remoteUser.uid, isCaller: false);
     } catch (e) {
       debugPrint('Peer oluşturulamadı: $e');
       _hangUp(reason: 'Bağlantı başlatılamadı');
       return;
     }
 
-    _subs.add(CallSignalingService.instance.listenToOffer(_callId).listen((offer) {
+    _subs.add(
+        CallSignalingService.instance.listenToOffer(_callId).listen((offer) {
       if (offer.isNotEmpty) _rtc.handleOffer(offer);
     }));
     _subs.add(CallSignalingService.instance
@@ -327,7 +360,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         if (_state != CallState.inCall) {
           setState(() => _state = CallState.inCall);
           _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-            if (mounted) setState(() => _duration += const Duration(seconds: 1));
+            if (mounted) {
+              setState(() => _duration += const Duration(seconds: 1));
+            }
           });
           _rtc.startCallForegroundService();
           _scheduleHideControls();
@@ -339,7 +374,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
           setState(() => _state = CallState.reconnecting);
           _reconnectTimer?.cancel();
           _reconnectTimer = Timer(const Duration(seconds: 25), () {
-            if (_state == CallState.reconnecting) _hangUp(reason: 'Bağlantı koptu');
+            if (_state == CallState.reconnecting) {
+              _hangUp(reason: 'Bağlantı koptu');
+            }
           });
         }
         break;
@@ -374,7 +411,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       });
     }
     Future.delayed(const Duration(milliseconds: 1400), () {
-      if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+      if (mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     });
   }
 
@@ -389,10 +428,15 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
 
   Future<void> _toggleCamera() async {
     if (_busy) return;
-    if (!_rtc.isCameraEnabled && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    if (!_rtc.isCameraEnabled &&
+        !kIsWeb &&
+        (Platform.isAndroid || Platform.isIOS)) {
       final cam = await Permission.camera.request();
       if (!cam.isGranted) {
-        if (mounted) showGhostToast(context, 'Kamera izni verilmedi', type: GhostToastType.warning);
+        if (mounted) {
+          showGhostToast(context, 'Kamera izni verilmedi',
+              type: GhostToastType.warning);
+        }
         return;
       }
     }
@@ -400,7 +444,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     final ok = await _rtc.setCameraEnabled(!_rtc.isCameraEnabled);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (!ok) showGhostToast(context, 'Kamera açılamadı', type: GhostToastType.error);
+    if (!ok) {
+      showGhostToast(context, 'Kamera açılamadı', type: GhostToastType.error);
+    }
   }
 
   Future<void> _toggleScreenShare() async {
@@ -412,7 +458,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       return;
     }
     if (_state != CallState.inCall) {
-      showGhostToast(context, 'Ekran paylaşımı için arama bağlanmalı', type: GhostToastType.warning);
+      showGhostToast(context, 'Ekran paylaşımı için arama bağlanmalı',
+          type: GhostToastType.warning);
       return;
     }
 
@@ -430,7 +477,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     try {
       final started = await _rtc.startScreenShare(source: source);
       if (mounted && started) {
-        showGhostToast(context, 'Ekranınız paylaşılıyor', type: GhostToastType.success);
+        showGhostToast(context, 'Ekranınız paylaşılıyor',
+            type: GhostToastType.success);
       }
     } catch (e) {
       debugPrint('Ekran paylaşımı hatası: $e');
@@ -438,7 +486,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         final msg = e is UnsupportedError || e is StateError
             ? (e is UnsupportedError ? e.message : (e as StateError).message)
             : 'Ekran paylaşımı başlatılamadı';
-        showGhostToast(context, msg ?? 'Ekran paylaşımı başlatılamadı', type: GhostToastType.error);
+        showGhostToast(context, msg ?? 'Ekran paylaşımı başlatılamadı',
+            type: GhostToastType.error);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -497,7 +546,7 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       title: 'Aramayı sonlandır?',
       message: '$_remoteName ile olan arama kapatılacak.',
       confirmLabel: 'Sonlandır',
-      destructive: true,
+      variant: GhostButtonVariant.danger,
     );
     if (ok) _hangUp();
     return false;
@@ -511,7 +560,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
       _remoteRenderer.srcObject?.getVideoTracks().isNotEmpty ?? false;
 
   bool get _showRemoteVideo {
-    if (_state != CallState.inCall && _state != CallState.reconnecting) return false;
+    if (_state != CallState.inCall && _state != CallState.reconnecting) {
+      return false;
+    }
     if (!_remoteHasVideoTrack) return false;
     if (_rtc.remoteStateKnown) return _rtc.remoteState.showsVideo;
     return _isVideoCall; // durum bilgisi henüz gelmediyse arama tipine göre tahmin et
@@ -569,10 +620,12 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Colors.black.withOpacity(_controlsVisible ? 0.55 : 0),
+                            Colors.black
+                                .withOpacity(_controlsVisible ? 0.55 : 0),
                             Colors.transparent,
                             Colors.transparent,
-                            Colors.black.withOpacity(_controlsVisible ? 0.6 : 0),
+                            Colors.black
+                                .withOpacity(_controlsVisible ? 0.6 : 0),
                           ],
                           stops: const [0, 0.22, 0.7, 1],
                         ),
@@ -586,21 +639,26 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                         visible: _controlsVisible || !showVideo,
                         child: _buildTopBar(showVideo),
                       ),
-                      Expanded(child: showVideo ? const SizedBox() : _buildCallerInfo()),
+                      Expanded(
+                          child: showVideo
+                              ? const SizedBox()
+                              : _buildCallerInfo()),
                       if (_rtc.isScreenSharing) _buildScreenShareBanner(),
                       _AnimatedVisibility(
                         visible: _controlsVisible || !showVideo,
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                          child: _state == CallState.ringing && widget.isIncoming
-                              ? _buildIncomingActions()
-                              : _buildControlBar(),
+                          child:
+                              _state == CallState.ringing && widget.isIncoming
+                                  ? _buildIncomingActions()
+                                  : _buildControlBar(),
                         ),
                       ),
                     ],
                   ),
                 ),
-                if (_rtc.isCameraEnabled && _state != CallState.ended) _buildLocalPreview(),
+                if (_rtc.isCameraEnabled && _state != CallState.ended)
+                  _buildLocalPreview(),
               ],
             ),
           ),
@@ -626,7 +684,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
             Positioned(
               left: 16,
               bottom: 120,
-              child: _pill(icon: Icons.mic_off_rounded, label: '$_remoteName sessizde'),
+              child: _pill(
+                  icon: Icons.mic_off_rounded, label: '$_remoteName sessizde'),
             ),
         ],
       ),
@@ -653,7 +712,10 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         if (provider != null)
           Opacity(
             opacity: 0.12,
-            child: Image(image: provider, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox()),
+            child: Image(
+                image: provider,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox()),
           ),
       ],
     );
@@ -667,11 +729,15 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
           IconButton(
             tooltip: 'Geri',
             onPressed: _confirmLeave,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 28),
+            icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                color: Colors.white, size: 28),
           ),
           const SizedBox(width: 4),
           if (overVideo) ...[
-            GhostAvatar(imageUrl: widget.remoteUser.profileImageUrl, name: _remoteName, size: 36),
+            GhostAvatar(
+                imageUrl: widget.remoteUser.profileImageUrl,
+                name: _remoteName,
+                size: 36),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -681,11 +747,15 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                     _remoteName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600),
                   ),
                   Text(
                     _statusText,
-                    style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 12.5),
+                    style: TextStyle(
+                        color: Colors.white.withOpacity(0.75), fontSize: 12.5),
                   ),
                 ],
               ),
@@ -702,13 +772,16 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     final isActive = WebRTCE2EEService.instance.isE2EEActive(_callId);
     final label = isActive ? 'Şifreli Arama' : 'Şifrelenmemiş';
     final icon = isActive ? Icons.lock_rounded : Icons.lock_open_rounded;
-    final color = isActive ? Colors.white.withOpacity(0.85) : Colors.orange.withOpacity(0.85);
-    
+    final color = isActive
+        ? Colors.white.withOpacity(0.85)
+        : Colors.orange.withOpacity(0.85);
+
     return _pill(icon: icon, label: label, color: color);
   }
 
   Widget _buildCallerInfo() {
-    final ringing = _state == CallState.ringing || _state == CallState.connecting;
+    final ringing =
+        _state == CallState.ringing || _state == CallState.connecting;
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -732,7 +805,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                   Container(
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withOpacity(0.12), width: 4),
+                      border: Border.all(
+                          color: Colors.white.withOpacity(0.12), width: 4),
                     ),
                     child: GhostAvatar(
                       imageUrl: widget.remoteUser.profileImageUrl,
@@ -759,7 +833,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
               duration: const Duration(milliseconds: 200),
               child: Text(
                 _statusText,
-                key: ValueKey(_state == CallState.inCall ? 'timer' : _statusText),
+                key: ValueKey(
+                    _state == CallState.inCall ? 'timer' : _statusText),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: _state == CallState.ended
@@ -793,12 +868,16 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.screen_share_rounded, color: Colors.white, size: 18),
+            const Icon(Icons.screen_share_rounded,
+                color: Colors.white, size: 18),
             const SizedBox(width: 8),
             const Flexible(
               child: Text(
                 'Ekranınızı paylaşıyorsunuz',
-                style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600),
               ),
             ),
             const SizedBox(width: 10),
@@ -808,10 +887,13 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                 foregroundColor: Colors.black,
                 minimumSize: const Size(0, 30),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.pill)),
               ),
               onPressed: _busy ? null : _toggleScreenShare,
-              child: const Text('Durdur', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              child: const Text('Durdur',
+                  style:
+                      TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
             ),
           ],
         ),
@@ -861,14 +943,18 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         onTap: ended ? null : _toggleMic,
       ),
       _ControlButton(
-        icon: _rtc.isCameraEnabled ? Icons.videocam_rounded : Icons.videocam_off_rounded,
+        icon: _rtc.isCameraEnabled
+            ? Icons.videocam_rounded
+            : Icons.videocam_off_rounded,
         tooltip: _rtc.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç',
         active: _rtc.isCameraEnabled,
         onTap: ended || _busy ? null : _toggleCamera,
       ),
       if (WebRTCService.screenShareSupported)
         _ControlButton(
-          icon: _rtc.isScreenSharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
+          icon: _rtc.isScreenSharing
+              ? Icons.stop_screen_share_rounded
+              : Icons.screen_share_rounded,
           tooltip: _rtc.isScreenSharing ? 'Paylaşımı durdur' : 'Ekran paylaş',
           active: _rtc.isScreenSharing,
           onTap: ended || _busy ? null : _toggleScreenShare,
@@ -881,7 +967,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         ),
       if (mobile)
         _ControlButton(
-          icon: _speakerOn ? Icons.volume_up_rounded : Icons.phone_in_talk_rounded,
+          icon: _speakerOn
+              ? Icons.volume_up_rounded
+              : Icons.phone_in_talk_rounded,
           tooltip: _speakerOn ? 'Hoparlör' : 'Ahize',
           active: _speakerOn,
           onTap: ended ? null : _toggleSpeaker,
@@ -908,7 +996,12 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
           color: const Color(0xFF15161C).withOpacity(0.92),
           borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(color: Colors.white.withOpacity(0.08)),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 24, offset: const Offset(0, 8))],
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withOpacity(0.35),
+                blurRadius: 24,
+                offset: const Offset(0, 8))
+          ],
         ),
         child: Wrap(
           spacing: 8,
@@ -930,7 +1023,8 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
     final maxY = size.height - h - 12 - pad.bottom;
     final minY = 12 + pad.top + 56;
     _pipOffset ??= Offset(maxX, minY);
-    final off = Offset(_pipOffset!.dx.clamp(12, maxX), _pipOffset!.dy.clamp(minY, maxY));
+    final off = Offset(
+        _pipOffset!.dx.clamp(12, maxX), _pipOffset!.dy.clamp(minY, maxY));
 
     return Positioned(
       left: off.dx,
@@ -952,7 +1046,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
             color: const Color(0xFF15161C),
             borderRadius: BorderRadius.circular(AppRadius.lg),
             border: Border.all(color: Colors.white.withOpacity(0.15)),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 16)],
+            boxShadow: [
+              BoxShadow(color: Colors.black.withOpacity(0.4), blurRadius: 16)
+            ],
           ),
           clipBehavior: Clip.antiAlias,
           child: Stack(
@@ -971,7 +1067,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
                     setState(() => _mirrorLocal = !_mirrorLocal);
                     showGhostToast(
                       context,
-                      _mirrorLocal ? 'Ayna modu açık' : 'Ayna modu kapalı (doğal yön)',
+                      _mirrorLocal
+                          ? 'Ayna modu açık'
+                          : 'Ayna modu kapalı (doğal yön)',
                       duration: const Duration(seconds: 1),
                     );
                   },
@@ -1010,7 +1108,9 @@ class _CallScreenState extends State<CallScreen> with SingleTickerProviderStateM
         children: [
           Icon(icon, size: 13, color: iconColor),
           const SizedBox(width: 6),
-          Text(label, style: TextStyle(color: iconColor, fontSize: 12, fontWeight: FontWeight.w500)),
+          Text(label,
+              style: TextStyle(
+                  color: iconColor, fontSize: 12, fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -1060,8 +1160,13 @@ class _ControlButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = background ?? (active ? (activeColor ?? Colors.white) : Colors.white.withOpacity(0.08));
-    final fg = background != null ? Colors.white : (active ? Colors.black : Colors.white);
+    final bg = background ??
+        (active
+            ? (activeColor ?? Colors.white)
+            : Colors.white.withOpacity(0.08));
+    final fg = background != null
+        ? Colors.white
+        : (active ? Colors.black : Colors.white);
     return Tooltip(
       message: tooltip,
       child: Opacity(
@@ -1069,7 +1174,8 @@ class _ControlButton extends StatelessWidget {
         child: Material(
           color: bg,
           shape: wide
-              ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.pill))
+              ? RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.pill))
               : const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -1112,11 +1218,18 @@ class _CallActionButton extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
-            child: SizedBox(width: size, height: size, child: Icon(icon, color: Colors.white, size: 30)),
+            child: SizedBox(
+                width: size,
+                height: size,
+                child: Icon(icon, color: Colors.white, size: 30)),
           ),
         ),
         const SizedBox(height: 10),
-        Text(label, style: TextStyle(color: Colors.white.withOpacity(0.8), fontSize: 13, fontWeight: FontWeight.w500)),
+        Text(label,
+            style: TextStyle(
+                color: Colors.white.withOpacity(0.8),
+                fontSize: 13,
+                fontWeight: FontWeight.w500)),
       ],
     );
   }
@@ -1181,11 +1294,13 @@ class _DeviceSettingsDialogState extends State<_DeviceSettingsDialog> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        GhostSectionHeader(title: title, padding: const EdgeInsets.fromLTRB(4, 12, 4, 6)),
+        GhostSectionHeader(
+            title: title, padding: const EdgeInsets.fromLTRB(4, 12, 4, 6)),
         if (devices.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: Text('Cihaz bulunamadı', style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
+            child: Text('Cihaz bulunamadı',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13)),
           )
         else
           ...devices.map((d) => GhostListTile(
@@ -1194,7 +1309,8 @@ class _DeviceSettingsDialogState extends State<_DeviceSettingsDialog> {
                 title: d.label.isEmpty ? 'Varsayılan cihaz' : d.label,
                 selected: selected == d.deviceId,
                 trailing: selected == d.deviceId
-                    ? Icon(Icons.check_rounded, color: AppColors.accent, size: 18)
+                    ? Icon(Icons.check_rounded,
+                        color: AppColors.accent, size: 18)
                     : null,
                 onTap: () => onSelect(d.deviceId),
               )),
@@ -1212,15 +1328,20 @@ class _DeviceSettingsDialogState extends State<_DeviceSettingsDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _section('Mikrofon', Icons.mic_rounded, widget.inputs, _input, (id) {
+              _section('Mikrofon', Icons.mic_rounded, widget.inputs, _input,
+                  (id) {
                 setState(() => _input = id);
                 widget.onInput(id);
               }),
-              _section('Hoparlör', Icons.volume_up_rounded, widget.outputs, _output, (id) {
+              _section(
+                  'Hoparlör', Icons.volume_up_rounded, widget.outputs, _output,
+                  (id) {
                 setState(() => _output = id);
                 widget.onOutput(id);
               }),
-              _section('Kamera', Icons.videocam_rounded, widget.cameras, _camera, (id) {
+              _section(
+                  'Kamera', Icons.videocam_rounded, widget.cameras, _camera,
+                  (id) {
                 setState(() => _camera = id);
                 widget.onCamera(id);
               }),
@@ -1229,7 +1350,10 @@ class _DeviceSettingsDialogState extends State<_DeviceSettingsDialog> {
         ),
       ),
       actions: [
-        GhostButton(label: 'Tamam', compact: true, onPressed: () => Navigator.pop(context)),
+        GhostButton(
+            label: 'Tamam',
+            compact: true,
+            onPressed: () => Navigator.pop(context)),
       ],
     );
   }

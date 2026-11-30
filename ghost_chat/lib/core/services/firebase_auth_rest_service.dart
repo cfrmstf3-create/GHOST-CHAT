@@ -5,9 +5,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
 import 'app_data_service.dart';
+import 'firestore_service.dart';
 import 'token_service.dart';
 import 'session_service.dart';
 import 'mfa_service.dart';
+import '../security/e2ee_service.dart';
+import '../security/secure_storage_service.dart';
 
 class FirebaseAuthRestService {
   static const String _apiKey = 'AIzaSyCck-ZZg8qWRthly8gs4JSQbF9M8_AYkIQ';
@@ -439,5 +442,67 @@ class FirebaseAuthRestService {
     } catch (e) {
       debugPrint('Error revoking session: $e');
     }
+  }
+
+  /// Hesabı ve ilişkili verileri kalıcı olarak siler
+  /// (Google Play & App Store hesap silme politikası uyumu).
+  static Future<void> deleteAccountPermanently({
+    required String uid,
+    String? email,
+    String? password,
+  }) async {
+    // 1. İsteğe bağlı yeniden doğrulama (taze ID token için)
+    if (email != null &&
+        email.isNotEmpty &&
+        password != null &&
+        password.isNotEmpty) {
+      await signInWithEmail(email: email, password: password);
+    }
+
+    final idToken = await AuthTokenManager.instance.getValidIdToken();
+
+    // 2. Firestore üzerindeki kullanıcı, özel MFA/E2EE ve gönderi verilerini sil
+    await FirestoreService.deleteUserData(uid);
+    await revokeCurrentSession(uid);
+
+    // 3. Firebase Auth kaydını sil (önce native SDK, olmazsa REST accounts:delete)
+    var authDeleted = false;
+    if (!kIsWeb && !Platform.isLinux) {
+      try {
+        final fbUser = FirebaseAuth.instance.currentUser;
+        if (fbUser != null && fbUser.uid == uid) {
+          await fbUser.delete();
+          authDeleted = true;
+        }
+      } catch (e) {
+        debugPrint('Native FirebaseAuth delete fallback to REST: $e');
+      }
+    }
+
+    if (!authDeleted && idToken != null && idToken.isNotEmpty) {
+      final url = Uri.parse(
+        'https://identitytoolkit.googleapis.com/v1/accounts:delete?key=$_apiKey',
+      );
+      final res = await SecureHttp.client.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'idToken': idToken}),
+      );
+      if (res.statusCode != 200) {
+        final body = jsonDecode(res.body);
+        final code = body['error']?['message'] as String? ?? 'DELETE_FAILED';
+        if (code.contains('CREDENTIAL_TOO_OLD_LOGIN_AGAIN')) {
+          throw Exception(
+            'Güvenlik gereği hesabınızı silmek için şifrenizi girerek yeniden doğrulama yapmalısınız.',
+          );
+        }
+        throw Exception('Hesap silinemedi: $code');
+      }
+    }
+
+    // 4. Yerel şifreli kasayı ve oturumu tamamen sıfırla
+    await AuthTokenManager.instance.clear();
+    await SecureStorageService.instance.deleteByPrefix('e2ee.');
+    E2EEService.instance.reset();
   }
 }

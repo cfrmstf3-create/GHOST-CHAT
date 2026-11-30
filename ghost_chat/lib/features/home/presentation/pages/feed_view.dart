@@ -1,17 +1,24 @@
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/widgets/ghost_report_dialog.dart';
+import '../../../../core/widgets/ghost_user_quick_sheet.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
 import '../../../../core/algorithms/spam_detection_service.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
 import 'profile_view.dart' show ProfileAvatar;
 import 'search_view.dart';
+import '../widgets/story_rail.dart';
 
 class FeedView extends StatefulWidget {
   final VoidCallback onOpenChat;
@@ -22,19 +29,35 @@ class FeedView extends StatefulWidget {
 }
 
 class _FeedViewState extends State<FeedView> {
-  static const double _maxContentWidth = 640;
+  static const double _maxContentWidth = 660;
 
   final _postController = TextEditingController();
   File? _selectedImage;
   File? _selectedVideo;
   bool _isUploadingImage = false;
   int _feedFilterIndex = 0; // 0: En yeniler, 1: Popüler
+  String _selectedTopicTag = ''; // '' = Tümü
+  String _composerTag = '#genel';
+  bool _isAdminUser = false;
+
+  static const List<String> _feedTopics = [
+    '#genel',
+    '#sohbet',
+    '#yazilim',
+    '#siber',
+    '#oyun',
+    '#duyuru',
+  ];
 
   @override
   void initState() {
     super.initState();
-    // "Paylaş" butonunun etkinliği metne bağlı olduğundan yeniden çiz.
     _postController.addListener(_onComposerChanged);
+    AdminPanelView.isCurrentUserAdmin().then((v) {
+      if (mounted && v != _isAdminUser) {
+        setState(() => _isAdminUser = v);
+      }
+    });
   }
 
   void _onComposerChanged() {
@@ -59,7 +82,7 @@ class _FeedViewState extends State<FeedView> {
   }
 
   void _removeSelectedImage() {
-    setState(() => _selectedImage = null);
+    if (mounted) setState(() => _selectedImage = null);
   }
 
   Future<void> _pickVideo() async {
@@ -73,34 +96,25 @@ class _FeedViewState extends State<FeedView> {
   }
 
   void _removeSelectedVideo() {
-    setState(() => _selectedVideo = null);
+    if (mounted) setState(() => _selectedVideo = null);
   }
 
   Future<void> _submitPost() async {
     final text = _postController.text.trim();
-    if (text.isEmpty && _selectedImage == null && _selectedVideo == null)
+    if (text.isEmpty && _selectedImage == null && _selectedVideo == null) {
       return;
+    }
 
     String? uploadedUrl;
     if (_selectedImage != null) {
       setState(() => _isUploadingImage = true);
 
-      // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
       try {
         uploadedUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
       } on BackendUnavailableException catch (e) {
-        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
         debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
-        if (mounted) {
-          showGhostToast(
-            context,
-            '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
-            type: GhostToastType.warning,
-          );
-        }
         uploadedUrl = await MediaService.processAndUploadImage(_selectedImage!);
       } catch (e) {
-        // Virüs, rate limit, auth hataları - fallback yapma
         if (mounted) {
           setState(() => _isUploadingImage = false);
           showGhostToast(
@@ -109,7 +123,7 @@ class _FeedViewState extends State<FeedView> {
             type: GhostToastType.error,
           );
         }
-        return; // Post'u gönderme
+        return;
       }
 
       if (mounted) setState(() => _isUploadingImage = false);
@@ -117,18 +131,38 @@ class _FeedViewState extends State<FeedView> {
 
     String? videoUrl;
     if (_selectedVideo != null) {
-      // H-11: Video yerel path'i Firestore'a kaydedilemez, yükleme özelliği yakında
-      if (mounted) {
-        showGhostToast(context, 'Video yükleme özelliği yakında geliyor 🎬');
+      setState(() => _isUploadingImage = true);
+      videoUrl = await MediaService.processAndUploadVideo(_selectedVideo!);
+      if (mounted) setState(() => _isUploadingImage = false);
+      if (videoUrl == null) {
+        if (mounted) {
+          showGhostToast(
+            context,
+            AppL10n.instance.tr(
+              'Video buluta yüklenemedi (boyut sınırı veya depolama kapalı). Kısa klip deneyin.',
+              'Could not upload video (size limit or cloud storage not enabled).',
+            ),
+            type: GhostToastType.warning,
+          );
+        }
+        if (text.isEmpty && uploadedUrl == null) return;
       }
-      videoUrl = null; // Yerel path'i asla kaydetme
     }
 
-    AppDataService.instance.addPost(
-      text,
-      mediaUrl: uploadedUrl,
-      videoUrl: videoUrl,
-    );
+    try {
+      AppDataService.instance.addPost(
+        text,
+        tag: _composerTag,
+        mediaUrl: uploadedUrl,
+        videoUrl: videoUrl,
+      );
+    } catch (e) {
+      if (mounted) {
+        showGhostToast(context, '$e', type: GhostToastType.error);
+      }
+      return;
+    }
+
     _postController.clear();
     if (!mounted) return;
     setState(() {
@@ -136,8 +170,12 @@ class _FeedViewState extends State<FeedView> {
       _selectedVideo = null;
     });
 
-    showGhostToast(context, 'Gönderin yayınlandı.',
-        type: GhostToastType.success, duration: const Duration(seconds: 2));
+    showGhostToast(
+      context,
+      AppL10n.instance.tr('Gönderin yayınlandı.', 'Your post is live.'),
+      type: GhostToastType.success,
+      duration: const Duration(seconds: 2),
+    );
   }
 
   void _openSearch() {
@@ -155,21 +193,22 @@ class _FeedViewState extends State<FeedView> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppL10n.instance;
     return AnimatedBuilder(
       animation: AppDataService.instance,
       builder: (context, _) {
         final data = AppDataService.instance;
         final rawPosts = data.posts;
+        final announcements = data.activeAnnouncements;
+        final onlineCount =
+            data.allUsers.where((u) => u.isRecentlyActive).length +
+                (data.currentUser.isOnline ? 1 : 0);
 
-        // Spam filtresi uygulanacak mı?
-        final filteredPosts = data.spamFilterEnabled
+        final spamFiltered = data.spamFilterEnabled
             ? rawPosts.where((post) {
-                // Spam içerik kontrolü
                 if (SpamDetectionService.isSpamContent(post.content)) {
                   return false;
                 }
-
-                // Bot hesap kontrolü (yazar bilgisi mevcutsa)
                 final author = data.allUsers.firstWhere(
                   (u) => u.uid == post.authorUid,
                   orElse: () => GhostUserModel(
@@ -182,21 +221,31 @@ class _FeedViewState extends State<FeedView> {
                 if (SpamDetectionService.isBotAccount(author)) {
                   return false;
                 }
-
                 return true;
               }).toList()
             : rawPosts;
 
-        // Sıralama algoritması uygula
+        final topicFiltered = _selectedTopicTag.isEmpty
+            ? spamFiltered
+            : spamFiltered.where((p) {
+                final tagMatch = (p.tag ?? '').toLowerCase() ==
+                    _selectedTopicTag.toLowerCase();
+                final contentMatch = p.content
+                    .toLowerCase()
+                    .contains(_selectedTopicTag.toLowerCase());
+                return tagMatch || contentMatch;
+              }).toList();
+
         final posts = _feedFilterIndex == 1
-            ? TrendingAlgorithmService.rankPosts(filteredPosts)
-            : filteredPosts;
+            ? TrendingAlgorithmService.rankPosts(topicFiltered)
+            : topicFiltered;
         final currentUser = data.currentUser;
 
         return Scaffold(
           backgroundColor: AppColors.background,
           body: LayoutBuilder(
             builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 750;
               final hPad =
                   constraints.maxWidth < 480 ? AppSpacing.md : AppSpacing.lg;
 
@@ -213,45 +262,161 @@ class _FeedViewState extends State<FeedView> {
 
               return CustomScrollView(
                 slivers: [
-                  // Başlık
+                  // Üst Başlık & Hızlı Arama Çubuğu
                   SliverToBoxAdapter(
                     child: constrained(
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                            4, AppSpacing.xl, 0, AppSpacing.lg),
-                        child: Row(
+                        padding: EdgeInsets.fromLTRB(
+                            2, narrow ? 12 : AppSpacing.xl, 2, AppSpacing.md),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Ana Akış',
-                                    style: TextStyle(
-                                      color: AppColors.textPrimary,
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: -0.3,
-                                      height: 1.2,
-                                    ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          if (!narrow) ...[
+                                            Text(
+                                              l10n.tr('Ana Akış', 'Home Feed'),
+                                              style: TextStyle(
+                                                color: AppColors.textPrimary,
+                                                fontSize: 23,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.4,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                          ],
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 9, vertical: 3.5),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.successColor
+                                                  .withOpacity(0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                      AppRadius.pill),
+                                              border: Border.all(
+                                                color: AppColors.successColor
+                                                    .withOpacity(0.28),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Container(
+                                                  width: 7,
+                                                  height: 7,
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                    color:
+                                                        AppColors.successColor,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  l10n.tr(
+                                                    '$onlineCount çevrimiçi',
+                                                    '$onlineCount online',
+                                                  ),
+                                                  style: const TextStyle(
+                                                    color:
+                                                        AppColors.successColor,
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (!narrow) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          l10n.tr(
+                                            'Topluluktan gerçek zamanlı güvenli paylaşımlar',
+                                            'Real-time encrypted community stream',
+                                          ),
+                                          style: TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Topluluktan son paylaşımlar',
-                                    style: TextStyle(
-                                      color: AppColors.textSecondary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w500,
-                                      height: 1.3,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                                GhostIconButton(
+                                  icon: Icons.sync_rounded,
+                                  tooltip: l10n.tr('Akışı yenile', 'Refresh'),
+                                  background: AppColors.surface,
+                                  onPressed: () => data.syncNow(),
+                                ),
+                              ],
                             ),
-                            GhostIconButton(
-                              icon: Icons.search_rounded,
-                              tooltip: 'Keşfet ve ara',
-                              onPressed: _openSearch,
+                            const SizedBox(height: 14),
+                            // Tıklanabilir hızlı keşfet çubuğu
+                            Material(
+                              color: AppColors.surface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.md),
+                                side: BorderSide(color: AppColors.border),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: _openSearch,
+                                hoverColor:
+                                    AppColors.surfaceHover.withOpacity(0.35),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 11),
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.search_rounded,
+                                          size: 19, color: AppColors.accent),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          l10n.tr(
+                                            'Gönderi, #etiket veya @kullanıcı ara...',
+                                            'Search posts, #hashtags or @users...',
+                                          ),
+                                          style: TextStyle(
+                                            color: AppColors.textMuted,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.surfaceAlt,
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: AppColors.border),
+                                        ),
+                                        child: Text(
+                                          l10n.tr('Keşfet', 'Explore'),
+                                          style: TextStyle(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -259,58 +424,130 @@ class _FeedViewState extends State<FeedView> {
                     ),
                   ),
 
-                  // Gönderi oluşturma kutusu
-                  SliverToBoxAdapter(
-                      child: constrained(_buildComposer(currentUser))),
+                  // Küresel Sistem Duyuruları (Admin Konsolu üzerinden canlı)
+                  if (announcements.isNotEmpty)
+                    SliverToBoxAdapter(
+                      child: constrained(
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                          child: Column(
+                            children: [
+                              for (final ann in announcements.take(2))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: _AnnouncementBannerCard(
+                                    announcement: ann,
+                                    onDismiss: () =>
+                                        data.dismissAnnouncement(ann.id),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
 
-                  // Filtre sekmeleri
+                  // 24 saatlik hikayeler
+                  SliverToBoxAdapter(
+                    child: constrained(
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: AppSpacing.md),
+                        child: StoryRail(),
+                      ),
+                    ),
+                  ),
+
+                  // Gönderi Oluşturucu
+                  SliverToBoxAdapter(
+                    child: constrained(_buildComposer(currentUser)),
+                  ),
+
+                  // Konu Etiketleri + Sıralama Sekmeleri
                   SliverToBoxAdapter(
                     child: constrained(
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
                             0, AppSpacing.lg, 0, AppSpacing.md),
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            _FilterTab(
-                              label: 'En yeniler',
-                              icon: Icons.schedule_rounded,
-                              selected: _feedFilterIndex == 0,
-                              onTap: () => setState(() => _feedFilterIndex = 0),
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                            _FilterTab(
-                              label: 'Popüler',
-                              icon: Icons.trending_up_rounded,
-                              selected: _feedFilterIndex == 1,
-                              onTap: () => setState(() => _feedFilterIndex = 1),
-                            ),
-                            const Spacer(),
-                            if (posts.isNotEmpty)
-                              Text(
-                                '${posts.length} gönderi',
-                                style: TextStyle(
-                                  color: AppColors.textMuted,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.3,
-                                ),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  _TopicPill(
+                                    label: l10n.tr('Tümü', 'All'),
+                                    selected: _selectedTopicTag.isEmpty,
+                                    onTap: () => setState(
+                                        () => _selectedTopicTag = ''),
+                                  ),
+                                  for (final t in _feedTopics) ...[
+                                    const SizedBox(width: 6),
+                                    _TopicPill(
+                                      label: t,
+                                      selected: _selectedTopicTag == t,
+                                      onTap: () => setState(() =>
+                                          _selectedTopicTag =
+                                              _selectedTopicTag == t ? '' : t),
+                                    ),
+                                  ],
+                                ],
                               ),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                _FilterTab(
+                                  label: l10n.tr('En yeniler', 'Latest'),
+                                  icon: Icons.schedule_rounded,
+                                  selected: _feedFilterIndex == 0,
+                                  onTap: () =>
+                                      setState(() => _feedFilterIndex = 0),
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                _FilterTab(
+                                  label: l10n.tr('Popüler', 'Trending'),
+                                  icon: Icons.local_fire_department_outlined,
+                                  selected: _feedFilterIndex == 1,
+                                  onTap: () =>
+                                      setState(() => _feedFilterIndex = 1),
+                                ),
+                                const Spacer(),
+                                if (posts.isNotEmpty)
+                                  Text(
+                                    l10n.tr('${posts.length} gönderi',
+                                        '${posts.length} posts'),
+                                    style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
                     ),
                   ),
 
-                  // Gönderiler veya boş durum
+                  // Gönderiler veya Boş Durum
                   if (posts.isEmpty)
                     SliverToBoxAdapter(
                       child: constrained(
-                        const GhostCard(
+                        GhostCard(
                           child: GhostEmptyState(
                             icon: Icons.forum_outlined,
-                            title: 'Henüz gönderi yok',
-                            message:
-                                'Aklındakileri yukarıdan yazarak ilk gönderiyi sen paylaş.',
+                            title: _selectedTopicTag.isNotEmpty
+                                ? l10n.tr(
+                                    '$_selectedTopicTag etiketinde gönderi yok',
+                                    'No posts in $_selectedTopicTag',
+                                  )
+                                : l10n.tr('Henüz gönderi yok', 'No posts yet'),
+                            message: l10n.tr(
+                              'Yukarıdaki kutudan ilk paylaşımı yaparak sohbeti başlatabilirsin.',
+                              'Share your thoughts above to start the conversation.',
+                            ),
                           ),
                         ),
                       ),
@@ -343,10 +580,12 @@ class _FeedViewState extends State<FeedView> {
   }
 
   // ------------------------------------------------------------------
-  // GÖNDERİ OLUŞTURMA
+  // GÖNDERİ OLUŞTURMA KUTUSU
   // ------------------------------------------------------------------
 
   Widget _buildComposer(GhostUserModel currentUser) {
+    final l10n = AppL10n.instance;
+    final charCount = _postController.text.length;
     final canSubmit = !_isUploadingImage &&
         (_postController.text.trim().isNotEmpty ||
             _selectedImage != null ||
@@ -354,6 +593,9 @@ class _FeedViewState extends State<FeedView> {
 
     return GhostCard(
       padding: const EdgeInsets.all(16),
+      borderColor: _postController.text.isNotEmpty
+          ? AppColors.accent.withOpacity(0.45)
+          : AppColors.border,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -363,7 +605,8 @@ class _FeedViewState extends State<FeedView> {
               ProfileAvatar(
                 imageUrl: currentUser.profileImageUrl,
                 name: currentUser.fullName,
-                size: 40,
+                size: 42,
+                isOnline: currentUser.isOnline,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -371,25 +614,29 @@ class _FeedViewState extends State<FeedView> {
                   controller: _postController,
                   maxLines: 8,
                   minLines: 2,
+                  maxLength: 500,
                   style: TextStyle(
                     color: AppColors.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                    height: 1.4,
+                    fontSize: 14.5,
+                    height: 1.45,
                   ),
                   cursorColor: AppColors.accent,
                   decoration: InputDecoration(
-                    hintText: 'Aklından ne geçiyor?',
+                    hintText: l10n.tr(
+                      'Toplulukla ne paylaşmak istersin?',
+                      'What would you like to share?',
+                    ),
                     hintStyle: TextStyle(
                       color: AppColors.textMuted,
-                      fontSize: 14,
+                      fontSize: 14.5,
                     ),
+                    counterText: '',
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
                     filled: false,
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
                   ),
                 ),
               ),
@@ -413,10 +660,10 @@ class _FeedViewState extends State<FeedView> {
                   right: 8,
                   child: GhostIconButton(
                     icon: Icons.close_rounded,
-                    tooltip: 'Görseli kaldır',
+                    tooltip: l10n.tr('Görseli kaldır', 'Remove image'),
                     size: 32,
                     color: Colors.white,
-                    background: Colors.black.withOpacity(0.6),
+                    background: Colors.black.withOpacity(0.65),
                     onPressed: _removeSelectedImage,
                   ),
                 ),
@@ -455,18 +702,16 @@ class _FeedViewState extends State<FeedView> {
                             color: AppColors.textPrimary,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            height: 1.3,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Paylaşıma hazır video',
+                          l10n.tr('Paylaşıma hazır video', 'Video ready'),
                           style: TextStyle(
                             color: AppColors.textSecondary,
-                            fontSize: 13,
-                            height: 1.3,
+                            fontSize: 12.5,
                           ),
                         ),
                       ],
@@ -474,7 +719,7 @@ class _FeedViewState extends State<FeedView> {
                   ),
                   GhostIconButton(
                     icon: Icons.close_rounded,
-                    tooltip: 'Videoyu kaldır',
+                    tooltip: l10n.tr('Videoyu kaldır', 'Remove video'),
                     size: 32,
                     onPressed: _removeSelectedVideo,
                   ),
@@ -484,30 +729,98 @@ class _FeedViewState extends State<FeedView> {
           ],
           const SizedBox(height: 12),
           Divider(height: 1, color: AppColors.border),
-          const SizedBox(height: 12),
-          Row(
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              GhostIconButton(
-                icon: Icons.image_outlined,
-                tooltip: 'Fotoğraf ekle',
-                size: 36,
-                color: _selectedImage != null ? AppColors.accent : null,
-                onPressed: _pickImage,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GhostIconButton(
+                    icon: Icons.image_outlined,
+                    tooltip: l10n.tr('Fotoğraf ekle', 'Add photo'),
+                    size: 36,
+                    color: _selectedImage != null ? AppColors.accent : null,
+                    background:
+                        _selectedImage != null ? AppColors.accentSoft : null,
+                    onPressed: _pickImage,
+                  ),
+                  const SizedBox(width: 4),
+                  GhostIconButton(
+                    icon: Icons.videocam_outlined,
+                    tooltip: l10n.tr('Video ekle', 'Add video'),
+                    size: 36,
+                    color: _selectedVideo != null ? AppColors.accent : null,
+                    background:
+                        _selectedVideo != null ? AppColors.accentSoft : null,
+                    onPressed: _pickVideo,
+                  ),
+                  const SizedBox(width: 8),
+                  PopupMenuButton<String>(
+                    tooltip: l10n.tr('Konu etiketi seç', 'Choose topic'),
+                    onSelected: (v) => setState(() => _composerTag = v),
+                    itemBuilder: (_) => [
+                      for (final t in _feedTopics)
+                        PopupMenuItem(value: t, child: Text(t)),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceAlt,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.tag_rounded,
+                              size: 14, color: AppColors.accent),
+                          const SizedBox(width: 4),
+                          Text(
+                            _composerTag.replaceFirst('#', ''),
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.expand_more_rounded,
+                              size: 15, color: AppColors.textMuted),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: AppSpacing.xs),
-              GhostIconButton(
-                icon: Icons.videocam_outlined,
-                tooltip: 'Video ekle',
-                size: 36,
-                color: _selectedVideo != null ? AppColors.accent : null,
-                onPressed: _pickVideo,
-              ),
-              const Spacer(),
-              GhostButton(
-                label: 'Paylaş',
-                compact: true,
-                loading: _isUploadingImage,
-                onPressed: canSubmit ? _submitPost : null,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (charCount > 0) ...[
+                    Text(
+                      '$charCount/500',
+                      style: TextStyle(
+                        color: charCount > 450
+                            ? AppColors.warningColor
+                            : AppColors.textMuted,
+                        fontSize: 11.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  GhostButton(
+                    label: l10n.tr('Paylaş', 'Post'),
+                    icon: Icons.send_rounded,
+                    compact: true,
+                    loading: _isUploadingImage,
+                    onPressed: canSubmit ? _submitPost : null,
+                  ),
+                ],
               ),
             ],
           ),
@@ -521,6 +834,7 @@ class _FeedViewState extends State<FeedView> {
   // ------------------------------------------------------------------
 
   Widget _buildPostCard(GhostPostModel post, AppDataService data) {
+    final l10n = AppL10n.instance;
     final isMyPost = post.authorUid == data.currentUser.uid;
     final isMutual = data.isMutualFollow(post.authorUid);
     final linkScan =
@@ -533,7 +847,8 @@ class _FeedViewState extends State<FeedView> {
               uid: post.authorUid,
               username: post.authorUsername,
               fullName: post.authorName,
-              email: ''),
+              email: '',
+            ),
     );
     final avatarSource =
         (post.authorAvatar != null && post.authorAvatar!.isNotEmpty)
@@ -554,90 +869,173 @@ class _FeedViewState extends State<FeedView> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Yazar başlığı
+          // Yazar Başlığı
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
+            padding: const EdgeInsets.fromLTRB(16, 15, 8, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ProfileAvatar(
-                    imageUrl: avatarSource, name: post.authorName, size: 42),
+                  imageUrl: avatarSource,
+                  name: post.authorName,
+                  size: 42,
+                  isOnline: authorUser.isRecentlyActive ? true : null,
+                  onTap: () => GhostUserQuickSheet.show(context, authorUser),
+                ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              post.authorName,
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                                height: 1.3,
+                  child: GestureDetector(
+                    onTap: () => GhostUserQuickSheet.show(context, authorUser),
+                    behavior: HitTestBehavior.opaque,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                post.authorName,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  height: 1.3,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          if (authorUser.isVerified) ...[
-                            const SizedBox(width: 4),
-                            Icon(Icons.verified_rounded,
-                                color: AppColors.accent, size: 16),
+                            if (authorUser.isVerified) ...[
+                              const SizedBox(width: 4),
+                              Icon(Icons.verified_rounded,
+                                  color: AppColors.accent, size: 16),
+                            ],
+                            if (authorUser.badge.isNotEmpty) ...[
+                              const SizedBox(width: 6),
+                              Flexible(
+                                  child: _SmallTag(label: authorUser.badge)),
+                            ],
+                            if (isMutual && !isMyPost) ...[
+                              const SizedBox(width: 6),
+                              _SmallTag(
+                                label: l10n.tr('Karşılıklı', 'Mutual'),
+                                color: AppColors.successColor,
+                              ),
+                            ],
                           ],
-                          if (authorUser.badge.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Flexible(child: _SmallTag(label: authorUser.badge)),
-                          ],
-                          if (isMutual) ...[
-                            const SizedBox(width: 6),
-                            const _SmallTag(
-                                label: 'Karşılıklı',
-                                color: AppColors.successColor),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '@${post.authorUsername} · ${_formatDate(post.createdAt)}',
-                        style: TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w400,
-                          height: 1.3,
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '@${post.authorUsername} · ${_formatDate(post.createdAt)}',
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 12.5,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (post.tag != null && post.tag!.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () => setState(
+                                    () => _selectedTopicTag = post.tag!),
+                                child: Text(
+                                  post.tag!,
+                                  style: TextStyle(
+                                    color: AppColors.accent,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                if (isMyPost)
-                  PopupMenuButton<String>(
-                    tooltip: 'Seçenekler',
-                    icon: Icon(Icons.more_horiz_rounded,
-                        color: AppColors.textMuted, size: 20),
-                    color: AppColors.surfaceAlt,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      side: BorderSide(color: AppColors.border),
-                    ),
-                    onSelected: (value) async {
-                      if (value != 'delete') return;
+                PopupMenuButton<String>(
+                  tooltip: l10n.tr('Seçenekler', 'Options'),
+                  icon: Icon(Icons.more_horiz_rounded,
+                      color: AppColors.textMuted, size: 20),
+                  color: AppColors.surfaceAlt,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    side: BorderSide(color: AppColors.border),
+                  ),
+                  onSelected: (value) async {
+                    if (value == 'copy') {
+                      Clipboard.setData(ClipboardData(text: post.content));
+                      showGhostToast(context,
+                          l10n.tr('Gönderi metni kopyalandı.', 'Copied.'));
+                    } else if (value == 'delete') {
                       final ok = await showGhostConfirm(
                         context,
-                        title: 'Gönderi silinsin mi?',
-                        message: 'Bu işlem geri alınamaz.',
-                        confirmLabel: 'Sil',
+                        title: l10n.tr('Gönderi silinsin mi?', 'Delete post?'),
+                        message: l10n.tr(
+                            'Bu işlem geri alınamaz.', 'Cannot be undone.'),
+                        confirmLabel: l10n.tr('Sil', 'Delete'),
                         variant: GhostButtonVariant.danger,
                       );
                       if (!ok) return;
                       data.deletePost(post.id);
-                      if (mounted) showGhostToast(context, 'Gönderi silindi.');
-                    },
-                    itemBuilder: (_) => [
+                      if (mounted) {
+                        showGhostToast(
+                            context, l10n.tr('Gönderi silindi.', 'Deleted.'));
+                      }
+                    } else if (value == 'admin_delete') {
+                      final ok = await showGhostConfirm(
+                        context,
+                        title: 'Yönetici: Gönderi kaldırılsın mı?',
+                        message:
+                            '@${post.authorUsername} gönderisi moderasyon kapsamında silinecek.',
+                        confirmLabel: 'Kaldır',
+                        destructive: true,
+                      );
+                      if (!ok) return;
+                      data.adminDeletePost(post.id);
+                      if (mounted) {
+                        showGhostToast(
+                            context, 'Gönderi yönetici tarafından kaldırıldı.',
+                            type: GhostToastType.warning);
+                      }
+                    } else if (value == 'report_post') {
+                      await GhostReportDialog.show(
+                        context,
+                        targetId: post.id,
+                        targetType: 'post',
+                        targetLabel: '@${post.authorUsername} gönderisi',
+                      );
+                    } else if (value == 'report_user') {
+                      await GhostReportDialog.show(
+                        context,
+                        targetId: post.authorUid,
+                        targetType: 'user',
+                        targetLabel: '@${post.authorUsername}',
+                      );
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (post.content.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'copy',
+                        child: Row(
+                          children: [
+                            Icon(Icons.copy_rounded,
+                                color: AppColors.textSecondary, size: 17),
+                            const SizedBox(width: 10),
+                            Text(l10n.tr('Metni kopyala', 'Copy text'),
+                                style: TextStyle(color: AppColors.textPrimary)),
+                          ],
+                        ),
+                      ),
+                    if (isMyPost)
                       const PopupMenuItem(
                         value: 'delete',
                         child: Row(
@@ -649,9 +1047,50 @@ class _FeedViewState extends State<FeedView> {
                                 style: TextStyle(color: AppColors.errorColor)),
                           ],
                         ),
+                      )
+                    else ...[
+                      PopupMenuItem(
+                        value: 'report_post',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.flag_outlined,
+                                color: AppColors.warningColor, size: 18),
+                            const SizedBox(width: 10),
+                            Text(l10n.tr('Gönderiyi bildir', 'Report post'),
+                                style: TextStyle(color: AppColors.textPrimary)),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'report_user',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.person_off_outlined,
+                                color: AppColors.errorColor, size: 18),
+                            const SizedBox(width: 10),
+                            Text(l10n.tr('Kullanıcıyı bildir', 'Report user'),
+                                style: TextStyle(color: AppColors.textPrimary)),
+                          ],
+                        ),
                       ),
                     ],
-                  ),
+                    if (_isAdminUser && !isMyPost)
+                      const PopupMenuItem(
+                        value: 'admin_delete',
+                        child: Row(
+                          children: [
+                            Icon(Icons.admin_panel_settings_rounded,
+                                color: AppColors.errorColor, size: 18),
+                            SizedBox(width: 10),
+                            Text('Yönetici: Gönderiyi Kaldır',
+                                style: TextStyle(
+                                    color: AppColors.errorColor,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -689,22 +1128,14 @@ class _FeedViewState extends State<FeedView> {
               ),
             ),
 
-          // Gönderi metni
+          // Gönderi Metni (#etiket ve @mention vurgulu)
           if (post.content.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: SelectableText(
-                post.content,
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  height: 1.4,
-                ),
-              ),
+              child: _buildFormattedContent(post.content),
             ),
 
-          // Gönderi görseli
+          // Gönderi Görseli
           if (post.imageUrl != null && post.imageUrl!.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -719,7 +1150,7 @@ class _FeedViewState extends State<FeedView> {
               ),
             ),
 
-          // Gönderi videosu
+          // Gönderi Videosu
           if (post.videoUrl != null && post.videoUrl!.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -727,59 +1158,67 @@ class _FeedViewState extends State<FeedView> {
               child: _buildVideoPlayerCard(post.videoUrl!),
             ),
 
-          // Eylem satırı
+          // Eylem Satırı
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-                AppSpacing.sm, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
             child: Row(
               children: [
                 _ActionButton(
                   icon: post.isLiked
                       ? Icons.favorite_rounded
                       : Icons.favorite_border_rounded,
-                  label: post.likesCount > 0 ? '${post.likesCount}' : 'Beğen',
-                  tooltip: post.isLiked ? 'Beğeniyi geri al' : 'Beğen',
+                  label: post.likesCount > 0
+                      ? '${post.likesCount}'
+                      : l10n.tr('Beğen', 'Like'),
+                  tooltip: post.isLiked
+                      ? l10n.tr('Beğeniyi geri al', 'Unlike')
+                      : l10n.tr('Beğen', 'Like'),
                   activeColor: const Color(0xFFEF4444),
                   active: post.isLiked,
                   onTap: () => data.toggleLikePost(post.id),
                 ),
+                const SizedBox(width: 4),
                 _ActionButton(
                   icon: Icons.chat_bubble_outline_rounded,
                   label: post.commentsCount > 0
                       ? '${post.commentsCount}'
-                      : 'Yorum',
-                  tooltip: 'Yorum yap',
+                      : l10n.tr('Yorum', 'Reply'),
+                  tooltip: l10n.tr('Yorum yap', 'Comment'),
                   onTap: () => _showCommentBottomSheet(post, data),
                 ),
+                const SizedBox(width: 4),
                 _ActionButton(
                   icon: Icons.repeat_rounded,
-                  label: 'Paylaş',
-                  tooltip: 'Yeniden paylaş',
+                  label: l10n.tr('Paylaş', 'Repost'),
+                  tooltip: l10n.tr('Yeniden paylaş', 'Repost'),
                   onTap: () {
                     showGhostToast(
-                        context, 'Gönderi akışında yeniden paylaşıldı.',
-                        type: GhostToastType.success);
+                      context,
+                      l10n.tr('Gönderi akışında yeniden paylaşıldı.',
+                          'Reposted to your stream.'),
+                      type: GhostToastType.success,
+                    );
                   },
                 ),
                 const Spacer(),
                 _ActionButton(
                   icon: Icons.send_outlined,
                   label: null,
-                  tooltip: 'Mesaj olarak gönder',
+                  tooltip: l10n.tr('Mesaj olarak gönder', 'Direct message'),
                   onTap: widget.onOpenChat,
                 ),
               ],
             ),
           ),
 
-          // Yorum önizlemesi
+          // Yorum Önizlemesi
           if (post.comments.isNotEmpty)
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.md),
+                  AppSpacing.lg, 10, AppSpacing.lg, 12),
               decoration: BoxDecoration(
-                color: AppColors.background.withOpacity(0.5),
+                color: AppColors.background.withOpacity(0.45),
                 border: Border(top: BorderSide(color: AppColors.border)),
               ),
               child: Column(
@@ -791,21 +1230,26 @@ class _FeedViewState extends State<FeedView> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Icon(Icons.subdirectory_arrow_right_rounded,
-                                size: 14, color: AppColors.textMuted),
+                          Container(
+                            width: 6,
+                            height: 6,
+                            margin: const EdgeInsets.only(top: 7),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent.withOpacity(0.75),
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               comment,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 13,
-                                  height: 1.4),
+                                color: AppColors.textSecondary,
+                                fontSize: 13,
+                                height: 1.4,
+                              ),
                             ),
                           ),
                         ],
@@ -819,7 +1263,10 @@ class _FeedViewState extends State<FeedView> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
-                          'Tüm yorumları gör (${post.comments.length})',
+                          l10n.tr(
+                            'Tüm yorumları gör (${post.comments.length})',
+                            'View all comments (${post.comments.length})',
+                          ),
                           style: TextStyle(
                             color: AppColors.accent,
                             fontSize: 12.5,
@@ -836,6 +1283,27 @@ class _FeedViewState extends State<FeedView> {
     );
   }
 
+  Widget _buildFormattedContent(String content) {
+    final words = content.split(' ');
+    final spans = <TextSpan>[];
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      final isHighlight = w.startsWith('#') || w.startsWith('@');
+      spans.add(
+        TextSpan(
+          text: i < words.length - 1 ? '$w ' : w,
+          style: TextStyle(
+            color: isHighlight ? AppColors.accent : AppColors.textPrimary,
+            fontWeight: isHighlight ? FontWeight.w600 : FontWeight.w400,
+            fontSize: 14.5,
+            height: 1.48,
+          ),
+        ),
+      );
+    }
+    return SelectableText.rich(TextSpan(children: spans));
+  }
+
   // ------------------------------------------------------------------
   // YORUMLAR
   // ------------------------------------------------------------------
@@ -850,7 +1318,6 @@ class _FeedViewState extends State<FeedView> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            // Güncel gönderiyi al (yorum eklendikçe liste yenilensin)
             final livePost = data.posts
                 .firstWhere((p) => p.id == post.id, orElse: () => post);
             final comments = livePost.comments;
@@ -870,7 +1337,7 @@ class _FeedViewState extends State<FeedView> {
                   EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Container(
                 constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+                    maxHeight: MediaQuery.of(ctx).size.height * 0.72),
                 decoration: BoxDecoration(
                   color: AppColors.surface,
                   borderRadius: const BorderRadius.vertical(
@@ -904,11 +1371,7 @@ class _FeedViewState extends State<FeedView> {
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           if (comments.isNotEmpty)
-                            Text(
-                              '${comments.length}',
-                              style: TextStyle(
-                                  color: AppColors.textMuted, fontSize: 14),
-                            ),
+                            GhostChip(label: '${comments.length}'),
                           const Spacer(),
                           GhostIconButton(
                             icon: Icons.close_rounded,
@@ -938,6 +1401,11 @@ class _FeedViewState extends State<FeedView> {
                                   vertical: AppSpacing.md),
                               itemCount: comments.length,
                               itemBuilder: (ctx, i) {
+                                final raw = comments[i];
+                                final colon = raw.indexOf(':');
+                                final authorLabel = colon > 0
+                                    ? raw.substring(0, colon)
+                                    : 'hayalet';
                                 return Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 6),
@@ -945,17 +1413,9 @@ class _FeedViewState extends State<FeedView> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Container(
-                                        width: 30,
-                                        height: 30,
-                                        decoration: BoxDecoration(
-                                          color: AppColors.surfaceAlt,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: Icon(
-                                            Icons.person_outline_rounded,
-                                            size: 16,
-                                            color: AppColors.textMuted),
+                                      GhostAvatar(
+                                        name: authorLabel,
+                                        size: 30,
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
@@ -966,9 +1426,11 @@ class _FeedViewState extends State<FeedView> {
                                             color: AppColors.surfaceAlt,
                                             borderRadius: BorderRadius.circular(
                                                 AppRadius.md),
+                                            border: Border.all(
+                                                color: AppColors.border),
                                           ),
                                           child: Text(
-                                            comments[i],
+                                            raw,
                                             style: TextStyle(
                                               color: AppColors.textPrimary,
                                               fontSize: 13.5,
@@ -1010,6 +1472,7 @@ class _FeedViewState extends State<FeedView> {
                             icon: Icons.send_rounded,
                             tooltip: 'Gönder',
                             color: AppColors.accent,
+                            background: AppColors.accentSoft,
                             onPressed: send,
                           ),
                         ],
@@ -1042,64 +1505,137 @@ class _FeedViewState extends State<FeedView> {
 
   String _fileName(String path) => path.split(RegExp(r'[\\/]')).last;
 
+  Future<void> _openVideoSource(String videoUrl) async {
+    try {
+      final Uri uri;
+      if (videoUrl.startsWith('http://') || videoUrl.startsWith('https://')) {
+        final safe = InputSanitizer.safeLink(videoUrl);
+        if (safe == null) {
+          if (mounted) {
+            showGhostToast(
+              context,
+              AppL10n.instance.tr(
+                'Güvenlik: bu video bağlantısı engellendi.',
+                'Security: this video link was blocked.',
+              ),
+              type: GhostToastType.error,
+            );
+          }
+          return;
+        }
+        uri = safe;
+      } else if (videoUrl.startsWith('/') || videoUrl.startsWith('file:')) {
+        uri = Uri.file(videoUrl.replaceFirst('file://', ''));
+      } else {
+        return;
+      }
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else if (mounted) {
+        showGhostToast(
+          context,
+          AppL10n.instance.tr(
+            'Video oynatıcı açılamadı: ${_fileName(videoUrl)}',
+            'Could not open video player: ${_fileName(videoUrl)}',
+          ),
+          type: GhostToastType.warning,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        showGhostToast(context, 'Video açılamadı: $e',
+            type: GhostToastType.error);
+      }
+    }
+  }
+
   Widget _buildVideoPlayerCard(String videoUrl) {
-    return Container(
-      height: 200,
-      decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
+    return Material(
+      color: AppColors.surfaceAlt,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Stack(
-        children: [
-          Center(
-            child: Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.black.withOpacity(0.45),
-                border: Border.all(color: Colors.white24),
-              ),
-              child: const Icon(Icons.play_arrow_rounded,
-                  color: Colors.white, size: 32),
-            ),
+        onTap: () => _openVideoSource(videoUrl),
+        child: Container(
+          height: 200,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: AppColors.border),
           ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.md, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.surface.withOpacity(0.85),
-                borderRadius: const BorderRadius.vertical(
-                    bottom: Radius.circular(AppRadius.md - 1)),
-                border: Border(top: BorderSide(color: AppColors.border)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.videocam_outlined,
-                      color: AppColors.textSecondary, size: 16),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      _fileName(videoUrl),
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
+          child: Stack(
+            children: [
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 58,
+                      height: 58,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: AppColors.neonGradient,
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.accent.withOpacity(0.35),
+                            blurRadius: 16,
+                          ),
+                        ],
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      child: const Icon(Icons.play_arrow_rounded,
+                          color: Colors.white, size: 34),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    Text(
+                      AppL10n.instance
+                          .tr('Videoyu Oynat', 'Tap to Play Video'),
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface.withOpacity(0.88),
+                    borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(AppRadius.md - 1)),
+                    border: Border(top: BorderSide(color: AppColors.border)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.videocam_outlined,
+                          color: AppColors.textSecondary, size: 16),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          _fileName(videoUrl),
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Icon(Icons.open_in_new_rounded,
+                          color: AppColors.textMuted, size: 15),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1108,6 +1644,141 @@ class _FeedViewState extends State<FeedView> {
 // ======================================================================
 // YARDIMCI BİLEŞENLER
 // ======================================================================
+
+class _AnnouncementBannerCard extends StatelessWidget {
+  final GhostAnnouncement announcement;
+  final VoidCallback onDismiss;
+
+  const _AnnouncementBannerCard({
+    required this.announcement,
+    required this.onDismiss,
+  });
+
+  Color get _tint {
+    switch (announcement.priority) {
+      case 'important':
+        return AppColors.warningColor;
+      case 'maintenance':
+        return AppColors.infoColor;
+      case 'event':
+        return AppColors.successColor;
+      default:
+        return AppColors.accent;
+    }
+  }
+
+  IconData get _icon {
+    switch (announcement.priority) {
+      case 'important':
+        return Icons.bolt_rounded;
+      case 'maintenance':
+        return Icons.build_circle_outlined;
+      case 'event':
+        return Icons.celebration_outlined;
+      default:
+        return Icons.campaign_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _tint;
+    return GhostCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      borderColor: c.withOpacity(0.45),
+      gradient: LinearGradient(
+        colors: [c.withOpacity(0.16), AppColors.surface],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: c.withOpacity(0.18),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Icon(_icon, color: c, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  announcement.title,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  announcement.body,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GhostIconButton(
+            icon: Icons.close_rounded,
+            size: 30,
+            tooltip: 'Duyuruyu gizle',
+            onPressed: onDismiss,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TopicPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TopicPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? AppColors.accentSoft : AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        side: BorderSide(
+          color: selected ? AppColors.accent : AppColors.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? AppColors.accent : AppColors.textSecondary,
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _FilterTab extends StatelessWidget {
   final String label;
@@ -1182,7 +1853,7 @@ class _ActionButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: Colors.transparent,
+        color: active ? color.withOpacity(0.11) : Colors.transparent,
         borderRadius: BorderRadius.circular(AppRadius.pill),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1190,7 +1861,7 @@ class _ActionButton extends StatelessWidget {
           hoverColor: AppColors.surfaceHover.withOpacity(0.5),
           child: Padding(
             padding: EdgeInsets.symmetric(
-                horizontal: label == null ? 10 : 12, vertical: 8),
+                horizontal: label == null ? 10 : 12, vertical: 7),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1202,7 +1873,7 @@ class _ActionButton extends StatelessWidget {
                     style: TextStyle(
                       color: color,
                       fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     ),
                   ),
                 ],

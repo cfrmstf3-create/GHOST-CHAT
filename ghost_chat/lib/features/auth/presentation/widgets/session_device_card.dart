@@ -51,7 +51,6 @@ class SessionDeviceCard extends StatelessWidget {
                         label: 'Bu cihaz',
                         icon: Icons.check_circle_rounded,
                         color: AppColors.successColor,
-                        compact: true,
                       ),
                     ],
                   ],
@@ -79,11 +78,9 @@ class SessionDeviceCard extends StatelessWidget {
           ),
           if (!isCurrent && onLogout != null) ...[
             const SizedBox(width: AppSpacing.sm),
-            GhostButton.ghost(
+            GhostButton.danger(
               label: 'Çıkış Yap',
               icon: Icons.logout_rounded,
-              compact: true,
-              destructive: true,
               onPressed: onLogout,
             ),
           ],
@@ -111,7 +108,7 @@ class SessionDeviceCard extends StatelessWidget {
         break;
       case 'windows':
         icon = Icons.desktop_windows_rounded;
-        color = AppColors.accentBlue;
+        color = AppColors.secondaryNeonPurple;
         break;
       case 'macos':
         icon = Icons.laptop_mac_rounded;

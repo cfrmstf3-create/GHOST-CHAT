@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+const _windowChannel = MethodChannel('ghost_chat/window');
+
 /// Masaüstü Sistem Tepsisi (Tray), Pencere Yanıp Sönmesi (Flashing)
 /// ve Özel Bildirim Sesleri Yönetim Servisi.
 class DesktopTrayService {
@@ -11,20 +13,30 @@ class DesktopTrayService {
   bool _isMinimizedToTray = false;
   bool get isMinimizedToTray => _isMinimizedToTray;
 
-  bool _isMuted = false;
+  final bool _isMuted = false;
   bool get isMuted => _isMuted;
 
   /// Pencereyi kapatmak ("X") yerine sistem tepsisine/arka plana küçültür
-  void minimizeToTray() {
+  Future<void> minimizeToTray() async {
     if (kIsWeb) return;
     _isMinimizedToTray = true;
-    debugPrint('👻 GHOST CHAT arka planda / sistem tepsisinde çalışmaya devam ediyor.');
-    
-    // İşletim sisteminde pencere gizleme / minimize sinyali
+    try {
+      await _windowChannel.invokeMethod('hide');
+      return;
+    } catch (_) {}
     if (Platform.isLinux) {
       try {
-        Process.run('xdotool', ['search', '--name', 'GHOST CHAT', 'windowminimize']);
+        await Process.run(
+            'xdotool', ['search', '--name', 'GHOST CHAT', 'windowminimize']);
       } catch (_) {}
+    }
+  }
+
+  Future<void> quit() async {
+    try {
+      await _windowChannel.invokeMethod('quit');
+    } catch (_) {
+      exit(0);
     }
   }
 

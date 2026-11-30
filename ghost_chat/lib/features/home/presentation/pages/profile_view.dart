@@ -1,11 +1,15 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:lottie/lottie.dart';
+import 'package:country_flags/country_flags.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
+import '../../../../core/services/market_service.dart';
+import '../../../../core/models/market_item_model.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../../core/widgets/ui/ghost_store_dialog.dart';
 import '../../../auth/presentation/pages/login_page.dart';
 
 /// Profil görseli: URL / Base64 / dosya görsellerini [GhostAvatar] ile,
@@ -31,7 +35,10 @@ class ProfileAvatar extends StatelessWidget {
     if (source == null) return false;
     final s = source.trim();
     if (s.isEmpty) return false;
-    if (s.startsWith('http') || s.startsWith('data:') || s.contains('/') || s.contains('\\')) {
+    if (s.startsWith('http') ||
+        s.startsWith('data:') ||
+        s.contains('/') ||
+        s.contains('\\')) {
       return false;
     }
     return s.characters.length <= 3;
@@ -78,7 +85,9 @@ class ProfileAvatar extends StatelessWidget {
               height: dot,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isOnline! ? AppColors.onlineIndicator : AppColors.offlineIndicator,
+                color: isOnline!
+                    ? AppColors.onlineIndicator
+                    : AppColors.offlineIndicator,
                 border: Border.all(color: AppColors.background, width: 2),
               ),
             ),
@@ -122,7 +131,8 @@ class ProfileView extends StatelessWidget {
       builder: (context, _) {
         final data = AppDataService.instance;
         final user = data.currentUser;
-        final myPosts = data.posts.where((p) => p.authorUid == user.uid).toList();
+        final myPosts =
+            data.posts.where((p) => p.authorUid == user.uid).toList();
         final isSupporter = user.badge.contains('SUPPORTER');
 
         return Scaffold(
@@ -137,9 +147,11 @@ class ProfileView extends StatelessWidget {
                   SliverToBoxAdapter(
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                        constraints:
+                            const BoxConstraints(maxWidth: _maxContentWidth),
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(hPad, AppSpacing.lg, hPad, 0),
+                          padding:
+                              EdgeInsets.fromLTRB(hPad, AppSpacing.lg, hPad, 0),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -152,10 +164,12 @@ class ProfileView extends StatelessWidget {
                               _buildSupporterCard(context, isSupporter),
                               GhostSectionHeader(
                                 title: 'Gönderilerim',
-                                padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 4, AppSpacing.sm),
+                                padding: const EdgeInsets.fromLTRB(
+                                    4, AppSpacing.xl, 4, AppSpacing.sm),
                                 trailing: Text(
                                   '${myPosts.length} gönderi',
-                                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                                  style: TextStyle(
+                                      color: AppColors.textMuted, fontSize: 12),
                                 ),
                               ),
                             ],
@@ -168,14 +182,16 @@ class ProfileView extends StatelessWidget {
                     SliverToBoxAdapter(
                       child: Center(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                          constraints:
+                              const BoxConstraints(maxWidth: _maxContentWidth),
                           child: Padding(
                             padding: EdgeInsets.symmetric(horizontal: hPad),
                             child: const GhostCard(
                               child: GhostEmptyState(
                                 icon: Icons.edit_note_rounded,
                                 title: 'Henüz gönderi paylaşmadın',
-                                message: 'Ana Akış sekmesinden düşüncelerini toplulukla paylaşabilirsin.',
+                                message:
+                                    'Ana Akış sekmesinden düşüncelerini toplulukla paylaşabilirsin.',
                               ),
                             ),
                           ),
@@ -189,9 +205,11 @@ class ProfileView extends StatelessWidget {
                           final post = myPosts[index];
                           return Center(
                             child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                              constraints: const BoxConstraints(
+                                  maxWidth: _maxContentWidth),
                               child: Padding(
-                                padding: EdgeInsets.fromLTRB(hPad, 0, hPad, AppSpacing.md),
+                                padding: EdgeInsets.fromLTRB(
+                                    hPad, 0, hPad, AppSpacing.md),
                                 child: _buildMyPostCard(context, data, post),
                               ),
                             ),
@@ -220,13 +238,19 @@ class ProfileView extends StatelessWidget {
     GhostUserModel user,
     bool compact,
   ) {
-    const coverHeight = 120.0;
-    const avatarSize = 92.0;
+    const coverHeight = 136.0;
+    const avatarSize = 96.0;
 
     final actions = Wrap(
       spacing: AppSpacing.sm,
       runSpacing: AppSpacing.sm,
       children: [
+        GhostButton.secondary(
+          label: 'Mağaza (Yakında)',
+          icon: Icons.lock_outline_rounded,
+          compact: true,
+          onPressed: () => showGhostStoreComingSoonDialog(context),
+        ),
         GhostButton.secondary(
           label: 'Hesap Değiştir',
           icon: Icons.switch_account_outlined,
@@ -240,6 +264,20 @@ class ProfileView extends StatelessWidget {
           onPressed: () => _showEditProfileDialog(context, data),
         ),
       ],
+    );
+
+    // Market'ten kuşanılmış öğeleri al
+    final equippedBackground = MarketService.instance.getEquippedItem(
+      user.uid,
+      MarketItemType.profileBackground,
+    );
+    final equippedEffect = MarketService.instance.getEquippedItem(
+      user.uid,
+      MarketItemType.profileEffect,
+    );
+    final equippedFlag = MarketService.instance.getEquippedItem(
+      user.uid,
+      MarketItemType.countryFlag,
     );
 
     return Container(
@@ -257,29 +295,62 @@ class ProfileView extends StatelessWidget {
             height: coverHeight + avatarSize / 2 + 4,
             child: Stack(
               children: [
+                // Kuşanılmış arka plan veya varsayılan gradient
                 Positioned(
                   top: 0,
                   left: 0,
                   right: 0,
                   height: coverHeight,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceAlt,
-                      gradient: LinearGradient(
-                        colors: [
-                          AppColors.accent.withOpacity(0.26),
-                          AppColors.accent.withOpacity(0.05),
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                    ),
-                  ),
+                  child: equippedBackground != null &&
+                          equippedBackground.assetPath.isNotEmpty
+                      ? Container(
+                          decoration: BoxDecoration(
+                            image: DecorationImage(
+                              image: AssetImage(equippedBackground.assetPath),
+                              fit: BoxFit.cover,
+                              onError: (error, stackTrace) {
+                                debugPrint('Arka plan yükleme hatası: $error');
+                              },
+                            ),
+                          ),
+                        )
+                      : Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceAlt,
+                            gradient: LinearGradient(
+                              colors: [
+                                AppColors.accent.withOpacity(0.38),
+                                AppColors.secondaryNeonPurple.withOpacity(0.18),
+                                AppColors.surfaceAlt,
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                          ),
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                right: -30,
+                                top: -30,
+                                child: Container(
+                                  width: 140,
+                                  height: 140,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: AppColors.accent.withOpacity(0.14),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                 ),
+                // Avatar
                 Positioned(
                   left: AppSpacing.xl - 4,
                   top: coverHeight - avatarSize / 2,
-                  child: _buildEditableAvatar(context, data, user, avatarSize),
+                  child: _buildEditableAvatar(
+                      context, data, user, avatarSize, equippedEffect),
                 ),
                 if (!compact)
                   Positioned(
@@ -291,7 +362,8 @@ class ProfileView extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.md, AppSpacing.xl, AppSpacing.xl),
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.xl, AppSpacing.md, AppSpacing.xl, AppSpacing.xl),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -301,7 +373,9 @@ class ProfileView extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      user.fullName.isNotEmpty ? user.fullName : 'İsimsiz Kullanıcı',
+                      user.fullName.isNotEmpty
+                          ? user.fullName
+                          : 'İsimsiz Kullanıcı',
                       style: TextStyle(
                         color: AppColors.textPrimary,
                         fontWeight: FontWeight.w700,
@@ -309,14 +383,30 @@ class ProfileView extends StatelessWidget {
                         letterSpacing: -0.3,
                       ),
                     ),
-                    if (user.isVerified) Icon(Icons.verified_rounded, color: AppColors.accent, size: 20),
+                    if (user.isVerified)
+                      Icon(Icons.verified_rounded,
+                          color: AppColors.accent, size: 20),
                     if (user.badge.isNotEmpty) GhostChip(label: user.badge),
+                    // Kuşanılmış bayrak
+                    if (equippedFlag != null &&
+                        equippedFlag.assetPath.isNotEmpty)
+                      SizedBox(
+                        width: 28,
+                        height: 20,
+                        child: CountryFlag.fromCountryCode(
+                          equippedFlag.assetPath,
+                          width: 28,
+                          height: 20,
+                          shape: const RoundedRectangle(4),
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 Text(
                   '@${user.username}',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
+                  style:
+                      TextStyle(color: AppColors.textSecondary, fontSize: 14),
                 ),
                 if (user.email.isNotEmpty) ...[
                   const SizedBox(height: 2),
@@ -324,7 +414,8 @@ class ProfileView extends StatelessWidget {
                     user.email,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+                    style:
+                        TextStyle(color: AppColors.textMuted, fontSize: 12.5),
                   ),
                 ],
                 if (compact) ...[
@@ -344,6 +435,7 @@ class ProfileView extends StatelessWidget {
     AppDataService data,
     GhostUserModel user,
     double size,
+    MarketItemModel? equippedEffect,
   ) {
     return Tooltip(
       message: 'Profil fotoğrafını değiştir',
@@ -366,6 +458,20 @@ class ProfileView extends StatelessWidget {
                   size: size - 8,
                 ),
               ),
+              // Kuşanılmış efekt
+              if (equippedEffect != null && equippedEffect.isAnimated)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Lottie.asset(
+                      equippedEffect.assetPath,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) {
+                        debugPrint('Efekt yükleme hatası: $error');
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  ),
+                ),
               Positioned(
                 right: 2,
                 bottom: 2,
@@ -376,7 +482,8 @@ class ProfileView extends StatelessWidget {
                     shape: BoxShape.circle,
                     border: Border.all(color: AppColors.surface, width: 2),
                   ),
-                  child: const Icon(Icons.photo_camera_rounded, size: 14, color: Colors.white),
+                  child: const Icon(Icons.photo_camera_rounded,
+                      size: 14, color: Colors.white),
                 ),
               ),
             ],
@@ -388,13 +495,15 @@ class ProfileView extends StatelessWidget {
 
   Widget _buildStatsCard(GhostUserModel user, int postCount) {
     return GhostCard(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg, horizontal: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+          vertical: AppSpacing.lg, horizontal: AppSpacing.sm),
       child: IntrinsicHeight(
         child: Row(
           children: [
             Expanded(child: _buildStatItem('Gönderi', '$postCount')),
             _buildDivider(),
-            Expanded(child: _buildStatItem('Takipçi', '${user.followersCount}')),
+            Expanded(
+                child: _buildStatItem('Takipçi', '${user.followersCount}')),
             _buildDivider(),
             Expanded(child: _buildStatItem('Takip', '${user.followingCount}')),
             _buildDivider(),
@@ -410,13 +519,15 @@ class ProfileView extends StatelessWidget {
                         height: 8,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: user.isOnline ? AppColors.onlineIndicator : AppColors.offlineIndicator,
+                          color: user.isRecentlyActive
+                              ? AppColors.onlineIndicator
+                              : AppColors.offlineIndicator,
                         ),
                       ),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          user.isOnline ? 'Çevrimiçi' : 'Gizli',
+                          user.onlineStatusText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -429,7 +540,9 @@ class ProfileView extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text('Durum', style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                  Text('Durum',
+                      style:
+                          TextStyle(color: AppColors.textMuted, fontSize: 12)),
                 ],
               ),
             ),
@@ -439,7 +552,8 @@ class ProfileView extends StatelessWidget {
     );
   }
 
-  Widget _buildBioCard(BuildContext context, AppDataService data, GhostUserModel user) {
+  Widget _buildBioCard(
+      BuildContext context, AppDataService data, GhostUserModel user) {
     final hasBio = user.bio.isNotEmpty;
     return GhostCard(
       child: Column(
@@ -494,7 +608,9 @@ class ProfileView extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppRadius.md),
             ),
             child: Icon(
-              isSupporter ? Icons.workspace_premium_rounded : Icons.favorite_outline_rounded,
+              isSupporter
+                  ? Icons.workspace_premium_rounded
+                  : Icons.favorite_outline_rounded,
               color: tint,
               size: 22,
             ),
@@ -505,7 +621,9 @@ class ProfileView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isSupporter ? 'Ghost Supporter üyesisin' : 'GHOST CHAT\'e destek ol',
+                  isSupporter
+                      ? 'Ghost Supporter üyesisin'
+                      : 'GHOST CHAT\'e destek ol',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontWeight: FontWeight.w600,
@@ -517,7 +635,10 @@ class ProfileView extends StatelessWidget {
                   isSupporter
                       ? 'Desteğin sayesinde GHOST CHAT bağımsız kalıyor. Teşekkürler!'
                       : 'Kripto veya IBAN ile bağış yap, profiline özel rozet kazan.',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5, height: 1.4),
+                  style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                      height: 1.4),
                 ),
               ],
             ),
@@ -539,7 +660,8 @@ class ProfileView extends StatelessWidget {
     );
   }
 
-  Widget _buildMyPostCard(BuildContext context, AppDataService data, GhostPostModel post) {
+  Widget _buildMyPostCard(
+      BuildContext context, AppDataService data, GhostPostModel post) {
     return GhostCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -564,12 +686,13 @@ class ProfileView extends StatelessWidget {
                     title: 'Gönderi silinsin mi?',
                     message: 'Bu işlem geri alınamaz.',
                     confirmLabel: 'Sil',
-                    destructive: true,
+                    variant: GhostButtonVariant.danger,
                   );
                   if (!ok) return;
                   data.deletePost(post.id);
                   if (context.mounted) {
-                    showGhostToast(context, 'Gönderi silindi.', type: GhostToastType.success);
+                    showGhostToast(context, 'Gönderi silindi.',
+                        type: GhostToastType.success);
                   }
                 },
               ),
@@ -579,24 +702,29 @@ class ProfileView extends StatelessWidget {
             const SizedBox(height: AppSpacing.sm),
             Text(
               post.content,
-              style: TextStyle(color: AppColors.textPrimary, fontSize: 14.5, height: 1.5),
+              style: TextStyle(
+                  color: AppColors.textPrimary, fontSize: 14.5, height: 1.5),
             ),
           ],
           const SizedBox(height: AppSpacing.md),
           Row(
             children: [
-              Icon(Icons.favorite_border_rounded, color: AppColors.textMuted, size: 16),
+              Icon(Icons.favorite_border_rounded,
+                  color: AppColors.textMuted, size: 16),
               const SizedBox(width: 4),
               Text(
                 '${post.likesCount} beğeni',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+                style:
+                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
               ),
               const SizedBox(width: AppSpacing.lg),
-              Icon(Icons.chat_bubble_outline_rounded, color: AppColors.textMuted, size: 16),
+              Icon(Icons.chat_bubble_outline_rounded,
+                  color: AppColors.textMuted, size: 16),
               const SizedBox(width: 4),
               Text(
                 '${post.commentsCount} yorum',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+                style:
+                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
               ),
             ],
           ),
@@ -624,7 +752,10 @@ class ProfileView extends StatelessWidget {
   }
 
   Widget _buildDivider() {
-    return Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 4), color: AppColors.border);
+    return Container(
+        width: 1,
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        color: AppColors.border);
   }
 
   String _formatDate(DateTime dt) {
@@ -666,14 +797,15 @@ class ProfileView extends StatelessWidget {
                         final file = await MediaService.pickImage();
                         if (file == null) return;
                         setDialogState(() => uploading = true);
-                        
+
                         // Önce güvenli yükleme dene (backend ClamAV + EXIF temizleme)
                         String? url;
                         try {
                           url = await MediaSecurityService.uploadSecure(file);
                         } on BackendUnavailableException catch (e) {
                           // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
-                          debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
+                          debugPrint(
+                              '⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
                           if (ctx.mounted) {
                             showGhostToast(
                               ctx,
@@ -694,17 +826,21 @@ class ProfileView extends StatelessWidget {
                           }
                           return; // Profil güncellemesini yapma
                         }
-                        
-                        if (ctx.mounted) setDialogState(() => uploading = false);
+
+                        if (ctx.mounted) {
+                          setDialogState(() => uploading = false);
+                        }
                         if (url != null) {
                           data.updateProfile(profileImageUrl: url);
                           if (ctx.mounted) Navigator.pop(ctx);
                           if (context.mounted) {
-                            showGhostToast(context, 'Profil fotoğrafı güncellendi.',
+                            showGhostToast(
+                                context, 'Profil fotoğrafı güncellendi.',
                                 type: GhostToastType.success);
                           }
                         } else if (context.mounted) {
-                          showGhostToast(context, 'Fotoğraf yüklenemedi.', type: GhostToastType.error);
+                          showGhostToast(context, 'Fotoğraf yüklenemedi.',
+                              type: GhostToastType.error);
                         }
                       },
                     ),
@@ -730,13 +866,15 @@ class ProfileView extends StatelessWidget {
                             onTap: () {
                               data.updateProfile(profileImageUrl: avatar);
                               Navigator.pop(ctx);
-                              showGhostToast(context, 'Avatar güncellendi.', type: GhostToastType.success);
+                              showGhostToast(context, 'Avatar güncellendi.',
+                                  type: GhostToastType.success);
                             },
                             child: SizedBox(
                               width: 52,
                               height: 52,
                               child: Center(
-                                child: Text(avatar, style: const TextStyle(fontSize: 26)),
+                                child: Text(avatar,
+                                    style: const TextStyle(fontSize: 26)),
                               ),
                             ),
                           ),
@@ -767,9 +905,11 @@ class ProfileView extends StatelessWidget {
                 compact: true,
                 onPressed: () {
                   if (customUrlCtrl.text.trim().isNotEmpty) {
-                    data.updateProfile(profileImageUrl: customUrlCtrl.text.trim());
+                    data.updateProfile(
+                        profileImageUrl: customUrlCtrl.text.trim());
                     Navigator.pop(ctx);
-                    showGhostToast(context, 'Profil fotoğrafı güncellendi.', type: GhostToastType.success);
+                    showGhostToast(context, 'Profil fotoğrafı güncellendi.',
+                        type: GhostToastType.success);
                   }
                 },
               ),
@@ -835,7 +975,8 @@ class ProfileView extends StatelessWidget {
                 bio: bioCtrl.text.trim(),
               );
               Navigator.pop(ctx);
-              showGhostToast(context, 'Profil kaydedildi.', type: GhostToastType.success);
+              showGhostToast(context, 'Profil kaydedildi.',
+                  type: GhostToastType.success);
             },
           ),
         ],
@@ -857,15 +998,20 @@ class ProfileView extends StatelessWidget {
               children: [
                 Text(
                   'Kayıtlı hesapların arasında geçiş yapabilir veya başka bir hesapla giriş yapabilirsin.',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.45),
+                  style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13.5,
+                      height: 1.45),
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 if (data.savedAccounts.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                    padding:
+                        const EdgeInsets.symmetric(vertical: AppSpacing.md),
                     child: Text(
                       'Başka kayıtlı hesap bulunmuyor.',
-                      style: TextStyle(color: AppColors.textMuted, fontSize: 13),
+                      style:
+                          TextStyle(color: AppColors.textMuted, fontSize: 13),
                     ),
                   )
                 else
@@ -883,13 +1029,15 @@ class ProfileView extends StatelessWidget {
                         subtitle: '@${account.username}',
                         selected: isCurrent,
                         trailing: isCurrent
-                            ? Icon(Icons.check_circle_rounded, color: AppColors.accent, size: 20)
+                            ? Icon(Icons.check_circle_rounded,
+                                color: AppColors.accent, size: 20)
                             : null,
                         onTap: () {
                           if (!isCurrent) {
                             data.switchAccount(account);
                             Navigator.pop(ctx);
-                            showGhostToast(context, '${account.fullName} hesabına geçildi.',
+                            showGhostToast(context,
+                                '${account.fullName} hesabına geçildi.',
                                 type: GhostToastType.success);
                           }
                         },
@@ -904,7 +1052,8 @@ class ProfileView extends StatelessWidget {
                   onTap: () {
                     Navigator.pop(ctx);
                     Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (context) => const LoginPage()),
+                      MaterialPageRoute(
+                          builder: (context) => const LoginPage()),
                       (route) => false,
                     );
                   },

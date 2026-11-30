@@ -1,10 +1,14 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
-import '../../../home/presentation/pages/home_page.dart';
-import 'login_page.dart' show GhostAuthLayout, GhostAuthFooterLink, GhostPasswordToggle;
+import 'device_unlock_page.dart';
+import 'login_page.dart'
+    show GhostAuthLayout, GhostAuthFooterLink, GhostPasswordToggle;
 
 class RegisterPage extends StatefulWidget {
   const RegisterPage({super.key});
@@ -24,6 +28,14 @@ class _RegisterPageState extends State<RegisterPage> {
   final _confirmFocus = FocusNode();
   bool _isLoading = false;
   bool _isPasswordVisible = false;
+  bool _acceptedLegal = false;
+
+  Future<void> _openLegalUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri != null && await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
 
   @override
   void dispose() {
@@ -40,6 +52,13 @@ class _RegisterPageState extends State<RegisterPage> {
   Future<void> _register() async {
     if (_isLoading) return;
     if (!_formKey.currentState!.validate()) return;
+    if (!_acceptedLegal) {
+      _showError(AppL10n.instance.tr(
+        'Devam etmek için Kullanım Koşulları, Gizlilik Politikası ve KVKK metnini onaylayın.',
+        'Please accept the Terms of Service, Privacy Policy, and KVKK notice to continue.',
+      ));
+      return;
+    }
 
     setState(() => _isLoading = true);
 
@@ -78,7 +97,8 @@ class _RegisterPageState extends State<RegisterPage> {
                 color: AppColors.accentSoft,
                 borderRadius: BorderRadius.circular(AppRadius.lg),
               ),
-              child: Icon(Icons.mark_email_read_outlined, size: 28, color: AppColors.accent),
+              child: Icon(Icons.mark_email_read_outlined,
+                  size: 28, color: AppColors.accent),
             ),
             const SizedBox(height: AppSpacing.lg),
             const Text('E-postanı doğrula', textAlign: TextAlign.center),
@@ -103,7 +123,8 @@ class _RegisterPageState extends State<RegisterPage> {
               ],
             ),
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 14, height: 1.5),
+            style: TextStyle(
+                color: AppColors.textSecondary, fontSize: 14, height: 1.5),
           ),
         ),
         actionsAlignment: MainAxisAlignment.center,
@@ -133,10 +154,7 @@ class _RegisterPageState extends State<RegisterPage> {
   void _navigateToHome() {
     Future.delayed(const Duration(milliseconds: 600), () {
       if (mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const HomePage()),
-          (route) => false,
-        );
+        openAuthenticatedHome(context);
       }
     });
   }
@@ -191,7 +209,9 @@ class _RegisterPageState extends State<RegisterPage> {
                 if (val == null || val.trim().isEmpty) {
                   return 'Lütfen geçerli bir e-posta girin';
                 }
-                if (!val.contains('@')) {
+                if (!RegExp(
+                        r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$')
+                    .hasMatch(val)) {
                   return 'Geçerli bir e-posta formatı girin';
                 }
                 return null;
@@ -210,7 +230,8 @@ class _RegisterPageState extends State<RegisterPage> {
               onSubmitted: (_) => _confirmFocus.requestFocus(),
               suffix: GhostPasswordToggle(
                 visible: _isPasswordVisible,
-                onPressed: () => setState(() => _isPasswordVisible = !_isPasswordVisible),
+                onPressed: () =>
+                    setState(() => _isPasswordVisible = !_isPasswordVisible),
               ),
               validator: (val) {
                 if (val == null || val.length < 6) {
@@ -236,6 +257,80 @@ class _RegisterPageState extends State<RegisterPage> {
                 }
                 return null;
               },
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Checkbox(
+                    value: _acceptedLegal,
+                    activeColor: AppColors.accent,
+                    onChanged: _isLoading
+                        ? null
+                        : (v) => setState(() => _acceptedLegal = v ?? false),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
+                      children: [
+                        TextSpan(
+                          text: AppL10n.instance.tr(
+                              'Gizlilik Politikası', 'Privacy Policy'),
+                          style: TextStyle(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.underline,
+                          ),
+                          recognizer: TapGestureRecognizer()
+                            ..onTap = () => _openLegalUrl(AppL10n.privacyUrl),
+                        ),
+                        const TextSpan(text: ', '),
+                        TextSpan(
+                          text: AppL10n.instance.tr(
+                              'Kullanım Koşulları', 'Terms of Service'),
+                          style: TextStyle(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.underline,
+                          ),
+                          recognizer: TapGestureRecognizer()
+                            ..onTap = () => _openLegalUrl(AppL10n.termsUrl),
+                        ),
+                        TextSpan(
+                          text: AppL10n.instance.tr(' ve ', ' and '),
+                        ),
+                        TextSpan(
+                          text: AppL10n.instance.tr(
+                              'KVKK Aydınlatma Metni', 'KVKK Data Notice'),
+                          style: TextStyle(
+                            color: AppColors.accent,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.underline,
+                          ),
+                          recognizer: TapGestureRecognizer()
+                            ..onTap = () => _openLegalUrl(AppL10n.kvkkUrl),
+                        ),
+                        TextSpan(
+                          text: AppL10n.instance.tr(
+                            '\'ni okudum ve kabul ediyorum.',
+                            ' — I have read and agree.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: AppSpacing.xl),
             GhostButton(

@@ -1,20 +1,19 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/chat/ghost_view.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/security/screenshot_service.dart';
-import '../../../../core/security/url_security_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
-import '../../../../core/widgets/url_warning_dialog.dart';
+import '../../../servers/presentation/widgets/community_hub.dart';
 import 'call_screen.dart';
 import 'chat_page.dart';
 
@@ -29,7 +28,9 @@ class DesktopChatView extends StatefulWidget {
 
 class _DesktopChatViewState extends State<DesktopChatView> {
   String? _selectedUserUid;
+  int _activeTab = 0;
   final _messageController = TextEditingController();
+  String _ghostLife = '';
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final _inputFocusNode = FocusNode();
@@ -37,7 +38,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   bool _isUploadingMedia = false;
   bool _showJumpToBottom = false;
 
-  int _messageLimit = 40;
+  int _messageLimit = 20;
 
   @override
   void initState() {
@@ -61,7 +62,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
         final total = AppDataService.instance.getMessagesForUser(_selectedUserUid!).length;
         if (_messageLimit < total) {
           setState(() {
-            _messageLimit = (_messageLimit + 40).clamp(40, total);
+            _messageLimit = (_messageLimit + 20).clamp(20, total);
           });
         }
       }
@@ -142,7 +143,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
     setState(() {
       _selectedUserUid = uid;
-      _messageLimit = 40;
+      _messageLimit = 20;
       _selectedChatImage = null;
       _showJumpToBottom = false;
     });
@@ -225,6 +226,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       targetUid,
       text,
       imageUrl: imageUrl,
+      ghostLife: _ghostLife,
     );
     if (!mounted) return;
     _messageController.clear();
@@ -267,13 +269,41 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       ),
       elevation: 8,
       items: [
+        PopupMenuItem<void>(
+          height: 44,
+          enabled: false,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (final emoji in const ['❤️', '👍', '😂', '🔥', '😮', '👏'])
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    Navigator.pop(context);
+                    if (_selectedUserUid != null) {
+                      AppDataService.instance.toggleDirectMessageReaction(
+                        _selectedUserUid!,
+                        msg.id,
+                        emoji,
+                      );
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Text(emoji, style: const TextStyle(fontSize: 20)),
+                  ),
+                ),
+            ],
+          ),
+        ),
         if (msg.text.isNotEmpty)
-          item(Icons.copy_rounded, 'Metni Kopyala', () {
+          item(Icons.copy_rounded, AppL10n.instance.tr('Metni Kopyala', 'Copy Text'), () {
             Clipboard.setData(ClipboardData(text: msg.text));
-            showGhostToast(context, 'Mesaj panoya kopyalandı', type: GhostToastType.success,
+            showGhostToast(context, AppL10n.instance.tr('Mesaj panoya kopyalandı', 'Copied to clipboard'),
+                type: GhostToastType.success,
                 duration: const Duration(seconds: 2));
           }),
-        item(Icons.reply_rounded, 'Alıntı Yap / Yanıtla', () {
+        item(Icons.reply_rounded, AppL10n.instance.tr('Alıntı Yap / Yanıtla', 'Quote / Reply'), () {
           final quoteText = msg.text.split('\n').map((l) => '> $l').join('\n');
           _messageController.text = '$quoteText\n${_messageController.text}';
           _messageController.selection = TextSelection.fromPosition(
@@ -281,10 +311,15 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           );
           _inputFocusNode.requestFocus();
         }),
+        if (isMe && _selectedUserUid != null)
+          item(Icons.delete_outline_rounded, AppL10n.instance.tr('Mesajı Sil', 'Delete Message'), () {
+            AppDataService.instance.deleteDirectMessage(_selectedUserUid!, msg.id);
+          }),
         if (msg.imageUrl != null && msg.imageUrl!.isNotEmpty)
-          item(Icons.image_outlined, 'Görsel Linkini Kopyala', () {
+          item(Icons.image_outlined, AppL10n.instance.tr('Görsel Linkini Kopyala', 'Copy Image Link'), () {
             Clipboard.setData(ClipboardData(text: msg.imageUrl!));
-            showGhostToast(context, 'Görsel bağlantısı kopyalandı', type: GhostToastType.success,
+            showGhostToast(context, AppL10n.instance.tr('Görsel bağlantısı kopyalandı', 'Image link copied'),
+                type: GhostToastType.success,
                 duration: const Duration(seconds: 2));
           }),
       ],
@@ -361,6 +396,8 @@ class _DesktopChatViewState extends State<DesktopChatView> {
         final query = _searchController.text.trim().toLowerCase();
         final filteredContacts = allContacts.where((u) {
           if (u.uid == myUid) return false;
+          if (_activeTab == 1 && !u.isOnline) return false;
+          if (_activeTab == 2 && !data.isMutualFollow(u.uid)) return false;
           if (query.isEmpty) return true;
           return u.fullName.toLowerCase().contains(query) || u.username.toLowerCase().contains(query);
         }).toList();
@@ -435,6 +472,12 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                 ),
               ),
               GhostIconButton(
+                icon: Icons.groups_rounded,
+                tooltip: 'Grup sohbeti',
+                size: 38,
+                onPressed: () => showGroupChats(context),
+              ),
+              GhostIconButton(
                 icon: Icons.edit_square,
                 tooltip: 'Yeni Sohbet',
                 size: 38,
@@ -449,6 +492,25 @@ class _DesktopChatViewState extends State<DesktopChatView> {
             controller: _searchController,
             hint: 'Sohbet veya kişi ara',
             onChanged: (_) => setState(() {}),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildDesktopFilterChip('Tümü', 0),
+                const SizedBox(width: 6),
+                _buildDesktopFilterChip(
+                  'Çevrimiçi (${data.allUsers.where((u) => u.uid != myUid && u.isOnline).length})',
+                  1,
+                  hasOnlineDot: true,
+                ),
+                const SizedBox(width: 6),
+                _buildDesktopFilterChip('Takipleşenler (GT)', 2),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -491,6 +553,48 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                 ),
         ),
       ],
+    );
+  }
+
+  Widget _buildDesktopFilterChip(String label, int index, {bool hasOnlineDot = false}) {
+    final isSelected = _activeTab == index;
+    return Material(
+      color: isSelected ? AppColors.accentSoft : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        side: BorderSide(color: isSelected ? Colors.transparent : AppColors.borderColor),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _activeTab = index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasOnlineDot) ...[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF10B981),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? AppColors.primaryNeonPurple : AppColors.secondaryText,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -559,6 +663,15 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                           final msg = item.source as GhostChatMessage;
                           _showMessageContextMenu(context, pos, msg, item.isMe);
                         },
+                        onToggleReaction: (item, emoji) {
+                          if (_selectedUserUid != null) {
+                            AppDataService.instance.toggleDirectMessageReaction(
+                              _selectedUserUid!,
+                              item.id,
+                              emoji,
+                            );
+                          }
+                        },
                       ),
                       Positioned(
                         right: 20,
@@ -608,7 +721,10 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           onAttach: _pickImage,
           onSend: _sendMessage,
           submitOnEnter: true,
-          extraActions: [_buildPushToTalkButton()],
+          extraActions: [
+            _buildGhostButton(),
+            _buildPushToTalkButton(),
+          ],
         ),
       ],
     );
@@ -666,8 +782,8 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                 const SizedBox(height: 3),
                 Text(
                   contact.isOnline
-                      ? (isMutual ? 'Çevrimiçi · Karşılıklı takip' : 'Çevrimiçi')
-                      : (isMutual ? '@${contact.username} · Karşılıklı takip' : '@${contact.username}'),
+                      ? (isMutual ? '🟢 Çevrimiçi · Karşılıklı takip' : '🟢 Çevrimiçi')
+                      : (isMutual ? '${contact.onlineStatusText} · @${contact.username}' : contact.onlineStatusText),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -722,6 +838,22 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   }
 
   /// Bas-Konuş (PTT) anahtarı.
+  Widget _buildGhostButton() {
+    final on = _ghostLife.isNotEmpty;
+    return GhostIconButton(
+      icon: Icons.timer_outlined,
+      active: on,
+      tooltip: on
+          ? 'Tek bakış: ${GhostView.label(_ghostLife)}'
+          : 'Tek bakışlık gönder',
+      onPressed: () => setState(() {
+        const order = ['', 'once', 'hour', 'tonight'];
+        final i = order.indexOf(_ghostLife);
+        _ghostLife = order[(i + 1) % order.length];
+      }),
+    );
+  }
+
   Widget _buildPushToTalkButton() {
     return AnimatedBuilder(
       animation: GlobalShortcutService.instance,

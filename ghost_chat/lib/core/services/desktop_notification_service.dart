@@ -24,8 +24,9 @@ class DesktopNotificationService {
     try {
       if (kIsWeb) return;
 
-      // Özel bildirim sesi ve masaüstü pencere yanıp sönmesi (Flashing)
-      DesktopTrayService.playNotificationSound();
+      if (AppDataService.instance.messageSounds) {
+        DesktopTrayService.playNotificationSound();
+      }
       DesktopTrayService.flashWindow();
 
       if (Platform.isLinux) {

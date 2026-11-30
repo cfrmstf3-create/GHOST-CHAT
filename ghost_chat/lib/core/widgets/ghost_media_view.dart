@@ -31,9 +31,8 @@ class GhostMediaView extends StatelessWidget {
       // Base64 Data URI
       try {
         final commaIdx = imageSource.indexOf(',');
-        final base64Data = commaIdx != -1
-            ? imageSource.substring(commaIdx + 1)
-            : imageSource;
+        final base64Data =
+            commaIdx != -1 ? imageSource.substring(commaIdx + 1) : imageSource;
         final bytes = base64Decode(base64Data);
         imageWidget = Image.memory(
           bytes,
@@ -53,6 +52,10 @@ class GhostMediaView extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
+        maxHeightDiskCache: 1024,
+        maxWidthDiskCache: 1024,
+        memCacheHeight: 512,
+        memCacheWidth: 512,
         placeholder: (context, url) => Container(
           width: width,
           height: height ?? 160,

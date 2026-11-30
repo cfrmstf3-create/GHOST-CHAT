@@ -1,12 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
-import '../services/firestore_service.dart';
 import 'e2ee_service.dart';
 
 /// WebRTC için uçtan uca şifreleme (E2EE) servisi.
@@ -14,16 +10,13 @@ import 'e2ee_service.dart';
 /// flutter_webrtc FrameCryptor API kullanarak ses/video RTP frame'lerini
 /// AES-256-GCM ile gerçek zamanlı şifreler. Sunucu medya akışını asla göremez.
 ///
-/// Desteklenen platformlar: Web, Android, iOS, macOS, Windows
-/// Linux: FrameCryptor desteği sınırlı olabilir, graceful fallback sağlanır.
+/// Desteklenen platformlar: Web, Android, iOS, macOS, Windows, Linux.
 ///
-/// Anahtar Türetme: E2EEService'teki mevcut X25519 public key'ler + HKDF ile
-/// call ID salt kullanılarak her arama için benzersiz simetrik anahtar üretilir.
+/// Anahtar Türetme: [E2EEService.deriveCallKey] üzerinden gerçek X25519 ECDH
+/// gizli ortak anahtarı + HKDF-SHA256 (`callId` tuzu ile) kullanılır.
 class WebRTCE2EEService {
   WebRTCE2EEService._();
   static final WebRTCE2EEService instance = WebRTCE2EEService._();
-
-  final Hkdf _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
 
   /// KeyProvider per call
   final Map<String, KeyProvider> _keyProviders = {};
@@ -60,7 +53,7 @@ class WebRTCE2EEService {
 
     try {
       // Call-specific AES key türet
-      final aesKeyBytes = await _deriveCallKey(callId, peerUid);
+      final aesKeyBytes = Uint8List.fromList(await _deriveCallKey(callId, peerUid));
       
       // KeyProvider oluştur
       final ratchetSalt = 'ghost-webrtc-ratchet-$callId';
@@ -87,51 +80,13 @@ class WebRTCE2EEService {
     }
   }
 
-  /// Call ID ve peer UID kullanarak AES anahtar bytes'ları türet
-  /// E2EEService'teki X25519 public key'ler + HKDF(callId)
-  Future<List<int>> _deriveCallKey(String callId, String peerUid) async {
-    final e2ee = E2EEService.instance;
-    final myPublicKey = e2ee.publicKey;
-    
-    if (myPublicKey == null) {
-      throw StateError('E2EEService public key not available');
-    }
-
-    // Peer public key'i al
-    final peerPubB64 = await _getPeerPublicKey(peerUid);
-    if (peerPubB64 == null) {
-      throw StateError('Peer public key not found for $peerUid');
-    }
-
-    // Her iki public key'i hash'leyip deterministic key üret
-    // Bu şekilde her iki taraf da aynı anahtarı bağımsız olarak türetebilir
-    final keys = [myPublicKey, peerPubB64]..sort();
-    final material = '${keys[0]}|${keys[1]}|$callId';
-    
-    // SHA-256 hash'i key material olarak kullan
-    final hash = await Sha256().hash(Uint8List.fromList(material.codeUnits));
-    
-    // HKDF ile final key türet (32 byte AES-256)
-    final ikm = SecretKey(hash.bytes);
-    final callKey = await _hkdf.deriveKey(
-      secretKey: ikm,
-      nonce: Uint8List.fromList('ghost-webrtc-call|$callId'.codeUnits),
-      info: Uint8List.fromList('ghost-webrtc-e2ee-v1'.codeUnits),
+  /// Call ID ve peer UID kullanarak gerçek X25519 ECDH + HKDF-SHA256 ile
+  /// 32-byte AES-256 çağrı anahtarı türetir.
+  Future<List<int>> _deriveCallKey(String callId, String peerUid) {
+    return E2EEService.instance.deriveCallKey(
+      callId: callId,
+      peerUid: peerUid,
     );
-
-    final keyBytes = await callKey.extractBytes();
-    return keyBytes;
-  }
-
-  /// E2EEService'ten peer public key al
-  Future<String?> _getPeerPublicKey(String peerUid) async {
-    try {
-      final key = await FirestoreService.fetchE2EEPublicKey(peerUid);
-      return key;
-    } catch (e) {
-      debugPrint('WebRTC E2EE: Peer key fetch error: $e');
-      return null;
-    }
   }
 
   /// RTCRtpSender için FrameCryptor kur (şifreleme)
@@ -169,8 +124,8 @@ class WebRTCE2EEService {
   }
 
   /// RTCRtpReceiver için FrameCryptor kur (çözme)
-  Future<void> setupReceiverCryptor(RTCRtpReceiver receiver, String callId, String trackKind) async {
-    if (!isSupported || !isE2EEActive(callId)) return;
+  Future<void> setupReceiverCryptor(RTCRtpReceiver? receiver, String callId, String trackKind) async {
+    if (receiver == null || !isSupported || !isE2EEActive(callId)) return;
 
     final keyProvider = _keyProviders[callId];
     if (keyProvider == null) {

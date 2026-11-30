@@ -15,7 +15,7 @@ class SecureStorageService {
   static final SecureStorageService instance = SecureStorageService._();
 
   static const FlutterSecureStorage _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(),
     lOptions: LinuxOptions(),
     wOptions: WindowsOptions(useBackwardCompatibility: false),
   );

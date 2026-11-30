@@ -114,8 +114,4 @@ class BiometricService {
     if (types.contains(BiometricType.iris)) return 'İris Tanıma';
     return 'Biyometrik';
   }
-
-  // TODO: FIDO2/WebAuthn support for hardware-bound security
-  // This would require platform-specific implementation and additional packages
-  // For now, gracefully degrade to biometric-only authentication
 }

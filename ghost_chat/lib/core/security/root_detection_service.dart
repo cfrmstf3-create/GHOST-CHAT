@@ -1,126 +1,124 @@
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform, Process;
 
 import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 
 /// Root / Jailbreak algılama servisi.
 ///
-/// **ÖNEMLİ:** Bu sınıf yalnızca bir iskelet/stub'dır ve gerçek tespit yapmaz.
-/// Üretim ortamında kullanmak için harici bir paket entegre edilmelidir.
-///
-/// ## Önerilen Paketler (pub.dev)
-///
-/// 1. **flutter_jailbreak_detection** ^1.10.0+
-///    - Hafif, basit API
-///    - Android: su binary, Magisk, Xposed, hook framework kontrolleri
-///    - iOS: Cydia, jailbreak dosyaları, dyld injection, sandbox kaçışı
-///
-/// 2. **freerasp** ^6.8.0+
-///    - Talsec tarafından geliştirilen kurumsal çözüm
-///    - Runtime integrity monitoring (dinamik kod değişikliği algılama)
-///    - Debugger, emulator, repackaging tespiti
-///    - Daha kapsamlı ama daha ağır
-///
-/// ## Entegrasyon Adımları
-///
-/// 1. pubspec.yaml dosyasına paketi ekle:
-///    ```yaml
-///    dependencies:
-///      flutter_jailbreak_detection: ^1.10.0
-///      # veya
-///      freerasp: ^6.8.0
-///    ```
-///
-/// 2. Bu dosyada ilgili import'u ekle:
-///    ```dart
-///    import 'package:flutter_jailbreak_detection/flutter_jailbreak_detection.dart';
-///    // veya
-///    import 'package:freerasp/freerasp.dart';
-///    ```
-///
-/// 3. [isRooted] metodunu güncelle:
-///    ```dart
-///    // flutter_jailbreak_detection ile:
-///    Future<bool> isRooted() async {
-///      if (kIsWeb) return false;
-///      try {
-///        return await FlutterJailbreakDetection.jailbroken ?? false;
-///      } catch (e) {
-///        debugPrint('Root detection error: $e');
-///        return false; // Hata durumunda false döndür (kullanıcıyı bloklamayalım)
-///      }
-///    }
-///
-///    // freerasp ile (daha karmaşık, init gerekir):
-///    Future<bool> isRooted() async {
-///      if (kIsWeb) return false;
-///      // Bkz. freerasp dokümantasyonu: TalsecConfig ile başlatma gerekir
-///      return false; // Placeholder
-///    }
-///    ```
-///
-/// ## Güvenlik Uyarıları
-///
-/// ⚠️ **Hiçbir root/jailbreak algılama yöntemi %100 güvenilir değildir.**
-///    Deneyimli saldırganlar bu kontrolleri bypass edebilir (Magisk Hide,
-///    Frida, runtime hooking, vb.).
-///
-/// ⚠️ **False positive riski:** Bazı resmi cihazlarda (özellikle özelleştirilmiş
-///    ROM'lar, developer cihazlar) yanlış pozitif sonuçlar alınabilir.
-///
-/// ⚠️ **Tek savunma katmanı olarak kullanılmamalıdır.** Root algılama şunlarla
-///    birlikte kullanılmalıdır:
-///    - Certificate pinning (PinnedHttpClient)
-///    - Uçtan uca şifreleme (E2EEService)
-///    - Backend tarafında anormal davranış algılama
-///    - Hassas işlemler için ek doğrulama (MFA, biometric)
-///
-/// ## Kullanım Stratejisi
-///
-/// Root algılandığında kullanıcıyı tamamen bloklamak yerine:
-/// - Uyarı gösterin: "Cihazınız root'lu görünüyor, güvenlik riskleri olabilir"
-/// - Hassas özellikleri kısıtlayın (ör. ödeme, dosya paylaşımı)
-/// - Backend'e bilgi gönderin (risk skoru hesaplama için)
-/// - Kullanıcıya kendi riskini yönetme seçeneği sunun
-///
-/// ## Platform Bazlı Kontroller
-///
-/// ### Android
-/// - su binary varlığı (/system/xbin/su, /system/bin/su)
-/// - Root yönetim uygulamaları (Magisk, SuperSU, Kingroot)
-/// - Xposed Framework varlığı
-/// - SELinux durumu (permissive mode)
-/// - Build tags (test-keys, dev-keys)
-/// - Tehlikeli system property'ler
-///
-/// ### iOS
-/// - Cydia, Sileo, Zebra uygulamaları
-/// - Jailbreak dosyaları (/Applications/Cydia.app, /var/lib/cydia, vb.)
-/// - Sandbox kaçış testi (system dışına dosya yazma)
-/// - dyld injection kontrolleri
-/// - Fork restriction bypass
-/// - Symbolic link manipülasyonu
+/// Android, iOS ve masaüstü ortamlarında yaygın root/jailbreak göstergelerini
+/// (su/Magisk/SuperSU binary'leri, test-keys build etiketleri, Cydia/Sileo
+/// yolları, sandbox dışına yazma testi) denetler.
 class RootDetectionService {
   RootDetectionService._();
   static final RootDetectionService instance = RootDetectionService._();
 
+  static const List<String> _androidRootPaths = [
+    '/system/app/Superuser.apk',
+    '/sbin/su',
+    '/system/bin/su',
+    '/system/xbin/su',
+    '/data/local/xbin/su',
+    '/data/local/bin/su',
+    '/system/sd/xbin/su',
+    '/system/bin/failsafe/su',
+    '/data/local/su',
+    '/su/bin/su',
+    '/sbin/.magisk',
+    '/data/adb/magisk',
+    '/data/adb/ksu',
+  ];
+
+  static const List<String> _iosJailbreakPaths = [
+    '/Applications/Cydia.app',
+    '/Applications/Sileo.app',
+    '/Applications/Zebra.app',
+    '/Library/MobileSubstrate/MobileSubstrate.dylib',
+    '/bin/bash',
+    '/usr/sbin/sshd',
+    '/etc/apt',
+    '/private/var/lib/apt/',
+    '/private/var/stash',
+  ];
+
   /// Cihazın root/jailbreak edilip edilmediğini kontrol eder.
-  ///
-  /// **ŞU ANKİ DURUM:** Bu metod stub/iskelet olup her zaman `false` döner.
-  /// Gerçek tespit için yukarıdaki entegrasyon adımlarını izleyin.
-  ///
-  /// **DÖNÜŞ DEĞERİ:**
-  /// - `true` → Cihaz root/jailbreak edilmiş görünüyor
-  /// - `false` → Cihaz normal görünüyor VEYA tespit yapılamadı
-  ///
-  /// **NOT:** Hata durumunda `false` döndürülmesi önerilir. Kullanıcıyı
-  /// güvenlik hatası nedeniyle bloklamak kötü kullanıcı deneyimi yaratır.
   Future<bool> isRooted() async {
     if (kIsWeb) return false;
 
-    // TODO: Gerçek root/jailbreak algılama entegrasyonu
-    // Yukarıdaki dokümantasyona bakın.
+    try {
+      if (Platform.isAndroid) {
+        return await _checkAndroidRoot();
+      }
+      if (Platform.isIOS) {
+        return await _checkIosJailbreak();
+      }
+      // Masaüstü platformlarda uygulama normal kullanıcı yetkisiyle çalışır;
+      // beklenmedik şekilde root (uid=0) olarak çalıştırılmışsa uyar.
+      if (Platform.isLinux || Platform.isMacOS) {
+        return await _checkUnixRunningAsRoot();
+      }
+      return false;
+    } catch (e) {
+      debugPrint('RootDetectionService hatası: $e');
+      return false;
+    }
+  }
 
-    debugPrint('⚠️ RootDetectionService: Stub mode - gerçek algılama yapılmıyor');
+  Future<bool> _checkAndroidRoot() async {
+    for (final path in _androidRootPaths) {
+      try {
+        if (await File(path).exists()) {
+          debugPrint('⚠️ RootDetectionService: Android root göstergesi ($path)');
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    try {
+      final buildProp = File('/system/build.prop');
+      if (await buildProp.exists()) {
+        final content = await buildProp.readAsString();
+        if (content.contains('ro.build.tags=test-keys')) {
+          debugPrint('⚠️ RootDetectionService: Android test-keys tespit edildi');
+          return true;
+        }
+      }
+    } catch (_) {}
+
+    return false;
+  }
+
+  Future<bool> _checkIosJailbreak() async {
+    for (final path in _iosJailbreakPaths) {
+      try {
+        if (await File(path).exists()) {
+          debugPrint('⚠️ RootDetectionService: iOS jailbreak göstergesi ($path)');
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    // Sandbox kaçış kontrolü
+    try {
+      const probePath = '/private/ghost_jb_probe.txt';
+      final probe = File(probePath);
+      await probe.writeAsString('probe');
+      await probe.delete();
+      debugPrint('⚠️ RootDetectionService: iOS sandbox dışına yazma başarılı');
+      return true;
+    } catch (_) {
+      // Beklenen güvenli davranış: sandbox dışına yazılamaz.
+    }
+
+    return false;
+  }
+
+  Future<bool> _checkUnixRunningAsRoot() async {
+    try {
+      final res = await Process.run('id', ['-u']);
+      if (res.exitCode == 0 && res.stdout.toString().trim() == '0') {
+        debugPrint('⚠️ RootDetectionService: Uygulama root (UID 0) olarak çalışıyor');
+        return true;
+      }
+    } catch (_) {}
     return false;
   }
 

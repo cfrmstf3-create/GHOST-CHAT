@@ -1,0 +1,853 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import 'app_data_service.dart';
+import 'voice_room_policy.dart';
+import 'firestore_rest.dart';
+import 'firestore_service.dart';
+import 'webrtc_service.dart';
+
+/// Sunucu ses odasındaki uzak katılımcının durumu ve medya işleyicisi.
+class VoicePeerState {
+  final String uid;
+  String name;
+  String? avatar;
+  bool muted;
+  bool camera;
+  bool screen;
+  double x;
+  double y;
+  int seat;
+  String emote;
+  DateTime? emoteAt;
+  bool knock;
+  String admitUid;
+  final RTCVideoRenderer renderer = RTCVideoRenderer();
+  RTCPeerConnection? pc;
+  RTCRtpSender? audioSender;
+  RTCRtpSender? videoSender;
+  MediaStream? remoteStream;
+  bool remoteDescSet = false;
+  final List<RTCIceCandidate> pendingCandidates = [];
+
+  VoicePeerState({
+    required this.uid,
+    required this.name,
+    this.avatar,
+    this.muted = false,
+    this.camera = false,
+    this.screen = false,
+    this.x = 0.5,
+    this.y = 0.62,
+    this.seat = -1,
+    this.emote = '',
+    this.emoteAt,
+    this.knock = false,
+    this.admitUid = '',
+  });
+}
+
+/// Sunucu Ses Odaları için Çoklu Kullanıcı WebRTC Mesh Motoru (Blaze gerektirmez).
+///
+/// Firestore `voice_rooms/{channelId}/participants` ve `voice_rooms/{channelId}/signals`
+/// üzerinden 6 katılımcıya kadar gerçek zamanlı P2P ses, kamera ve ekran paylaşımı kurar.
+class VoiceMeshService extends ChangeNotifier {
+  VoiceMeshService._() {
+    AppDataService.instance.addListener(_onAudioPrefs);
+  }
+  static final VoiceMeshService instance = VoiceMeshService._();
+
+  static const int maxMeshPeers = VoiceRoomPolicy.maxRemotePeers;
+
+  String? _channelId;
+  String? _joiningId;
+  int _session = 0;
+  String? _myUid;
+  String _myName = '';
+  String? _myAvatar;
+  bool _muted = false;
+  bool _deafened = false;
+  bool _cameraOn = false;
+  bool _screenOn = false;
+  bool _videoAllowed = true;
+  double _x = 0.5;
+  double _y = 0.78;
+  int _seat = -1;
+  DateTime? _lastPlaceSent;
+
+  double get placeX => _x;
+  double get placeY => _y;
+  int get placeSeat => _seat;
+  double? walkX;
+  double? walkZ;
+  String _emote = '';
+  DateTime? _emoteAt;
+  bool _knock = false;
+  bool _admitted = false;
+  String _admitUid = '';
+
+  bool get knocking => _knock;
+  String get myEmote => _emote;
+  DateTime? get myEmoteAt => _emoteAt;
+
+  void walkToward(VoicePeerState peer) {
+    walkX = peer.x * 12 - 6;
+    walkZ = peer.y * 12 - 6;
+    notifyListeners();
+  }
+
+  void clearWalk() {
+    if (walkX == null && walkZ == null) return;
+    walkX = null;
+    walkZ = null;
+    notifyListeners();
+  }
+
+  bool takeAdmitted() {
+    if (!_admitted) return false;
+    _admitted = false;
+    _knock = false;
+    return true;
+  }
+
+  Future<void> setRoomCue({
+    String? emote,
+    bool? knock,
+    String? admitUid,
+  }) async {
+    if (emote != null) {
+      _emote = emote;
+      _emoteAt = DateTime.now();
+    }
+    if (knock != null) _knock = knock;
+    if (admitUid != null) _admitUid = admitUid;
+    notifyListeners();
+    final ch = _channelId;
+    final uid = _myUid;
+    if (ch == null || uid == null) return;
+    try {
+      await FirestoreRest.setDoc('voice_rooms/$ch/social', uid, {
+        'uid': uid,
+        'emote': _emote,
+        'emoteAt': _emoteAt?.toIso8601String() ?? '',
+        'knock': _knock,
+        'admitUid': _admitUid,
+        'updatedAt': DateTime.now().toIso8601String(),
+      }, merge: true);
+    } catch (_) {}
+  }
+
+  MediaStream? _localAudioStream;
+  MediaStream? _localVideoStream;
+
+  final Map<String, VoicePeerState> _peers = {};
+  final Set<String> _processedSignals = {};
+
+  StreamSubscription<QuerySnapshot>? _participantsSub;
+  StreamSubscription<QuerySnapshot>? _socialSub;
+  StreamSubscription<QuerySnapshot>? _signalsSub;
+  Timer? _restPollTimer;
+  Timer? _heartbeatTimer;
+
+  String? get activeChannelId => _channelId;
+  String? get joiningId => _joiningId;
+  bool get videoAllowed => _videoAllowed;
+  List<VoicePeerState> get peers => _peers.values.toList();
+
+  bool get _useRest => !FirestoreService.isAvailable;
+
+  /// Belirtilen ses odasına katılır ve odadaki diğer katılımcılarla WebRTC bağlantısı kurar.
+  Future<void> joinRoom({
+    required String channelId,
+    required String uid,
+    required String name,
+    String? avatar,
+    MediaStream? audioStream,
+    MediaStream? videoStream,
+    bool muted = false,
+    bool cameraOn = false,
+    bool screenOn = false,
+  }) async {
+    if (uid.isEmpty || channelId.isEmpty) return;
+    if (_channelId == channelId && _myUid == uid) return;
+    if (_joiningId == channelId) return;
+    final session = ++_session;
+    _joiningId = channelId;
+    var openedMic = false;
+    try {
+      final others = await _countActiveOthers(channelId, uid);
+      if (session != _session) return;
+      if (!VoiceRoomPolicy.canJoin(others)) {
+        throw VoiceRoomFullException(VoiceRoomPolicy.maxParticipants);
+      }
+      _videoAllowed = VoiceRoomPolicy.allowVideo(others + 1);
+      if (!_videoAllowed) {
+        videoStream = null;
+        cameraOn = false;
+        screenOn = false;
+      }
+
+      await _dropRoom();
+      if (session != _session) return;
+
+      _channelId = channelId;
+      _myUid = uid;
+      _myName = name;
+      _myAvatar = avatar;
+      _muted = muted;
+      _cameraOn = cameraOn;
+      _screenOn = screenOn;
+      _localAudioStream = audioStream;
+      _localVideoStream = videoStream;
+
+      if (_localAudioStream == null) {
+        try {
+          final mic = await navigator.mediaDevices.getUserMedia({
+            'audio': AppDataService.instance.microphoneConstraints,
+            'video': false,
+          });
+          if (session != _session) {
+            await _releaseMic(mic);
+            return;
+          }
+          openedMic = true;
+          _localAudioStream = mic;
+          for (final t in mic.getAudioTracks()) {
+            t.enabled = !_muted;
+          }
+          _onAudioPrefs();
+        } catch (e) {
+          debugPrint('VoiceMesh: yerel mikrofon açılamadı: $e');
+        }
+      }
+      if (session != _session) {
+        if (openedMic) await _releaseMic(_localAudioStream);
+        return;
+      }
+
+      await _publishPresence();
+      if (session != _session) return;
+      _startSignalingListeners(channelId, uid);
+      if (session != _session) return;
+
+      _heartbeatTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+        if (session != _session) return;
+        _publishPresence();
+      });
+    } finally {
+      if (_joiningId == channelId && session == _session) {
+        _joiningId = null;
+      }
+    }
+  }
+
+  Future<void> _releaseMic(MediaStream? mic) async {
+    if (mic == null) return;
+    if (identical(mic, _localAudioStream)) _localAudioStream = null;
+    try {
+      for (final track in mic.getAudioTracks()) {
+        track.stop();
+      }
+      await mic.dispose();
+    } catch (_) {}
+  }
+
+  Future<int> _countActiveOthers(String channelId, String uid) async {
+    List<Map<String, dynamic>> docs = const [];
+    if (!_useRest) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('voice_rooms/$channelId/participants')
+            .get();
+        docs = snap.docs.map((d) => d.data()).toList();
+      } catch (_) {}
+    }
+    if (docs.isEmpty) {
+      docs = await FirestoreRest.query('voice_rooms/$channelId/participants');
+    }
+    final now = DateTime.now();
+    var count = 0;
+    for (final d in docs) {
+      final other = '${d['uid'] ?? d['_docId'] ?? ''}';
+      if (other.isEmpty || other == uid) continue;
+      if (!_presenceFresh(d['updatedAt'], now)) continue;
+      count++;
+    }
+    return count;
+  }
+
+  Future<void> updateLocalMedia({
+    MediaStream? audioStream,
+    MediaStream? videoStream,
+    bool? muted,
+    bool? deafened,
+    bool? cameraOn,
+    bool? screenOn,
+  }) async {
+    if (cameraOn == true && !_videoAllowed) cameraOn = false;
+    if (screenOn == true && !_videoAllowed) screenOn = false;
+    if (audioStream != null) _localAudioStream = audioStream;
+    if (muted != null) {
+      _muted = muted;
+      for (final t in (_localAudioStream?.getAudioTracks() ?? const [])) {
+        t.enabled = !_muted;
+      }
+    }
+    if (deafened != null) {
+      _deafened = deafened;
+      for (final peer in _peers.values) {
+        for (final t in (peer.remoteStream?.getAudioTracks() ?? const [])) {
+          t.enabled = !_deafened;
+        }
+      }
+    }
+    if (cameraOn != null) _cameraOn = cameraOn;
+    if (screenOn != null) _screenOn = screenOn;
+
+    if (videoStream != _localVideoStream &&
+        (cameraOn != null || screenOn != null || videoStream != null)) {
+      _localVideoStream = videoStream;
+      final newVideoTrack =
+          (videoStream != null && videoStream.getVideoTracks().isNotEmpty)
+              ? videoStream.getVideoTracks().first
+              : null;
+      for (final peer in _peers.values) {
+        try {
+          await peer.videoSender?.replaceTrack(newVideoTrack);
+        } catch (e) {
+          debugPrint('VoiceMesh replaceTrack error: $e');
+        }
+      }
+    }
+
+    _onAudioPrefs();
+    await _publishPresence();
+    notifyListeners();
+  }
+
+  /// Sahne üzerindeki yer. Ses, uzaklığa göre kısılır.
+  void updatePlace({required double x, required double y, required int seat}) {
+    _x = x.clamp(0.08, 0.92);
+    _y = y.clamp(0.16, 0.94);
+    _seat = seat;
+    _applySpatial();
+    notifyListeners();
+    final now = DateTime.now();
+    if (_lastPlaceSent == null ||
+        now.difference(_lastPlaceSent!) > const Duration(milliseconds: 220)) {
+      _lastPlaceSent = now;
+      _publishPresence();
+    }
+  }
+
+  void _onAudioPrefs() {
+    _applySpatial();
+    final gain = AppDataService.instance.micGain;
+    for (final track in _localAudioStream?.getAudioTracks() ?? const []) {
+      Helper.setVolume(gain, track).catchError((_) {});
+    }
+  }
+
+  void _applySpatial() {
+    for (final peer in _peers.values) {
+      final tracks = peer.remoteStream?.getAudioTracks() ?? const [];
+      final volume = _deafened ? 0.0 : _volumeFor(peer.x, peer.y);
+      for (final track in tracks) {
+        track.enabled = volume > 0.02;
+        if (volume > 0.02) {
+          Helper.setVolume(volume, track).catchError((_) {});
+        }
+      }
+    }
+  }
+
+  double _volumeFor(double x, double y) {
+    final dx = x - _x;
+    final dy = y - _y;
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final level = (1.15 - dist * 1.35).clamp(0.08, 1.0);
+    return (level * AppDataService.instance.speakerGain).toDouble();
+  }
+
+  static double _coord(dynamic raw, double fallback) {
+    if (raw is num) return raw.toDouble().clamp(0.0, 1.0);
+    return double.tryParse('$raw')?.clamp(0.0, 1.0) ?? fallback;
+  }
+
+  static bool _presenceFresh(dynamic raw, DateTime now) {
+    final seen = _timeOf(raw);
+    if (seen == null) return false;
+    return now.difference(seen).inSeconds <= 45;
+  }
+
+  static DateTime? _timeOf(dynamic raw) {
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is DateTime) return raw;
+    if (raw is String) return DateTime.tryParse(raw);
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    if (raw is Map && raw['_seconds'] is num) {
+      return DateTime.fromMillisecondsSinceEpoch(
+          (raw['_seconds'] as num).toInt() * 1000);
+    }
+    return null;
+  }
+
+  Future<void> _publishPresence() async {
+    final session = _session;
+    final ch = _channelId;
+    final uid = _myUid;
+    if (ch == null || uid == null) return;
+
+    final data = <String, dynamic>{
+      'uid': uid,
+      'name': _myName,
+      'avatar': _myAvatar,
+      'muted': _muted,
+      'camera': _cameraOn,
+      'screen': _screenOn,
+      'x': _x,
+      'y': _y,
+      'seat': _seat,
+      'updatedAt': DateTime.now().toIso8601String(),
+    };
+
+    if (session != _session || _channelId != ch) return;
+    if (_useRest) {
+      await FirestoreRest.setDoc('voice_rooms/$ch/participants', uid, data,
+          merge: true);
+    } else {
+      try {
+        await FirebaseFirestore.instance
+            .collection('voice_rooms/$ch/participants')
+            .doc(uid)
+            .set(data, SetOptions(merge: true));
+      } catch (_) {
+        await FirestoreRest.setDoc('voice_rooms/$ch/participants', uid, data,
+            merge: true);
+      }
+    }
+    if (session != _session) {
+      final col = 'voice_rooms/$ch/participants';
+      if (_useRest) {
+        unawaited(FirestoreRest.deleteDoc(col, uid));
+      } else {
+        unawaited(FirebaseFirestore.instance
+            .collection(col)
+            .doc(uid)
+            .delete()
+            .catchError((_) {}));
+      }
+    }
+  }
+
+  void _startSignalingListeners(String channelId, String myUid) {
+    if (!_useRest) {
+      try {
+        final db = FirebaseFirestore.instance;
+        _participantsSub = db
+            .collection('voice_rooms/$channelId/participants')
+            .snapshots()
+            .listen((snap) {
+          final docs = snap.docs.map((d) => d.data()).toList();
+          _reconcileParticipants(docs);
+        });
+
+        _signalsSub = db
+            .collection('voice_rooms/$channelId/signals')
+            .where('toUid', isEqualTo: myUid)
+            .snapshots()
+            .listen((snap) {
+          for (final doc in snap.docs) {
+            final map = Map<String, dynamic>.from(doc.data());
+            map['id'] = doc.id;
+            _handleSignal(map);
+          }
+        });
+        _socialSub = db
+            .collection('voice_rooms/$channelId/social')
+            .snapshots()
+            .listen((snap) {
+          _applySocial(snap.docs.map((d) => d.data()).toList());
+        }, onError: (_) {});
+        return;
+      } catch (e) {
+        debugPrint('VoiceMesh SDK listener fallback to REST: $e');
+      }
+    }
+
+    _restPollTimer =
+        Timer.periodic(const Duration(milliseconds: 1600), (_) async {
+      if (_channelId != channelId) return;
+      try {
+        final pDocs =
+            await FirestoreRest.query('voice_rooms/$channelId/participants');
+        await _reconcileParticipants(pDocs);
+        final socialDocs =
+            await FirestoreRest.query('voice_rooms/$channelId/social');
+        _applySocial(socialDocs);
+
+        final sDocs = await FirestoreRest.query(
+          'voice_rooms/$channelId/signals',
+          where: [
+            ['toUid', '==', myUid]
+          ],
+        );
+        for (final sig in sDocs) {
+          await _handleSignal(sig);
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _reconcileParticipants(List<Map<String, dynamic>> docs) async {
+    final myUid = _myUid;
+    final ch = _channelId;
+    if (myUid == null || ch == null) return;
+
+    final now = DateTime.now();
+    final activeRemoteUids = <String>{};
+
+    for (final d in docs) {
+      final uid = '${d['uid'] ?? d['_id'] ?? ''}';
+      if (uid.isEmpty || uid == myUid) continue;
+
+      if (!_presenceFresh(d['updatedAt'], now)) continue;
+
+      activeRemoteUids.add(uid);
+
+      var peer = _peers[uid];
+      if (peer == null) {
+        if (_peers.length >= maxMeshPeers) continue;
+        peer = VoicePeerState(
+          uid: uid,
+          name: '${d['name'] ?? 'Katılımcı'}',
+          avatar: d['avatar'] as String?,
+          muted: d['muted'] == true,
+          camera: d['camera'] == true,
+          screen: d['screen'] == true,
+          x: _coord(d['x'], 0.5),
+          y: _coord(d['y'], 0.62),
+          seat: d['seat'] is int ? d['seat'] as int : -1,
+        );
+        await peer.renderer.initialize();
+        _peers[uid] = peer;
+        notifyListeners();
+
+        // Glare önleme: alfabetik olarak küçük UID bağlantıyı başlatır (Offer)
+        if (myUid.compareTo(uid) < 0) {
+          await _initiateOffer(peer);
+        }
+      } else {
+        peer
+          ..name = '${d['name'] ?? peer.name}'
+          ..avatar = d['avatar'] as String? ?? peer.avatar
+          ..muted = d['muted'] == true
+          ..camera = d['camera'] == true
+          ..screen = d['screen'] == true
+          ..x = _coord(d['x'], peer.x)
+          ..y = _coord(d['y'], peer.y)
+          ..seat = d['seat'] is int ? d['seat'] as int : peer.seat;
+        notifyListeners();
+        _applySpatial();
+      }
+    }
+
+    // Odadan ayrılan katılımcıları temizle
+    final removed =
+        _peers.keys.where((uid) => !activeRemoteUids.contains(uid)).toList();
+    for (final uid in removed) {
+      await _disposePeer(uid);
+    }
+    if (removed.isNotEmpty) notifyListeners();
+  }
+
+  void _applySocial(List<Map<String, dynamic>> docs) {
+    final myUid = _myUid;
+    for (final d in docs) {
+      final uid = '${d['uid'] ?? d['_id'] ?? ''}';
+      if (uid.isEmpty) continue;
+      if (myUid != null &&
+          '${d['admitUid'] ?? ''}' == myUid &&
+          uid != myUid &&
+          _knock) {
+        _knock = false;
+        _admitted = true;
+      }
+      final peer = _peers[uid];
+      if (peer == null) continue;
+      peer
+        ..emote = '${d['emote'] ?? ''}'
+        ..emoteAt = DateTime.tryParse('${d['emoteAt'] ?? ''}')
+        ..knock = d['knock'] == true
+        ..admitUid = '${d['admitUid'] ?? ''}';
+    }
+    notifyListeners();
+  }
+
+  Future<RTCPeerConnection> _ensurePeerConnection(VoicePeerState peer) async {
+    if (peer.pc != null) return peer.pc!;
+
+    final pc = await createPeerConnection({
+      'iceServers': WebRTCService.iceServers,
+      'sdpSemantics': 'unified-plan',
+    });
+    peer.pc = pc;
+
+    final audioTrack = (_localAudioStream != null &&
+            _localAudioStream!.getAudioTracks().isNotEmpty)
+        ? _localAudioStream!.getAudioTracks().first
+        : null;
+    final audioTx = audioTrack != null
+        ? await pc.addTransceiver(
+            track: audioTrack,
+            kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+          )
+        : await pc.addTransceiver(
+            kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+          );
+    peer.audioSender = audioTx.sender;
+
+    final videoTrack = (_localVideoStream != null &&
+            _localVideoStream!.getVideoTracks().isNotEmpty)
+        ? _localVideoStream!.getVideoTracks().first
+        : null;
+    final videoTx = videoTrack != null
+        ? await pc.addTransceiver(
+            track: videoTrack,
+            kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+          )
+        : await pc.addTransceiver(
+            kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+          );
+    peer.videoSender = videoTx.sender;
+
+    pc.onIceCandidate = (RTCIceCandidate c) {
+      if (c.candidate == null || c.candidate!.isEmpty) return;
+      _sendSignal(
+        toUid: peer.uid,
+        type: 'ice',
+        payload: {
+          'candidate': c.candidate,
+          'sdpMid': c.sdpMid,
+          'sdpMLineIndex': c.sdpMLineIndex,
+        },
+      );
+    };
+
+    pc.onTrack = (RTCTrackEvent event) async {
+      MediaStream? stream =
+          event.streams.isNotEmpty ? event.streams.first : peer.remoteStream;
+      stream ??= await createLocalMediaStream('mesh_remote_${peer.uid}');
+      if (event.streams.isEmpty) {
+        await stream.addTrack(event.track);
+      }
+      for (final t in stream.getAudioTracks()) {
+        t.enabled = !_deafened;
+      }
+      peer.remoteStream = stream;
+      peer.renderer.srcObject = stream;
+      notifyListeners();
+    };
+
+    return pc;
+  }
+
+  Future<void> _initiateOffer(VoicePeerState peer) async {
+    try {
+      final pc = await _ensurePeerConnection(peer);
+      final offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await _sendSignal(
+        toUid: peer.uid,
+        type: 'offer',
+        payload: {'sdp': offer.sdp, 'sdpType': offer.type},
+      );
+    } catch (e) {
+      debugPrint('VoiceMesh offer error (${peer.uid}): $e');
+    }
+  }
+
+  Future<void> _handleSignal(Map<String, dynamic> sig) async {
+    final id = '${sig['id'] ?? sig['_id'] ?? ''}';
+    if (id.isNotEmpty && !_processedSignals.add(id)) return;
+
+    final fromUid = '${sig['fromUid'] ?? ''}';
+    final type = '${sig['type'] ?? ''}';
+    if (fromUid.isEmpty || fromUid == _myUid) return;
+
+    var peer = _peers[fromUid];
+    if (peer == null) {
+      peer = VoicePeerState(
+        uid: fromUid,
+        name: '${sig['fromName'] ?? 'Katılımcı'}',
+      );
+      await peer.renderer.initialize();
+      _peers[fromUid] = peer;
+      notifyListeners();
+    }
+
+    try {
+      final pc = await _ensurePeerConnection(peer);
+      if (type == 'offer') {
+        final sdp = sig['sdp'] as String?;
+        if (sdp == null) return;
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
+        peer.remoteDescSet = true;
+        for (final c in peer.pendingCandidates) {
+          await pc.addCandidate(c);
+        }
+        peer.pendingCandidates.clear();
+
+        final answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await _sendSignal(
+          toUid: fromUid,
+          type: 'answer',
+          payload: {'sdp': answer.sdp, 'sdpType': answer.type},
+        );
+      } else if (type == 'answer') {
+        final sdp = sig['sdp'] as String?;
+        if (sdp == null) return;
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+        peer.remoteDescSet = true;
+        for (final c in peer.pendingCandidates) {
+          await pc.addCandidate(c);
+        }
+        peer.pendingCandidates.clear();
+      } else if (type == 'ice') {
+        final candStr = sig['candidate'] as String?;
+        if (candStr == null) return;
+        final candidate = RTCIceCandidate(
+          candStr,
+          sig['sdpMid'] as String?,
+          (sig['sdpMLineIndex'] as num?)?.toInt(),
+        );
+        if (peer.remoteDescSet) {
+          await pc.addCandidate(candidate);
+        } else {
+          peer.pendingCandidates.add(candidate);
+        }
+      }
+    } catch (e) {
+      debugPrint('VoiceMesh signal error ($type from $fromUid): $e');
+    }
+
+    // İşlenen sinyal dokümanını temizle
+    if (id.isNotEmpty && _channelId != null) {
+      final col = 'voice_rooms/${_channelId!}/signals';
+      if (_useRest) {
+        unawaited(FirestoreRest.deleteDoc(col, id));
+      } else {
+        unawaited(FirebaseFirestore.instance
+            .collection(col)
+            .doc(id)
+            .delete()
+            .catchError((_) {}));
+      }
+    }
+  }
+
+  Future<void> _sendSignal({
+    required String toUid,
+    required String type,
+    required Map<String, dynamic> payload,
+  }) async {
+    final ch = _channelId;
+    final myUid = _myUid;
+    if (ch == null || myUid == null) return;
+
+    final sigId =
+        'sig_${myUid}_${toUid}_${DateTime.now().microsecondsSinceEpoch}';
+    final data = <String, dynamic>{
+      'fromUid': myUid,
+      'fromName': _myName,
+      'toUid': toUid,
+      'type': type,
+      ...payload,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+
+    final col = 'voice_rooms/$ch/signals';
+    if (_useRest) {
+      await FirestoreRest.setDoc(col, sigId, data);
+      return;
+    }
+    try {
+      await FirebaseFirestore.instance.collection(col).doc(sigId).set(data);
+    } catch (_) {
+      await FirestoreRest.setDoc(col, sigId, data);
+    }
+  }
+
+  Future<void> _disposePeer(String uid) async {
+    final peer = _peers.remove(uid);
+    if (peer == null) return;
+    try {
+      await peer.pc?.close();
+    } catch (_) {}
+    try {
+      peer.renderer.srcObject = null;
+      await peer.renderer.dispose();
+    } catch (_) {}
+  }
+
+  /// Odadan ayrılır ve tüm eş bağlantılarını + sunucu kaydını temizler.
+  Future<void> leaveRoom() async {
+    _session++;
+    _joiningId = null;
+    await _dropRoom();
+  }
+
+  Future<void> _dropRoom() async {
+    final prevCh = _channelId;
+    final prevUid = _myUid;
+    _channelId = null;
+    _myUid = null;
+    _seat = -1;
+
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _restPollTimer?.cancel();
+    _restPollTimer = null;
+    await _participantsSub?.cancel();
+    _participantsSub = null;
+    await _socialSub?.cancel();
+    _socialSub = null;
+    await _signalsSub?.cancel();
+    _signalsSub = null;
+    _processedSignals.clear();
+    walkX = null;
+    walkZ = null;
+    _knock = false;
+    _emote = '';
+    _admitUid = '';
+
+    for (final uid in _peers.keys.toList()) {
+      await _disposePeer(uid);
+    }
+
+    if (prevCh != null && prevUid != null) {
+      unawaited(FirestoreRest.deleteDoc('voice_rooms/$prevCh/social', prevUid));
+      final col = 'voice_rooms/$prevCh/participants';
+      if (_useRest) {
+        unawaited(FirestoreRest.deleteDoc(col, prevUid));
+      } else {
+        unawaited(FirebaseFirestore.instance
+            .collection(col)
+            .doc(prevUid)
+            .delete()
+            .catchError((_) {}));
+      }
+    }
+
+    notifyListeners();
+  }
+}

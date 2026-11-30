@@ -1,60 +1,141 @@
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'core/theme/app_theme.dart';
+import 'core/l10n/app_l10n.dart';
 import 'core/services/app_data_service.dart';
+import 'core/services/ghost_guard_service.dart';
 import 'features/auth/presentation/pages/splash_page.dart';
 
 import 'core/services/offline_sync_service.dart';
 import 'core/services/global_shortcut_service.dart';
 import 'core/performance/image_cache_manager.dart';
 import 'core/performance/memory_manager.dart';
+import 'core/services/market_service.dart';
+import 'core/security/root_detection_service.dart';
+import 'core/security/screenshot_service.dart';
+import 'core/services/ghost_error_log.dart';
+import 'core/services/push_notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  
+
+  // Merkezi hata yakalama (Crashlytics / Sentry entegrasyon kancası)
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    GhostErrorLog.instance.record(details.exceptionAsString());
+    GhostGuardService.instance.logSecurityEvent(
+      type: 'Uygulama Hatası',
+      details: details.exceptionAsString(),
+      level: ThreatLevel.suspicious,
+    );
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    GhostErrorLog.instance.record(error);
+    return true;
+  };
+
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
-    debugPrint('Firebase initialized successfully for desktop');
+    if (PushNotificationService.fcmSupported) {
+      FirebaseMessaging.onBackgroundMessage(
+        ghostFirebaseMessagingBackgroundHandler,
+      );
+    }
+    debugPrint('Firebase initialized successfully');
   } catch (e) {
     debugPrint('Firebase offline or running local desktop mode: $e');
   }
 
+  // Çoklu dil tercihini ve kalıcı güvenlik günlüklerini yükle
+  await AppL10n.instance.init();
+  await GhostGuardService.instance.loadPersistedLogs();
+  RootDetectionService.instance.isRooted().then((rooted) {
+    if (rooted) {
+      GhostGuardService.instance.logSecurityEvent(
+        type: 'Cihaz Güvenliği Uyarısı',
+        details:
+            'Cihazda root/jailbreak göstergesi tespit edildi (${RootDetectionService.instance.platformInfo}).',
+        level: ThreatLevel.dangerous,
+      );
+    }
+  });
+
   // Çevrimdışı kuyruk ve taslak servisini başlat
   await OfflineSyncService.instance.init();
-  
+
   // Configure image cache for performance
   ImageCacheManager.configure();
-  
+
   // Initialize periodic memory cleanup
   MemoryManager.initialize();
-  
+
+  // Market ürünlerini önceden yükle
+  MarketService.instance.loadMarketItems();
+
   runApp(const GhostChatApp());
 }
 
-class GhostChatApp extends StatelessWidget {
+class GhostChatApp extends StatefulWidget {
   const GhostChatApp({super.key});
 
   @override
+  State<GhostChatApp> createState() => _GhostChatAppState();
+}
+
+class _GhostChatAppState extends State<GhostChatApp> {
+  late String _themeName;
+  late String _langCode;
+
+  @override
+  void initState() {
+    super.initState();
+    _themeName = AppDataService.instance.selectedTheme;
+    _langCode = AppL10n.instance.languageCode;
+    AppDataService.instance.addListener(_onAppConfigChanged);
+    AppL10n.instance.addListener(_onAppConfigChanged);
+  }
+
+  @override
+  void dispose() {
+    AppDataService.instance.removeListener(_onAppConfigChanged);
+    AppL10n.instance.removeListener(_onAppConfigChanged);
+    super.dispose();
+  }
+
+  void _onAppConfigChanged() {
+    final nextTheme = AppDataService.instance.selectedTheme;
+    final nextLang = AppL10n.instance.languageCode;
+    if (nextTheme != _themeName || nextLang != _langCode) {
+      setState(() {
+        _themeName = nextTheme;
+        _langCode = nextLang;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: AppDataService.instance,
-      builder: (context, _) {
-        final themeName = AppDataService.instance.selectedTheme;
-        return Focus(
-          autofocus: true,
-          onKeyEvent: (node, event) =>
-              GlobalShortcutService.instance.handleKeyEvent(node, event),
-          child: MaterialApp(
-            title: 'GHOST CHAT',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.getThemeByName(themeName),
-            home: const SplashPage(),
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) =>
+          GlobalShortcutService.instance.handleKeyEvent(node, event),
+      child: ScreenshotGuard(
+        child: MaterialApp(
+          title: 'GHOST CHAT',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.getThemeByName(_themeName),
+          builder: (context, child) => AppL10nScope(
+            notifier: AppL10n.instance,
+            child: child ?? const SizedBox.shrink(),
           ),
-        );
-      },
+          home: const SplashPage(),
+        ),
+      ),
     );
   }
 }

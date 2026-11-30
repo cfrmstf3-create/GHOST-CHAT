@@ -58,6 +58,7 @@
 -keep class androidx.** { *; }
 -keep interface androidx.** { *; }
 -dontwarn androidx.**
+-dontwarn com.google.android.play.core.**
 
 ## WebRTC
 -keep class org.webrtc.** { *; }

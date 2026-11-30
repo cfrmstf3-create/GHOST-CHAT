@@ -19,6 +19,8 @@ class ServerDiscoveryView extends StatelessWidget {
   final VoidCallback onQuickMeeting;
   final VoidCallback onCreateServer;
   final ValueChanged<GhostServer> onOpenServer;
+  final List<GhostServer> mine;
+  final ValueChanged<GhostServer> onOpenMine;
   final bool compact;
 
   const ServerDiscoveryView({
@@ -35,6 +37,8 @@ class ServerDiscoveryView extends StatelessWidget {
     required this.onQuickMeeting,
     required this.onCreateServer,
     required this.onOpenServer,
+    this.mine = const [],
+    required this.onOpenMine,
     this.compact = false,
   });
 
@@ -62,7 +66,35 @@ class ServerDiscoveryView extends StatelessWidget {
                         onQuickMeeting: onQuickMeeting,
                         onCreateServer: onCreateServer,
                       ),
-                      SizedBox(height: compact ? 20 : 28),
+                      if (mine.isNotEmpty) ...[
+                        SizedBox(height: compact ? 18 : 22),
+                        Text(
+                          'Sunucularım',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 78,
+                          child: ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: mine.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(width: 10),
+                            itemBuilder: (context, i) {
+                              final server = mine[i];
+                              return _MineServerChip(
+                                server: server,
+                                onTap: () => onOpenMine(server),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: compact ? 16 : 22),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
@@ -177,6 +209,77 @@ class ServerDiscoveryView extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _MineServerChip extends StatelessWidget {
+  final GhostServer server;
+  final VoidCallback onTap;
+  const _MineServerChip({required this.server, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Container(
+          width: 168,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  server.iconEmoji.isEmpty ? '#' : server.iconEmoji,
+                  style: const TextStyle(fontSize: 16),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      server.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    Text(
+                      '${server.onlineCount} çevrimiçi',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -307,23 +410,13 @@ class _HeroCard extends StatelessWidget {
 
     return GhostCard(
       padding: EdgeInsets.all(compact ? 16 : 24),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          if (c.maxWidth < 760) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [intro, const SizedBox(height: 18), codeBlock],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Expanded(child: intro),
-              const SizedBox(width: 32),
-              SizedBox(width: 420, child: codeBlock),
-            ],
-          );
-        },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          intro,
+          const SizedBox(height: 18),
+          codeBlock,
+        ],
       ),
     );
   }

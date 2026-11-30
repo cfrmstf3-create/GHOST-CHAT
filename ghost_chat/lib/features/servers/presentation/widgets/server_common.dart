@@ -44,7 +44,8 @@ class ServerIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final provider = ghostImageProvider(server.imageUrl);
+    // Önce logoUrl'yi kontrol et, sonra imageUrl'yi, en son emoji
+    final provider = ghostImageProvider(server.logoUrl ?? server.imageUrl);
     final r = radius ?? size * 0.3;
     final emoji = Center(
       child: Text(
@@ -238,8 +239,12 @@ class _HoverBuilderState extends State<HoverBuilder> {
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: (_) {
+        if (mounted) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (mounted) setState(() => _hovered = false);
+      },
       child: widget.builder(context, _hovered),
     );
   }

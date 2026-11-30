@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isAllowedImage() {
+      return request.resource.contentType.matches('image/(png|jpeg|jpg|gif|webp)')
+             && request.resource.size <= 8 * 1024 * 1024;
+    }
+
+    function isAllowedVideo() {
+      return request.resource.contentType.matches('video/(mp4|webm|quicktime|x-matroska|x-msvideo)')
+             && request.resource.size <= 50 * 1024 * 1024;
+    }
+
+    function isAllowedDocument() {
+      return request.resource.contentType.matches('application/(pdf|msword|vnd\\.openxmlformats-officedocument\\..*)|text/plain')
+             && request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    // Kullanıcıya özel yükleme dizini (tercih edilen yol)
+    match /uploads/{userId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated()
+                            && request.auth.uid == userId
+                            && (isAllowedImage() || isAllowedVideo() || isAllowedDocument());
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Eski uyumluluk yolu (yalnızca oturumlu ve güvenli içerik)
+    match /uploads/{fileName} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated()
+                    && (isAllowedImage() || isAllowedVideo() || isAllowedDocument());
+      allow delete: if isAuthenticated()
+                    && resource.metadata.uploadedBy == request.auth.uid;
+    }
+
+    // Varsayılan: diğer tüm yolları reddet
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

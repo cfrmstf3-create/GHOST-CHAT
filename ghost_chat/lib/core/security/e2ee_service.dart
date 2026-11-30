@@ -2,12 +2,24 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
-import 'package:flutter/foundation.dart' show debugPrint, compute;
+import 'package:flutter/foundation.dart'
+    show debugPrint, compute, visibleForTesting;
 
+import 'dart:math';
+
+import '../services/firestore_rest.dart';
 import '../services/firestore_service.dart';
 import 'secure_storage_service.dart';
 
-/// Birebir DM'ler için uçtan uca şifreleme (E2EE).
+/// E2EE şifreleme / anahtar doğrulama hatası (sessiz düz metne düşüşü engeller).
+class E2EEException implements Exception {
+  final String message;
+  const E2EEException(this.message);
+  @override
+  String toString() => 'E2EEException: $message';
+}
+
+/// Birebir DM'ler ve WebRTC aramaları için uçtan uca şifreleme (E2EE).
 ///
 /// Kriptografik yapı:
 /// * **Anahtar anlaşması:** X25519 (Curve25519 ECDH). Her cihaz kendi anahtar
@@ -16,9 +28,10 @@ import 'secure_storage_service.dart';
 /// * **Anahtar türetme:** HKDF-SHA256 (salt = sıralı iki UID, info = sürüm).
 /// * **Şifreleme:** AES-256-GCM (AEAD). `gönderen|alıcı` UID'leri AAD olarak
 ///   bağlanır → şifreli paket başka sohbete taşınamaz/kurcalanamaz.
-///
-/// Sunucu (Firestore) mesaj metnini **asla** göremez; yalnızca
-/// `e2ee:v1:<base64url>` biçiminde opak bir paket saklar.
+/// * **TOFU koruması:** Karşı tarafın anahtarı değişirse sessizce üzerine
+///   yazılmaz; kullanıcı onayı ([acceptKeyChange]) beklenir.
+/// * **Downgrade koruması:** Şifreleme hatasında veya daha önce sabitlenmiş
+///   anahtar kaybolduğunda sessizce düz metin döndürülmez ([E2EEException]).
 class E2EEService {
   E2EEService._();
   static final E2EEService instance = E2EEService._();
@@ -37,12 +50,37 @@ class E2EEService {
   final Map<String, String> _peerKeys = {};
   final Map<String, DateTime> _peerFetchedAt = {};
   final Map<String, String> _plainCache = {};
+
+  /// TOFU: Bekleyen doğrulanmamış anahtar değişiklikleri (`peerUid -> newPubKey`).
+  final Map<String, String> _pendingKeyChanges = {};
   final Set<String> keyChangedPeers = {};
+
+  /// Test amaçlı bağımlılık enjeksiyonu (üretimde null → Firestore/SecureStorage).
+  Future<String?> Function(String peerUid)? _peerKeyFetcherOverride;
+  final Map<String, String>? _pinnedStoreOverride = null;
+  Map<String, String>? _testPinnedStore;
 
   bool get isReady => _keyPair != null && _uid != null;
   String? get publicKey => _publicKeyB64;
 
   static bool isEncrypted(String text) => text.startsWith(prefix);
+
+  /// Test ortamında gerçek Firebase / OS keychain olmadan servisi başlatır.
+  @visibleForTesting
+  Future<void> initForTesting({
+    required String uid,
+    SimpleKeyPair? keyPair,
+    required Future<String?> Function(String peerUid) peerKeyFetcher,
+  }) async {
+    reset();
+    final kp = keyPair ?? await _x25519.newKeyPair();
+    final pub = await kp.extractPublicKey();
+    _uid = uid;
+    _keyPair = kp;
+    _publicKeyB64 = base64Encode(pub.bytes);
+    _peerKeyFetcherOverride = peerKeyFetcher;
+    _testPinnedStore = {};
+  }
 
   /// Oturum açıldığında çağrılır: anahtar çiftini yükler/üretir ve açık
   /// anahtarı profil dokümanına yayımlar.
@@ -87,28 +125,82 @@ class E2EEService {
     _peerKeys.clear();
     _peerFetchedAt.clear();
     _plainCache.clear();
+    _pendingKeyChanges.clear();
     keyChangedPeers.clear();
+    _peerKeyFetcherOverride = null;
+    _testPinnedStore = null;
   }
+
+  Future<String?> _readPinned(String key) async {
+    final testStore = _testPinnedStore ?? _pinnedStoreOverride;
+    if (testStore != null) return testStore[key];
+    return SecureStorageService.instance.read(key);
+  }
+
+  Future<void> _writePinned(String key, String value) async {
+    final testStore = _testPinnedStore ?? _pinnedStoreOverride;
+    if (testStore != null) {
+      testStore[key] = value;
+      return;
+    }
+    await SecureStorageService.instance.write(key, value);
+  }
+
+  /// Kullanıcının karşı tarafın yeni anahtarını (cihaz değişikliği sonrası)
+  /// bilinçli olarak onaylamasını sağlar.
+  Future<void> acceptKeyChange(String peerUid) async {
+    final pending = _pendingKeyChanges.remove(peerUid);
+    keyChangedPeers.remove(peerUid);
+    if (pending != null && _uid != null) {
+      await _writePinned('e2ee.peer.$_uid.$peerUid', pending);
+      _peerKeys[peerUid] = pending;
+      _peerFetchedAt[peerUid] = DateTime.now();
+    }
+  }
+
+  bool hasUnverifiedKeyChange(String peerUid) =>
+      _pendingKeyChanges.containsKey(peerUid);
 
   Future<String?> _peerKey(String peerUid) async {
     final cached = _peerKeys[peerUid];
     final at = _peerFetchedAt[peerUid];
-    if (cached != null && at != null && DateTime.now().difference(at) < _peerKeyTtl) {
+    if (cached != null &&
+        at != null &&
+        DateTime.now().difference(at) < _peerKeyTtl) {
       return cached;
     }
-    final remote = await FirestoreService.fetchE2EEPublicKey(peerUid);
-    if (remote == null) return cached;
 
-    // TOFU (Trust On First Use): ilk görülen anahtarı kasaya sabitle,
-    // değişirse kullanıcıyı uyar (sunucu tarafı anahtar değişimi / MITM).
-    final vault = SecureStorageService.instance;
-    final pinned = await vault.read('e2ee.peer.$_uid.$peerUid');
+    final fetcher =
+        _peerKeyFetcherOverride ?? FirestoreService.fetchE2EEPublicKey;
+    final remote = await fetcher(peerUid);
+    final pinKey = 'e2ee.peer.$_uid.$peerUid';
+    final pinned = await _readPinned(pinKey);
+
+    if (remote == null) {
+      // Daha önce sabitlenmiş bir anahtar varken uzak anahtar silindiyse
+      // olası downgrade saldırısını engelle.
+      if (pinned != null) {
+        throw E2EEException(
+            'Karşı tarafın ($peerUid) kayıtlı E2EE anahtarı sunucuda bulunamadı (olası downgrade saldırısı).');
+      }
+      return cached;
+    }
+
+    // TOFU (Trust On First Use): ilk görülen anahtarı kasaya sabitle.
+    // Değişirse sessizce üzerine YAZMA; kullanıcı onayı bekle.
     if (pinned == null) {
-      await vault.write('e2ee.peer.$_uid.$peerUid', remote);
+      await _writePinned(pinKey, remote);
+      _peerKeys[peerUid] = remote;
+      _peerFetchedAt[peerUid] = DateTime.now();
+      return remote;
     } else if (pinned != remote) {
       keyChangedPeers.add(peerUid);
-      debugPrint('⚠️ E2EE: $peerUid güvenlik anahtarı değişti!');
-      await vault.write('e2ee.peer.$_uid.$peerUid', remote);
+      _pendingKeyChanges[peerUid] = remote;
+      debugPrint(
+          '⚠️ E2EE TOFU uyarısı: $peerUid güvenlik anahtarı değişti! Onay bekleniyor.');
+      // Yeni anahtarı kullanmadan önce doğrulama/onay bekle.
+      throw E2EEException(
+          'Karşı tarafın ($peerUid) güvenlik anahtarı değişti. Güvenlik numarasını doğrulayıp onaylayın.');
     }
 
     _peerKeys[peerUid] = remote;
@@ -116,7 +208,13 @@ class E2EEService {
     return remote;
   }
 
-  Future<SecretKey> _deriveKey(String otherPubB64, String uidA, String uidB) async {
+  Future<SecretKey> _deriveKey(
+    String otherPubB64,
+    String uidA,
+    String uidB, {
+    String? saltPrefix,
+    String? infoLabel,
+  }) async {
     final shared = await _x25519.sharedSecretKey(
       keyPair: _keyPair!,
       remotePublicKey: SimplePublicKey(
@@ -125,41 +223,83 @@ class E2EEService {
       ),
     );
     final ids = [uidA, uidB]..sort();
+    final salt = '${saltPrefix ?? 'ghost-e2ee-salt'}|${ids[0]}|${ids[1]}';
     return _hkdf.deriveKey(
       secretKey: shared,
-      nonce: utf8.encode('ghost-e2ee-salt|${ids[0]}|${ids[1]}'),
-      info: utf8.encode('ghost-chat-dm-v1'),
+      nonce: utf8.encode(salt),
+      info: utf8.encode(infoLabel ?? 'ghost-chat-dm-v1'),
     );
   }
 
-  /// Metni [peerUid] için şifreler. Karşı tarafın açık anahtarı yoksa
-  /// (eski sürüm istemci) düz metin döner.
-  Future<String> encryptFor(String peerUid, String plaintext) async {
-    if (!isReady || plaintext.isEmpty) return plaintext;
-    try {
-      final peerPub = await _peerKey(peerUid);
-      if (peerPub == null) return plaintext;
-
-      final key = await _deriveKey(peerPub, _uid!, peerUid);
-      final box = await _aead.encrypt(
-        utf8.encode(plaintext),
-        secretKey: key,
-        aad: utf8.encode('$_uid|$peerUid'),
-      );
-      final envelope = {
-        's': _publicKeyB64,
-        'r': peerPub,
-        'n': base64Encode(box.nonce),
-        'c': base64Encode(box.cipherText),
-        'm': base64Encode(box.mac.bytes),
-      };
-      final out = prefix + base64Url.encode(utf8.encode(jsonEncode(envelope)));
-      _plainCache[out] = plaintext;
-      return out;
-    } catch (e) {
-      debugPrint('E2EE şifreleme hatası: $e');
-      return plaintext;
+  /// WebRTC çağrıları için gerçek X25519 ECDH + HKDF-SHA256 tabanlı
+  /// 32-byte (AES-256) simetrik anahtar türetir.
+  ///
+  /// Sunucu veya 3. taraflar gizli anahtara sahip olmadığı için bu anahtarı
+  /// kesinlikle hesaplayamaz.
+  Future<List<int>> deriveCallKey({
+    required String callId,
+    required String peerUid,
+  }) async {
+    if (!isReady) {
+      throw const E2EEException('E2EEService henüz başlatılmadı.');
     }
+    if (callId.isEmpty || peerUid.isEmpty) {
+      throw const E2EEException('callId ve peerUid boş olamaz.');
+    }
+    final peerPub = await _peerKey(peerUid);
+    if (peerPub == null) {
+      throw E2EEException('Karşı tarafın ($peerUid) E2EE açık anahtarı yok.');
+    }
+    final callKey = await _deriveKey(
+      peerPub,
+      _uid!,
+      peerUid,
+      saltPrefix: 'ghost-webrtc-call|$callId',
+      infoLabel: 'ghost-webrtc-e2ee-v2',
+    );
+    return callKey.extractBytes();
+  }
+
+  /// Metni [peerUid] için şifreler.
+  ///
+  /// [allowPlaintextIfPeerUnregistered] varsayılan olarak `false`'tur:
+  /// şifreleme hatasında veya eksik anahtarda sessizce düz metne düşmez,
+  /// [E2EEException] fırlatır.
+  Future<String> encryptFor(
+    String peerUid,
+    String plaintext, {
+    bool allowPlaintextIfPeerUnregistered = false,
+  }) async {
+    if (plaintext.isEmpty) return plaintext;
+    if (!isReady) {
+      throw const E2EEException('E2EE hazır değil; şifresiz gönderim engellendi.');
+    }
+
+    final peerPub = await _peerKey(peerUid);
+    if (peerPub == null) {
+      if (allowPlaintextIfPeerUnregistered) {
+        return plaintext;
+      }
+      throw E2EEException(
+          'Karşı tarafın ($peerUid) E2EE anahtarı bulunamadı; şifresiz gönderim engellendi.');
+    }
+
+    final key = await _deriveKey(peerPub, _uid!, peerUid);
+    final box = await _aead.encrypt(
+      utf8.encode(plaintext),
+      secretKey: key,
+      aad: utf8.encode('$_uid|$peerUid'),
+    );
+    final envelope = {
+      's': _publicKeyB64,
+      'r': peerPub,
+      'n': base64Encode(box.nonce),
+      'c': base64Encode(box.cipherText),
+      'm': base64Encode(box.mac.bytes),
+    };
+    final out = prefix + base64Url.encode(utf8.encode(jsonEncode(envelope)));
+    _plainCache[out] = plaintext;
+    return out;
   }
 
   /// Şifreli paketi çözer. Şifreli değilse metni olduğu gibi döndürür.
@@ -174,7 +314,8 @@ class E2EEService {
     if (!isReady) return '🔒 Şifreli mesaj';
 
     try {
-      final env = await compute(_parseEnvelopeInIsolate, payload.substring(prefix.length));
+      final env = await compute(
+          _parseEnvelopeInIsolate, payload.substring(prefix.length));
       final iAmSender = senderUid == _uid;
       final myKeyInEnvelope = iAmSender ? env['s'] : env['r'];
       final otherPub = (iAmSender ? env['r'] : env['s']) as String;
@@ -205,17 +346,136 @@ class E2EEService {
   /// (Signal "Safety Number" benzeri). Eşleşiyorsa araya giren yok demektir.
   Future<String?> safetyNumber(String peerUid) async {
     if (!isReady) return null;
-    final peer = await _peerKey(peerUid);
+    final fetcher =
+        _peerKeyFetcherOverride ?? FirestoreService.fetchE2EEPublicKey;
+    final peer = _pendingKeyChanges[peerUid] ??
+        _peerKeys[peerUid] ??
+        await fetcher(peerUid);
     if (peer == null) return null;
     final keys = [_publicKeyB64!, peer]..sort();
     final digest = crypto.sha512.convert(utf8.encode(keys.join('|'))).bytes;
     final buf = StringBuffer();
     for (var i = 0; i < 12; i++) {
-      final chunk = (digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2];
+      final chunk =
+          (digest[i * 3] << 16) | (digest[i * 3 + 1] << 8) | digest[i * 3 + 2];
       buf.write((chunk % 100000).toString().padLeft(5, '0'));
       if (i != 11) buf.write(i % 4 == 3 ? '\n' : ' ');
     }
     return buf.toString();
+  }
+
+  // ── ÇOKLU CİHAZ ŞİFRELİ ANAHTAR YEDEKLEME (PBKDF2 + AES-256-GCM) ──
+
+  /// 32-byte X25519 gizli anahtar tohumunu kullanıcının belirlediği kurtarma
+  /// parolasıyla (PBKDF2-HMAC-SHA256, 100.000 iterasyon + AES-256-GCM) şifreler.
+  @visibleForTesting
+  Future<Map<String, dynamic>> encryptSeedWithPassphrase(
+    List<int> seedBytes,
+    String passphrase,
+  ) async {
+    if (passphrase.trim().length < 6) {
+      throw const E2EEException('Kurtarma parolası en az 6 karakter olmalıdır.');
+    }
+    final rng = Random.secure();
+    final salt = List<int>.generate(16, (_) => rng.nextInt(256));
+    final pbkdf2 = Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 100000,
+      bits: 256,
+    );
+    final wrappingKey = await pbkdf2.deriveKeyFromPassword(
+      password: passphrase,
+      nonce: salt,
+    );
+    final box = await _aead.encrypt(
+      seedBytes,
+      secretKey: wrappingKey,
+      aad: utf8.encode('ghost-e2ee-key-backup-v1'),
+    );
+    return {
+      'version': 1,
+      'kdf': 'PBKDF2-HMAC-SHA256-100000',
+      'salt': base64Encode(salt),
+      'nonce': base64Encode(box.nonce),
+      'cipherText': base64Encode(box.cipherText),
+      'mac': base64Encode(box.mac.bytes),
+    };
+  }
+
+  /// Şifreli anahtar yedeğini kurtarma parolasıyla çözer.
+  @visibleForTesting
+  Future<List<int>> decryptSeedWithPassphrase(
+    Map<String, dynamic> backup,
+    String passphrase,
+  ) async {
+    try {
+      final salt = base64Decode(backup['salt'] as String);
+      final nonce = base64Decode(backup['nonce'] as String);
+      final cipherText = base64Decode(backup['cipherText'] as String);
+      final macBytes = base64Decode(backup['mac'] as String);
+
+      final pbkdf2 = Pbkdf2(
+        macAlgorithm: Hmac.sha256(),
+        iterations: 100000,
+        bits: 256,
+      );
+      final wrappingKey = await pbkdf2.deriveKeyFromPassword(
+        password: passphrase,
+        nonce: salt,
+      );
+      return await _aead.decrypt(
+        SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes)),
+        secretKey: wrappingKey,
+        aad: utf8.encode('ghost-e2ee-key-backup-v1'),
+      );
+    } catch (_) {
+      throw const E2EEException('Kurtarma parolası hatalı veya yedek bozuk.');
+    }
+  }
+
+  /// Cihazdaki X25519 kimlik anahtarını uçtan uca şifreleyip `users/{uid}/private/e2ee_backup`
+  /// altına kaydeder. Sunucu parolayı veya ham gizli anahtarı asla göremez.
+  Future<void> backupIdentityKey(String passphrase) async {
+    if (!isReady || _keyPair == null || _uid == null) {
+      throw const E2EEException('E2EE anahtarı henüz hazır değil.');
+    }
+    final seed = await _keyPair!.extractPrivateKeyBytes();
+    final encrypted = await encryptSeedWithPassphrase(seed, passphrase);
+    final ok = await FirestoreRest.setDoc(
+      'users/$_uid/private',
+      'e2ee_backup',
+      {
+        ...encrypted,
+        'publicKey': _publicKeyB64,
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+      merge: true,
+    );
+    if (!ok) {
+      throw const E2EEException('Şifreli anahtar yedeği buluta kaydedilemedi.');
+    }
+  }
+
+  /// Başka bir cihazda yedeklenen X25519 kimlik anahtarını kurtarma parolasıyla
+  /// indirip bu cihaza yükler; böylece tüm cihazlarda aynı şifreli mesajlar okunur.
+  Future<void> restoreIdentityKey(String passphrase) async {
+    if (_uid == null || _uid!.isEmpty) {
+      throw const E2EEException('Kullanıcı oturumu bulunamadı.');
+    }
+    final doc = await FirestoreRest.getDoc('users/$_uid/private', 'e2ee_backup');
+    if (doc == null || doc['cipherText'] == null) {
+      throw const E2EEException('Bu hesap için kayıtlı anahtar yedeği bulunamadı.');
+    }
+    final seed = await decryptSeedWithPassphrase(doc, passphrase);
+    final kp = await _x25519.newKeyPairFromSeed(seed);
+    final pub = await kp.extractPublicKey();
+
+    await SecureStorageService.instance
+        .write('e2ee.x25519.$_uid', base64Encode(seed));
+    _keyPair = kp;
+    _publicKeyB64 = base64Encode(pub.bytes);
+    _plainCache.clear();
+    await FirestoreService.publishE2EEPublicKey(_uid!, _publicKeyB64!);
   }
 }
 

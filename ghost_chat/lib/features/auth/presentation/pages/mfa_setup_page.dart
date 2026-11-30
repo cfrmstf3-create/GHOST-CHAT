@@ -43,7 +43,7 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
     try {
       final uid = AppDataService.instance.currentUser.uid;
       final enabled = await MfaService.instance.isMfaEnabled(uid);
-      
+
       setState(() {
         _mfaEnabled = enabled;
         _loading = false;
@@ -64,12 +64,14 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
   Future<void> _enableMfa() async {
     final code = _codeController.text.trim();
     if (code.isEmpty || code.length != 6) {
-      showGhostToast(context, '6 haneli kodu girin', type: GhostToastType.warning);
+      showGhostToast(context, '6 haneli kodu girin',
+          type: GhostToastType.warning);
       return;
     }
 
     if (_totpSecret == null) {
-      showGhostToast(context, 'Hata: TOTP secret bulunamadı', type: GhostToastType.error);
+      showGhostToast(context, 'Hata: TOTP secret bulunamadı',
+          type: GhostToastType.error);
       return;
     }
 
@@ -78,7 +80,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
       // Verify TOTP code
       final valid = MfaService.instance.verifyTotpCode(_totpSecret!, code);
       if (!valid) {
-        showGhostToast(context, 'Geçersiz kod. Lütfen tekrar deneyin.', type: GhostToastType.error);
+        showGhostToast(context, 'Geçersiz kod. Lütfen tekrar deneyin.',
+            type: GhostToastType.error);
         setState(() => _verifying = false);
         return;
       }
@@ -97,7 +100,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
       });
 
       if (mounted) {
-        showGhostToast(context, 'İki faktörlü doğrulama etkinleştirildi!', type: GhostToastType.success);
+        showGhostToast(context, 'İki faktörlü doğrulama etkinleştirildi!',
+            type: GhostToastType.success);
       }
     } catch (e) {
       if (mounted) {
@@ -111,9 +115,10 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
     final confirmed = await showGhostConfirm(
       context,
       title: 'İki faktörlü doğrulamayı kapat?',
-      message: 'Hesabınızın güvenliği azalacak. Devam etmek istediğinize emin misiniz?',
+      message:
+          'Hesabınızın güvenliği azalacak. Devam etmek istediğinize emin misiniz?',
       confirmLabel: 'Kapat',
-      destructive: true,
+      variant: GhostButtonVariant.danger,
     );
 
     if (!confirmed) return;
@@ -132,7 +137,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
       });
 
       if (mounted) {
-        showGhostToast(context, 'İki faktörlü doğrulama kapatıldı', type: GhostToastType.success);
+        showGhostToast(context, 'İki faktörlü doğrulama kapatıldı',
+            type: GhostToastType.success);
       }
     } catch (e) {
       if (mounted) {
@@ -149,7 +155,9 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         elevation: 0,
-        leading: const GhostBackButton(),
+        leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.pop(context)),
         title: Text(
           'İki Faktörlü Doğrulama',
           style: TextStyle(color: AppColors.textPrimary),
@@ -177,7 +185,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
         children: [
           const GhostPageHeader(
             title: 'Yedek Kodlarınız',
-            subtitle: 'Bu kodları güvenli bir yerde saklayın. Kimlik doğrulama uygulamanıza erişemediğinizde bu kodları kullanabilirsiniz.',
+            subtitle:
+                'Bu kodları güvenli bir yerde saklayın. Kimlik doğrulama uygulamanıza erişemediğinizde bu kodları kullanabilirsiniz.',
           ),
           const SizedBox(height: AppSpacing.xl),
           BackupCodesWidget(backupCodes: _backupCodes),
@@ -202,7 +211,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
       children: [
         const GhostPageHeader(
           title: 'İki Faktörlü Doğrulama Kur',
-          subtitle: 'Hesabınızın güvenliğini artırmak için kimlik doğrulama uygulaması kullanın.',
+          subtitle:
+              'Hesabınızın güvenliğini artırmak için kimlik doğrulama uygulaması kullanın.',
         ),
         const SizedBox(height: AppSpacing.xl),
         GhostCard(
@@ -251,7 +261,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
               ),
               const SizedBox(height: AppSpacing.sm),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                 decoration: BoxDecoration(
                   color: AppColors.surface,
                   borderRadius: BorderRadius.circular(AppRadius.sm),
@@ -340,7 +351,8 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
                   color: AppColors.successColor.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(AppRadius.lg),
                 ),
-                child: Icon(Icons.verified_user_rounded, color: AppColors.successColor, size: 32),
+                child: Icon(Icons.verified_user_rounded,
+                    color: AppColors.successColor, size: 32),
               ),
               const SizedBox(height: AppSpacing.lg),
               Text(
@@ -384,18 +396,19 @@ class _MfaSetupPageState extends State<MfaSetupPage> {
               GhostListTile(
                 icon: Icons.backup_rounded,
                 title: 'Yedek kodlar',
-                subtitle: 'Kimlik doğrulama uygulamasına erişemediğinizde kullanın',
-                trailing: Icon(Icons.info_outline_rounded, color: AppColors.textMuted, size: 20),
+                subtitle:
+                    'Kimlik doğrulama uygulamasına erişemediğinizde kullanın',
+                trailing: Icon(Icons.info_outline_rounded,
+                    color: AppColors.textMuted, size: 20),
               ),
             ],
           ),
         ),
         const SizedBox(height: AppSpacing.xl),
-        GhostButton.secondary(
+        GhostButton.danger(
           label: 'İki Faktörlü Doğrulamayı Kapat',
           icon: Icons.warning_rounded,
           expand: true,
-          destructive: true,
           loading: _disabling,
           onPressed: _disabling ? null : _disableMfa,
         ),

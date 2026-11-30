@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
 
-/// Resmi GHOSTECH logosu (assets/images/ghostech_logo.png).
+/// Resmi GHOST logosu (assets/images/logo_transparent.png).
 ///
 /// Uygulamadaki tüm logo noktaları (splash, giriş, yan menü) bu widget'ı
 /// kullanır; böylece logo tek bir yerden yönetilir.
 /// [size] genişlik/yükseklik, [showText] altına "GHOST CHAT" yazısı ekler,
 /// [glow] logonun altına yumuşak bir gölge verir.
 class GhostLogo extends StatelessWidget {
-  static const String assetPath = 'assets/images/ghostech_logo.png';
+  static const String assetPath = 'assets/images/logo_transparent.png';
 
   final double size;
   final bool showText;
@@ -23,17 +23,11 @@ class GhostLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(size * 0.24);
+    // The transparent ghost logo - no background container needed
     final logo = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: radius,
-        border: Border.all(
-          color: Colors.white.withOpacity(AppColors.isLight ? 0.0 : 0.08),
-          width: 1,
-        ),
         boxShadow: glow
             ? [
                 BoxShadow(
@@ -44,17 +38,14 @@ class GhostLogo extends StatelessWidget {
               ]
             : null,
       ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: Image.asset(
-          assetPath,
-          fit: BoxFit.cover,
-          filterQuality: FilterQuality.high,
-          errorBuilder: (_, __, ___) => Icon(
-            Icons.shield_rounded,
-            color: AppColors.accent,
-            size: size * 0.55,
-          ),
+      child: Image.asset(
+        assetPath,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (_, __, ___) => Icon(
+          Icons.shield_rounded,
+          color: AppColors.accent,
+          size: size * 0.55,
         ),
       ),
     );

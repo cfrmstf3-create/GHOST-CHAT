@@ -1,42 +1,56 @@
-# Flutter
-ghost_chat/.dart_tool/
-ghost_chat/.flutter-plugins
-ghost_chat/.flutter-plugins-dependencies
-ghost_chat/.packages
-ghost_chat/build/
-ghost_chat/linux/flutter/generated_plugin_registrant.cc
-ghost_chat/linux/flutter/generated_plugin_registrant.h
-ghost_chat/linux/flutter/generated_plugins.cmake
-ghost_chat/.metadata
-
-# Backend
-iyzico-backend/node_modules/
-iyzico-backend/.env
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Logs
-*.log
-
-# OS
-.DS_Store
-Thumbs.db
-
-# APK/Release
-*.apk
-*.aab
-*.zip
-
-# Build artifacts (large files)
+# Build artifacts & installers
 *.apk
 *.aab
 *.exe
+*.ipa
+*.dmg
+*.AppImage
+ghost_chat/dist/
+ghost_chat/build/
+ghost_chat/android/build/
+ghost_chat/website/downloads/
+GHOST_CHAT_Linux_Kurulum_x64.sh
+GHOST_CHAT_Reels.mp4
 
-# Temporary files
-firebase-single-line.txt
-*.zip
+# Logs & analysis dumps
+*.log
+analyze_output.txt
+flutter_*.log
+firebase-debug.log
+
+# Secrets & signing keys
+.env
+.env.*
+!.env.example
+*.jks
+*.jks.*
+*.keystore
+keystore.properties
+google-services.json
+GoogleService-Info.plist
+serviceAccountKey.json
+
+# Dependencies
+node_modules/
+ghost_chat/functions/node_modules/
+iyzico-backend/node_modules/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Unity player and editor cache
+ghost_chat/unity/GhostRoom/Library/
+ghost_chat/unity/GhostRoom/Logs/
+ghost_chat/unity/GhostRoom/Temp/
+ghost_chat/unity/GhostRoom/obj/
+ghost_chat/unity/GhostRoom/UserSettings/
+ghost_chat/unity/GhostRoom/*.csproj
+ghost_chat/unity/GhostRoom/*.sln
+ghost_chat/unity/build/
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+node_modules

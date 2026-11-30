@@ -2,17 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/voice_mesh_service.dart';
+import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'server_common.dart';
+import 'voice_space_scene.dart';
 
-/// Ses & toplantı odası görünümü. Tüm medya mantığı üst bileşende kalır;
-/// bu widget yalnızca durumu çizer ve geri çağrıları tetikler.
+/// Ses & toplantı odası görünümü (Çoklu Katılımcı WebRTC Mesh destekli).
 class ServerVoiceRoom extends StatelessWidget {
   final GhostServer server;
   final GhostChannel channel;
   final GhostUserModel user;
   final RTCVideoRenderer localRenderer;
+  final List<VoicePeerState> remotePeers;
   final Animation<double> pulse;
   final bool isMuted;
   final bool isDeafened;
@@ -34,6 +39,7 @@ class ServerVoiceRoom extends StatelessWidget {
     required this.channel,
     required this.user,
     required this.localRenderer,
+    this.remotePeers = const [],
     required this.pulse,
     required this.isMuted,
     required this.isDeafened,
@@ -52,14 +58,34 @@ class ServerVoiceRoom extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Yalnızca ses odasına gerçekten katılmış aktif kullanıcılar
-    final participants = <Map<String, dynamic>>[
-      {
-        'name': user.fullName.isNotEmpty ? user.fullName : user.username,
-        'isMe': true,
-        'speaking': !isMuted,
-        'avatar': user.profileImageUrl,
-      },
+    final l10n = AppL10n.instance;
+    final totalActive = 1 + remotePeers.length;
+    final videoTiles = <Widget>[
+      if ((isCameraOn || isScreenSharing) && localRenderer.srcObject != null)
+        _ParticipantTile(
+          name: user.fullName.isNotEmpty ? user.fullName : user.username,
+          avatar: user.profileImageUrl,
+          isMe: true,
+          speaking: !isMuted,
+          isMuted: isMuted,
+          isCameraOn: isCameraOn,
+          isScreenSharing: isScreenSharing,
+          renderer: localRenderer,
+          pulse: pulse,
+        ),
+      for (final peer in remotePeers)
+        if (peer.camera || peer.screen)
+          _ParticipantTile(
+            name: peer.name,
+            avatar: peer.avatar,
+            isMe: false,
+            speaking: !peer.muted,
+            isMuted: peer.muted,
+            isCameraOn: peer.camera,
+            isScreenSharing: peer.screen,
+            renderer: peer.renderer,
+            pulse: pulse,
+          ),
     ];
 
     return Container(
@@ -67,15 +93,19 @@ class ServerVoiceRoom extends StatelessWidget {
       child: Column(
         children: [
           ChannelHeaderBar(
-            icon: Icons.volume_up_rounded,
+            icon: channel.isWorld && !WebRTCService.isMobile
+                ? Icons.view_in_ar_rounded
+                : Icons.volume_up_rounded,
             title: channel.name,
-            topic: 'Bağlı • Kod: ${server.code}',
+            topic: channel.isWorld && !WebRTCService.isMobile
+                ? '3D oda · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
+                : '${l10n.tr('Ses odası', 'Voice room')} ($totalActive) • ${l10n.tr('Kod', 'Code')}: ${server.code}',
             leading: leading,
             actions: [
               GhostIconButton(
                 icon: Icons.person_add_alt_1_rounded,
                 size: 36,
-                tooltip: 'Toplantı Kodunu Paylaş',
+                tooltip: l10n.tr('Toplantı Kodunu Paylaş', 'Share Room Code'),
                 onPressed: onCopyCode,
               ),
               const SizedBox(width: 2),
@@ -83,49 +113,40 @@ class ServerVoiceRoom extends StatelessWidget {
                 icon: Icons.people_alt_rounded,
                 size: 36,
                 tooltip: membersVisible
-                    ? 'Üye listesini gizle'
-                    : 'Üye listesini göster',
+                    ? l10n.tr('Üye listesini gizle', 'Hide members')
+                    : l10n.tr('Üye listesini göster', 'Show members'),
                 active: membersVisible,
                 onPressed: onToggleMembers,
               ),
             ],
           ),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final narrow = constraints.maxWidth < 560;
-                final itemCount =
-                    participants.length + (participants.length == 1 ? 1 : 0);
-                return GridView.builder(
-                  padding: EdgeInsets.all(narrow ? 12 : 20),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: narrow ? 1 : 2,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: 16 / 10,
+            child: channel.isWorld && !WebRTCService.isMobile
+                ? Column(
+                    children: [
+                      Expanded(
+                        child: VoiceSpaceScene(
+                          mapId: channel.world,
+                          user: user,
+                          peers: remotePeers,
+                          muted: isMuted,
+                        ),
+                      ),
+                      if (videoTiles.isNotEmpty) _videoStrip(videoTiles),
+                    ],
+                  )
+                : _TalkGrid(
+                    user: user,
+                    peers: remotePeers,
+                    localRenderer: localRenderer,
+                    pulse: pulse,
+                    isMuted: isMuted,
+                    isCameraOn: isCameraOn,
+                    isScreenSharing: isScreenSharing,
                   ),
-                  itemCount: itemCount,
-                  itemBuilder: (context, index) {
-                    if (index >= participants.length) {
-                      return _InviteSlot(onCopyCode: onCopyCode);
-                    }
-                    final p = participants[index];
-                    return _ParticipantTile(
-                      name: p['name'] as String,
-                      avatar: p['avatar'] as String?,
-                      isMe: p['isMe'] == true,
-                      speaking: p['speaking'] == true,
-                      isMuted: isMuted,
-                      isCameraOn: isCameraOn,
-                      isScreenSharing: isScreenSharing,
-                      renderer: localRenderer,
-                      pulse: pulse,
-                    );
-                  },
-                );
-              },
-            ),
           ),
+          _VoiceStrip(channelId: channel.id),
+          _SoundAndStage(server: server, channel: channel, user: user),
           _ControlDock(
             isMuted: isMuted,
             isDeafened: isDeafened,
@@ -139,6 +160,86 @@ class ServerVoiceRoom extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+Widget _videoStrip(List<Widget> tiles) {
+  return SizedBox(
+    height: 132,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      itemCount: tiles.length,
+      separatorBuilder: (_, __) => const SizedBox(width: 8),
+      itemBuilder: (_, i) => SizedBox(width: 210, child: tiles[i]),
+    ),
+  );
+}
+
+class _TalkGrid extends StatelessWidget {
+  final GhostUserModel user;
+  final List<VoicePeerState> peers;
+  final RTCVideoRenderer localRenderer;
+  final Animation<double> pulse;
+  final bool isMuted;
+  final bool isCameraOn;
+  final bool isScreenSharing;
+
+  const _TalkGrid({
+    required this.user,
+    required this.peers,
+    required this.localRenderer,
+    required this.pulse,
+    required this.isMuted,
+    required this.isCameraOn,
+    required this.isScreenSharing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final count = 1 + peers.length;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth < 560 ? 1 : (count >= 5 ? 3 : 2);
+        return GridView.builder(
+          padding: EdgeInsets.all(constraints.maxWidth < 560 ? 12 : 20),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 16 / 10,
+          ),
+          itemCount: count,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return _ParticipantTile(
+                name: user.fullName.isNotEmpty ? user.fullName : user.username,
+                avatar: user.profileImageUrl,
+                isMe: true,
+                speaking: !isMuted,
+                isMuted: isMuted,
+                isCameraOn: isCameraOn,
+                isScreenSharing: isScreenSharing,
+                renderer: localRenderer,
+                pulse: pulse,
+              );
+            }
+            final peer = peers[index - 1];
+            return _ParticipantTile(
+              name: peer.name,
+              avatar: peer.avatar,
+              isMe: false,
+              speaking: !peer.muted,
+              isMuted: peer.muted,
+              isCameraOn: peer.camera,
+              isScreenSharing: peer.screen,
+              renderer: peer.renderer,
+              pulse: pulse,
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -283,56 +384,68 @@ class _Tag extends StatelessWidget {
   }
 }
 
-class _InviteSlot extends StatelessWidget {
-  final VoidCallback onCopyCode;
-  const _InviteSlot({required this.onCopyCode});
+class _SoundAndStage extends StatefulWidget {
+  final GhostServer server;
+  final GhostChannel channel;
+  final GhostUserModel user;
+  const _SoundAndStage({
+    required this.server,
+    required this.channel,
+    required this.user,
+  });
+
+  @override
+  State<_SoundAndStage> createState() => _SoundAndStageState();
+}
+
+class _SoundAndStageState extends State<_SoundAndStage> {
+  @override
+  void initState() {
+    super.initState();
+    CommunityDesk.instance.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    CommunityDesk.instance.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface.withOpacity(0.5),
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                    color: AppColors.accentSoft, shape: BoxShape.circle),
-                child: Icon(Icons.person_add_alt_1_rounded,
-                    color: AppColors.accent, size: 22),
+    final server = widget.server;
+    final channel = widget.channel;
+    final user = widget.user;
+    final desk = CommunityDesk.instance;
+    final stage = desk.kindOf(server.id, channel.id) == 'stage';
+    final owner = server.ownerId == user.uid;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 6,
+        children: [
+          for (final sound in CommunityDesk.sounds)
+            TextButton(
+              onPressed: () => VoiceMeshService.instance.setRoomCue(emote: sound.$1),
+              child: Text(sound.$2),
+            ),
+          if (stage && !owner)
+            TextButton(
+              onPressed: () => desk.requestStage(server.id, channel.id, user.uid),
+              child: const Text('Söz iste'),
+            ),
+          if (stage && owner)
+            for (final uid in desk.stageAsks(server.id, channel.id))
+              TextButton(
+                onPressed: () => desk.grantStage(server.id, channel.id, uid, true),
+                child: Text('Söz ver · $uid'),
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Oda şu an sakin',
-                style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                'Arkadaşlarını odaya davet et',
-                style:
-                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-              ),
-              const SizedBox(height: 12),
-              GhostButton.secondary(
-                label: 'Kodu Kopyala',
-                icon: Icons.copy_rounded,
-                compact: true,
-                onPressed: onCopyCode,
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -375,73 +488,79 @@ class _ControlDock extends StatelessWidget {
               borderRadius: BorderRadius.circular(AppRadius.pill),
               border: Border.all(color: AppColors.border),
             ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _DockButton(
-                    icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                    tooltip: isMuted ? 'Mikrofonu Aç' : 'Sustur',
-                    danger: isMuted,
-                    onTap: onToggleMic,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _DockButton(
+                        icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                        tooltip: isMuted ? 'Mikrofonu Aç' : 'Sustur',
+                        danger: isMuted,
+                        onTap: onToggleMic,
+                      ),
+                      _DockButton(
+                        icon: isDeafened
+                            ? Icons.headset_off_rounded
+                            : Icons.headset_rounded,
+                        tooltip: isDeafened ? 'Sesi Aç' : 'Sağırlaştır',
+                        danger: isDeafened,
+                        onTap: onToggleDeafen,
+                      ),
+                      _DockButton(
+                        icon: isCameraOn
+                            ? Icons.videocam_rounded
+                            : Icons.videocam_off_rounded,
+                        tooltip: isCameraOn ? 'Kamerayı Kapat' : 'Kamerayı Aç',
+                        active: isCameraOn,
+                        onTap: onToggleCamera,
+                      ),
+                      _DockButton(
+                        icon: isScreenSharing
+                            ? Icons.stop_screen_share_rounded
+                            : Icons.screen_share_rounded,
+                        tooltip: isScreenSharing
+                            ? 'Paylaşımı Durdur'
+                            : 'Ekran Paylaş',
+                        active: isScreenSharing,
+                        onTap: onToggleScreenShare,
+                      ),
+                    ],
                   ),
-                  _DockButton(
-                    icon: isDeafened
-                        ? Icons.headset_off_rounded
-                        : Icons.headset_rounded,
-                    tooltip: isDeafened ? 'Sesi Aç' : 'Sağırlaştır',
-                    danger: isDeafened,
-                    onTap: onToggleDeafen,
-                  ),
-                  _DockButton(
-                    icon: isCameraOn
-                        ? Icons.videocam_rounded
-                        : Icons.videocam_off_rounded,
-                    tooltip: isCameraOn ? 'Kamerayı Kapat' : 'Kamerayı Aç',
-                    active: isCameraOn,
-                    onTap: onToggleCamera,
-                  ),
-                  _DockButton(
-                    icon: isScreenSharing
-                        ? Icons.stop_screen_share_rounded
-                        : Icons.screen_share_rounded,
-                    tooltip:
-                        isScreenSharing ? 'Paylaşımı Durdur' : 'Ekran Paylaş',
-                    active: isScreenSharing,
-                    onTap: onToggleScreenShare,
-                  ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: 'Odadan Ayrıl',
-                    child: Material(
-                      color: AppColors.errorColor,
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Odadan Ayrıl',
+                  child: Material(
+                    color: AppColors.errorColor,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    child: InkWell(
                       borderRadius: BorderRadius.circular(AppRadius.pill),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                        onTap: onLeave,
-                        child: const Padding(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: 18, vertical: 12),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.call_end_rounded,
-                                  color: Colors.white, size: 20),
-                              SizedBox(width: 6),
-                              Text('Ayrıl',
-                                  style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14)),
-                            ],
-                          ),
+                      onTap: onLeave,
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                            horizontal: 18, vertical: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.call_end_rounded,
+                                color: Colors.white, size: 20),
+                            SizedBox(width: 6),
+                            Text('Ayrıl',
+                                style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14)),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -486,6 +605,75 @@ class _DockButton extends StatelessWidget {
             child: SizedBox(
                 width: 46, height: 46, child: Icon(icon, color: fg, size: 21)),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceStrip extends StatefulWidget {
+  final String channelId;
+  const _VoiceStrip({required this.channelId});
+
+  @override
+  State<_VoiceStrip> createState() => _VoiceStripState();
+}
+
+class _VoiceStripState extends State<_VoiceStrip> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send(String raw) async {
+    final text = raw.trim();
+    if (text.isEmpty) return;
+    final err = await AppDataService.instance.sendChannelMessage(widget.channelId, text);
+    if (err != null && mounted) {
+      showGhostToast(context, err, type: GhostToastType.error);
+      return;
+    }
+    _text.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final messages =
+        AppDataService.instance.getChannelMessages(widget.channelId);
+    final last = messages.length <= 3
+        ? messages
+        : messages.sublist(messages.length - 3);
+    return Material(
+      color: AppColors.surface,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final message in last)
+              Text(
+                '${message.senderUsername}: ${message.text}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+              ),
+            TextField(
+              controller: _text,
+              onSubmitted: (value) {
+                _send(value);
+              },
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Odaya yaz',
+                isDense: true,
+                hintStyle: TextStyle(color: AppColors.textMuted),
+                border: InputBorder.none,
+              ),
+            ),
+          ],
         ),
       ),
     );

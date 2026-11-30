@@ -6,8 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../security/webrtc_e2ee_service.dart';
+import 'app_data_service.dart';
 import 'call_foreground_service.dart';
 import 'call_signaling_service.dart';
+import 'screen_share_capture.dart';
 
 /// Karşı tarafın medya durumu (kamera açık mı, ekran paylaşıyor mu, mikrofon kapalı mı).
 class RemoteMediaState {
@@ -67,6 +69,10 @@ class RemoteMediaState {
 ///   yapılandırılmalıdır.
 /// * TCP fallback NAT/güvenlik duvarı kısıtlamalarına karşı önerilir.
 class WebRTCService {
+  WebRTCService() {
+    AppDataService.instance.addListener(_applyAudioPrefs);
+  }
+
   /// ============================================================================
   /// ICE SUNUCULARI - ÜRETİM İÇİN GÜNCELLEME GEREKLİ!
   /// ============================================================================
@@ -81,24 +87,31 @@ class WebRTCService {
   /// 3. turn:your-turn-server.com:3478 (UDP)
   /// 4. turn:your-turn-server.com:3478?transport=tcp (TCP fallback)
   /// ============================================================================
-  static List<Map<String, dynamic>> iceServers = [
-    {
-      'urls': [
-        'stun:stun.l.google.com:19302',
-        'stun:stun1.l.google.com:19302',
-        'stun:stun.cloudflare.com:3478',
-      ],
-    },
-    {
-      'urls': [
-        'turn:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:443',
-        'turn:openrelay.metered.ca:443?transport=tcp',
-      ],
-      'username': 'openrelayproject',
-      'credential': 'openrelayproject',
-    },
-  ];
+  static const String _turnUrl =
+      String.fromEnvironment('GHOST_TURN_URL', defaultValue: '');
+  static const String _turnUsername =
+      String.fromEnvironment('GHOST_TURN_USERNAME', defaultValue: '');
+  static const String _turnCredential =
+      String.fromEnvironment('GHOST_TURN_CREDENTIAL', defaultValue: '');
+
+  static List<Map<String, dynamic>> get iceServers => [
+        {
+          'urls': [
+            'stun:stun.l.google.com:19302',
+            'stun:stun1.l.google.com:19302',
+            'stun:stun.cloudflare.com:3478',
+          ],
+        },
+        if (_turnUrl.isNotEmpty)
+          {
+            'urls': [
+              _turnUrl,
+              if (!_turnUrl.contains('transport=')) '$_turnUrl?transport=tcp',
+            ],
+            if (_turnUsername.isNotEmpty) 'username': _turnUsername,
+            if (_turnCredential.isNotEmpty) 'credential': _turnCredential,
+          },
+      ];
 
   RTCPeerConnection? _pc;
   RTCDataChannel? _dc;
@@ -112,7 +125,6 @@ class WebRTCService {
   MediaStream? _remoteFallbackStream;
 
   String? _callId;
-  String? _peerUid;
   bool _isCaller = false;
   bool _remoteDescriptionSet = false;
   bool _offerHandled = false;
@@ -166,11 +178,7 @@ class WebRTCService {
   Future<void> openLocalMedia({required bool video}) async {
     _micStream = await _getUserMediaWithFallback(
       primary: {
-        'audio': {
-          'echoCancellation': true,
-          'noiseSuppression': true,
-          'autoGainControl': true,
-        },
+        'audio': AppDataService.instance.microphoneConstraints,
         'video': false,
       },
       fallback: {'audio': true, 'video': false},
@@ -192,6 +200,7 @@ class WebRTCService {
       _cameraStream = null;
       throw StateError('Arama kapatıldı');
     }
+    _applyAudioPrefs();
     _emitLocal();
   }
 
@@ -234,11 +243,13 @@ class WebRTCService {
   Future<void> createPeer({required String callId, required String peerUid, required bool isCaller}) async {
     if (_closed) throw StateError('Arama kapatıldı');
     _callId = callId;
-    _peerUid = peerUid;
     _isCaller = isCaller;
 
-    // E2EE başlat
-    await WebRTCE2EEService.instance.initCall(callId, peerUid);
+    // Telefonda FrameCryptor yerelde çökertiyor. Medya zaten DTLS-SRTP ile gider.
+    final phone = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    if (!phone) {
+      await WebRTCE2EEService.instance.initCall(callId, peerUid);
+    }
 
     final config = {
       'iceServers': iceServers,
@@ -331,16 +342,23 @@ class WebRTCService {
       _audioSender = audioTx.sender;
 
       final camTrack = _cameraStream?.getVideoTracks().firstOrNull;
-      final videoInit = RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv, streams: streams);
-      final videoTx = camTrack != null
-          ? await pc.addTransceiver(track: camTrack, kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit)
-          : await pc.addTransceiver(kind: RTCRtpMediaType.RTCRtpMediaTypeVideo, init: videoInit);
-      _videoSender = videoTx.sender;
+      if (camTrack != null) {
+        final videoInit = RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv, streams: streams);
+        final videoTx = await pc.addTransceiver(
+          track: camTrack,
+          kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+          init: videoInit,
+        );
+        _videoSender = videoTx.sender;
+      }
 
       // E2EE sender cryptors kur
       if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
         await WebRTCE2EEService.instance.setupSenderCryptor(_audioSender!, callId, 'audio');
-        await WebRTCE2EEService.instance.setupSenderCryptor(_videoSender!, callId, 'video');
+        final video = _videoSender;
+        if (video != null) {
+          await WebRTCE2EEService.instance.setupSenderCryptor(video, callId, 'video');
+        }
       }
     }
   }
@@ -367,6 +385,7 @@ class WebRTCService {
     }
     if (stream == null) return;
     _remoteStream = stream;
+    _applyAudioPrefs();
     if (!_remoteStreamCtrl.isClosed) _remoteStreamCtrl.add(stream);
   }
 
@@ -436,8 +455,24 @@ class WebRTCService {
       if (track != null) _audioSender = await pc.addTrack(track, _micStream!);
     }
     if (_videoSender == null) {
-      final track = _cameraStream?.getVideoTracks().firstOrNull;
-      if (track != null) _videoSender = await pc.addTrack(track, _cameraStream!);
+      await _ensureVideoSender();
+    }
+  }
+
+  /// Sesli aramada kamera kapalı olsa da video göndericisi durur.
+  /// Ekran paylaşımı bu göndericinin track'ini değiştirir.
+  Future<void> _ensureVideoSender() async {
+    if (_videoSender != null || _pc == null) return;
+    final transceivers = await _pc!.getTransceivers();
+    for (final t in transceivers) {
+      final kind = t.sender.track?.kind ?? t.receiver.track?.kind;
+      if (kind == 'video') {
+        _videoSender = t.sender;
+        return;
+      }
+    }
+    if (transceivers.length >= 2) {
+      _videoSender = transceivers.last.sender;
     }
   }
 
@@ -530,6 +565,36 @@ class WebRTCService {
   // =====================================================================
   // MEDYA KONTROLLERİ
   // =====================================================================
+
+  void _applyAudioPrefs() {
+    final mic = AppDataService.instance.micGain;
+    for (final track in _micStream?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      Helper.setVolume(mic, track).catchError((_) {});
+    }
+    final speaker = AppDataService.instance.speakerGain;
+    for (final track in _remoteStream?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
+      Helper.setVolume(speaker, track).catchError((_) {});
+    }
+  }
+
+  /// Ayarlardaki mikrofon testini gerçek cihazla yapar ve donanımı hemen bırakır.
+  static Future<bool> probeMicrophone() async {
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': AppDataService.instance.microphoneConstraints,
+        'video': false,
+      });
+      final ok = stream.getAudioTracks().isNotEmpty;
+      for (final track in stream.getTracks()) {
+        await track.stop();
+      }
+      await stream.dispose();
+      return ok;
+    } catch (e) {
+      debugPrint('Mikrofon testi başarısız: $e');
+      return false;
+    }
+  }
 
   void setMicEnabled(bool enabled) {
     _micEnabled = enabled;
@@ -636,47 +701,16 @@ class WebRTCService {
     if (!screenShareSupported) {
       throw UnsupportedError('Ekran paylaşımı bu cihazda desteklenmiyor.');
     }
+    await _ensureVideoSender();
     if (_videoSender == null) {
       throw StateError('Bağlantı henüz hazır değil, lütfen birkaç saniye sonra tekrar deneyin.');
     }
 
-    // Linux xdg-desktop-portal kontrolü (sadece uyarı, crash etme)
-    if (!kIsWeb && Platform.isLinux) {
-      debugPrint('WebRTC: Linux ekran paylaşımı için xdg-desktop-portal gereklidir.');
-    }
-
-    MediaStream stream;
+    final MediaStream stream;
     try {
-      if (!kIsWeb && Platform.isAndroid) {
-        // 1) Kullanıcı onayı (MediaProjection izni)
-        final granted = await Helper.requestCapturePermission();
-        if (!granted) {
-          debugPrint('WebRTC: Ekran paylaşım izni reddedildi');
-          return false;
-        }
-        // 2) mediaProjection tipinde ön plan servisi — Android 10+ için ZORUNLU.
-        final ok = await CallForegroundService.start(
-          types: CallForegroundService.typeMicrophone |
-              CallForegroundService.typeMediaProjection |
-              (isCameraEnabled ? CallForegroundService.typeCamera : 0),
-          text: 'Ekranınız paylaşılıyor',
-        );
-        if (!ok) {
-          throw StateError('Ekran paylaşımı servisi başlatılamadı.');
-        }
-        stream = await navigator.mediaDevices.getDisplayMedia({'audio': false, 'video': true});
-      } else {
-        final Map<String, dynamic> video = source != null
-            ? {
-                'deviceId': {'exact': source.id},
-                'mandatory': {'frameRate': 15.0},
-              }
-            : <String, dynamic>{};
-        stream = await navigator.mediaDevices.getDisplayMedia({
-          'audio': false,
-          'video': video.isEmpty ? true : video,
-        });
-      }
+      final opened = await ScreenShareCapture.open(source: source);
+      if (opened == null) return false;
+      stream = opened;
     } catch (e) {
       debugPrint('WebRTC: Ekran paylaşımı stream oluşturulamadı: $e');
       await _updateForegroundService();
@@ -824,6 +858,7 @@ class WebRTCService {
 
   /// Tüm kaynakları serbest bırakır. Birden fazla kez çağrılması güvenlidir.
   Future<void> dispose() async {
+    AppDataService.instance.removeListener(_applyAudioPrefs);
     if (_closed) return;
     _closed = true;
     _screenSharing = false;

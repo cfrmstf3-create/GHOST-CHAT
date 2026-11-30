@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
-import '../constants/app_radius.dart';
 import '../security/url_security_service.dart';
 import 'ui/ghost_ui.dart';
 
@@ -35,11 +34,13 @@ class UrlWarningDialog extends StatelessWidget {
     // Risk seviyesine göre renk ve ikon
     final isBlacklisted = safetyResult.status == UrlSafetyStatus.blacklisted;
     final iconColor = isBlacklisted ? Colors.red : Colors.orange;
-    final icon = isBlacklisted ? Icons.dangerous_rounded : Icons.warning_rounded;
+    final icon =
+        isBlacklisted ? Icons.dangerous_rounded : Icons.warning_rounded;
 
     // Tehdit türlerine göre açıklama
-    String warningMessage = safetyResult.message ?? 'Bu bağlantı güvenli olmayabilir.';
-    
+    String warningMessage =
+        safetyResult.message ?? 'Bu bağlantı güvenli olmayabilir.';
+
     if (safetyResult.threatTypes.isNotEmpty) {
       final threats = safetyResult.threatTypes;
       if (threats.contains('MALWARE')) {
@@ -54,9 +55,9 @@ class UrlWarningDialog extends StatelessWidget {
     }
 
     return Dialog(
-      backgroundColor: AppColors.cardBackground,
+      backgroundColor: AppColors.surfaceColor,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.card),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
       ),
       child: Container(
         constraints: const BoxConstraints(maxWidth: 480),
@@ -93,7 +94,7 @@ class UrlWarningDialog extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: AppColors.surfaceColor,
-                borderRadius: BorderRadius.circular(AppRadius.small),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
                 border: Border.all(color: AppColors.borderColor),
               ),
               child: SelectableText(
@@ -124,7 +125,7 @@ class UrlWarningDialog extends StatelessWidget {
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
                 color: iconColor.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(AppRadius.small),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
                 border: Border.all(color: iconColor.withOpacity(0.3)),
               ),
               child: Row(

@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../../constants/app_colors.dart';
+import '../../l10n/app_l10n.dart';
 import '../../theme/app_theme.dart';
 
 export '../../theme/app_theme.dart' show AppSpacing, AppRadius;
@@ -82,10 +83,12 @@ class GhostAvatar extends StatelessWidget {
   ];
 
   String get _initials {
-    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first.characters.first.toUpperCase();
-    return (parts.first.characters.first + parts.last.characters.first).toUpperCase();
+    return (parts.first.characters.first + parts.last.characters.first)
+        .toUpperCase();
   }
 
   Color get _color {
@@ -100,16 +103,20 @@ class GhostAvatar extends StatelessWidget {
     final color = _color;
 
     Widget avatar = Container(
+      key: imageUrl != null ? ValueKey('avatar_$imageUrl') : null,
       width: size,
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: color.withOpacity(0.18),
-        border: showRing ? Border.all(color: AppColors.primaryNeonPurple, width: 2) : null,
+        border: showRing
+            ? Border.all(color: AppColors.primaryNeonPurple, width: 2)
+            : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: provider != null
           ? Image(
+              key: imageUrl != null ? ValueKey('image_$imageUrl') : null,
               image: provider,
               width: size,
               height: size,
@@ -138,7 +145,9 @@ class GhostAvatar extends StatelessWidget {
               height: dot,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isOnline! ? AppColors.onlineIndicator : AppColors.offlineIndicator,
+                color: isOnline!
+                    ? AppColors.onlineIndicator
+                    : AppColors.offlineIndicator,
                 border: Border.all(color: AppColors.backgroundColor, width: 2),
               ),
             ),
@@ -161,7 +170,8 @@ class _InitialsFallback extends StatelessWidget {
   final String initials;
   final Color color;
   final double size;
-  const _InitialsFallback({required this.initials, required this.color, required this.size});
+  const _InitialsFallback(
+      {required this.initials, required this.color, required this.size});
 
   @override
   Widget build(BuildContext context) {
@@ -237,13 +247,28 @@ class GhostButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disabled = onPressed == null || loading;
+    final height = compact ? 36.0 : 46.0;
     late Color bg;
     late Color fg;
+    Gradient? grad;
     BorderSide side = BorderSide.none;
+    List<BoxShadow>? shadows;
     switch (variant) {
       case GhostButtonVariant.primary:
         bg = AppColors.primaryNeonPurple;
         fg = Colors.white;
+        grad = AppColors.neonGradient;
+        side = BorderSide(color: Colors.white.withOpacity(0.14), width: 1);
+        if (!disabled && !AppColors.isLight) {
+          shadows = [
+            BoxShadow(
+              color: AppColors.primaryNeonPurple.withOpacity(0.28),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ];
+        }
         break;
       case GhostButtonVariant.secondary:
         bg = AppColors.cardColor;
@@ -257,10 +282,9 @@ class GhostButton extends StatelessWidget {
       case GhostButtonVariant.danger:
         bg = AppColors.errorColor;
         fg = Colors.white;
+        side = BorderSide(color: Colors.white.withOpacity(0.14), width: 1);
         break;
     }
-    final disabled = onPressed == null || loading;
-    final height = compact ? 36.0 : 46.0;
 
     final child = Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
@@ -277,12 +301,13 @@ class GhostButton extends StatelessWidget {
         if (loading || icon != null) const SizedBox(width: 8),
         Flexible(
           child: Text(
-            label,
+            AppL10n.of(context).s(label),
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: fg,
               fontWeight: FontWeight.w600,
               fontSize: compact ? 13 : 14,
+              letterSpacing: -0.1,
             ),
           ),
         ),
@@ -291,11 +316,17 @@ class GhostButton extends StatelessWidget {
 
     return Opacity(
       opacity: disabled && !loading ? 0.5 : 1,
-      child: SizedBox(
+      child: Container(
         height: height,
         width: expand ? double.infinity : null,
+        decoration: BoxDecoration(
+          color: grad == null ? bg : null,
+          gradient: disabled ? null : grad,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          boxShadow: shadows,
+        ),
         child: Material(
-          color: bg,
+          color: disabled && grad != null ? bg : Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             side: side,
@@ -303,7 +334,7 @@ class GhostButton extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: disabled ? null : onPressed,
-            hoverColor: Colors.white.withOpacity(0.06),
+            hoverColor: Colors.white.withOpacity(0.08),
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
               child: child,
@@ -340,8 +371,10 @@ class GhostIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = color ?? (active ? AppColors.primaryNeonPurple : AppColors.secondaryText);
-    final bg = background ?? (active ? AppColors.accentSoft : Colors.transparent);
+    final fg = color ??
+        (active ? AppColors.primaryNeonPurple : AppColors.secondaryText);
+    final bg =
+        background ?? (active ? AppColors.accentSoft : Colors.transparent);
     Widget btn = SizedBox(
       width: size,
       height: size,
@@ -389,7 +422,11 @@ class GhostBadge extends StatelessWidget {
       ),
       child: Text(
         count > 99 ? '99+' : '$count',
-        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700, height: 1),
+        style: const TextStyle(
+            color: Colors.white,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            height: 1),
       ),
     );
   }
@@ -405,6 +442,8 @@ class GhostCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
   final Color? color;
+  final Color? borderColor;
+  final Gradient? gradient;
   final double radius;
 
   const GhostCard({
@@ -413,25 +452,41 @@ class GhostCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(AppSpacing.lg),
     this.onTap,
     this.color,
+    this.borderColor,
+    this.gradient,
     this.radius = AppRadius.lg,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: color ?? AppColors.surfaceColor,
+    final content = Material(
+      color: gradient != null
+          ? Colors.transparent
+          : (color ?? AppColors.surfaceColor),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: AppColors.borderColor),
+        side: BorderSide(color: borderColor ?? AppColors.borderColor),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        hoverColor: onTap == null ? Colors.transparent : AppColors.veryLightGray.withOpacity(0.35),
+        hoverColor: onTap == null
+            ? Colors.transparent
+            : AppColors.veryLightGray.withOpacity(0.35),
         splashColor: onTap == null ? Colors.transparent : null,
         highlightColor: onTap == null ? Colors.transparent : null,
         child: Padding(padding: padding, child: child),
       ),
+    );
+
+    if (gradient == null) return content;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: content,
     );
   }
 }
@@ -457,7 +512,7 @@ class GhostSectionHeader extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              title.toUpperCase(),
+              AppL10n.of(context).s(title).toUpperCase(),
               style: TextStyle(
                 color: AppColors.hintText,
                 fontSize: 11.5,
@@ -503,7 +558,7 @@ class GhostPageHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  title,
+                  AppL10n.of(context).s(title),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -516,10 +571,11 @@ class GhostPageHeader extends StatelessWidget {
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    subtitle!,
+                    AppL10n.of(context).s(subtitle!),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.secondaryText, fontSize: 13),
+                    style:
+                        TextStyle(color: AppColors.secondaryText, fontSize: 13),
                   ),
                 ],
               ],
@@ -554,6 +610,8 @@ class GhostTextField extends StatelessWidget {
   final bool enabled;
   final bool autofocus;
   final FocusNode? focusNode;
+  final TextAlign? textAlign;
+  final TextStyle? style;
 
   const GhostTextField({
     super.key,
@@ -574,6 +632,8 @@ class GhostTextField extends StatelessWidget {
     this.enabled = true,
     this.autofocus = false,
     this.focusNode,
+    this.textAlign,
+    this.style,
   });
 
   @override
@@ -592,7 +652,8 @@ class GhostTextField extends StatelessWidget {
       enabled: enabled,
       autofocus: autofocus,
       focusNode: focusNode,
-      style: TextStyle(color: AppColors.primaryText, fontSize: 14.5),
+      textAlign: textAlign ?? TextAlign.start,
+      style: style ?? TextStyle(color: AppColors.primaryText, fontSize: 14.5),
       cursorColor: AppColors.primaryNeonPurple,
       decoration: InputDecoration(
         hintText: hint,
@@ -654,7 +715,8 @@ class GhostSearchField extends StatelessWidget {
         decoration: InputDecoration(
           hintText: hint,
           prefixIcon: const Icon(Icons.search_rounded, size: 20),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
             borderSide: BorderSide.none,
@@ -665,7 +727,8 @@ class GhostSearchField extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppRadius.md),
-            borderSide: BorderSide(color: AppColors.primaryNeonPurple, width: 1.2),
+            borderSide:
+                BorderSide(color: AppColors.primaryNeonPurple, width: 1.2),
           ),
         ),
       ),
@@ -689,6 +752,7 @@ class GhostListTile extends StatelessWidget {
   final bool selected;
   final bool destructive;
   final bool dense;
+  final GhostButtonVariant? variant;
 
   const GhostListTile({
     super.key,
@@ -702,12 +766,17 @@ class GhostListTile extends StatelessWidget {
     this.selected = false,
     this.destructive = false,
     this.dense = false,
+    this.variant,
   });
 
   @override
   Widget build(BuildContext context) {
-    final titleColor = destructive ? AppColors.errorColor : AppColors.primaryText;
-    final ic = destructive ? AppColors.errorColor : (iconColor ?? AppColors.secondaryText);
+    final isDestructive = destructive || variant == GhostButtonVariant.danger;
+    final titleColor =
+        isDestructive ? AppColors.errorColor : AppColors.primaryText;
+    final ic = isDestructive
+        ? AppColors.errorColor
+        : (iconColor ?? AppColors.secondaryText);
     return Material(
       color: selected ? AppColors.accentSoft : Colors.transparent,
       borderRadius: BorderRadius.circular(AppRadius.md),
@@ -716,7 +785,8 @@ class GhostListTile extends StatelessWidget {
         onTap: onTap,
         hoverColor: AppColors.veryLightGray.withOpacity(0.45),
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12, vertical: dense ? 8 : 12),
+          padding:
+              EdgeInsets.symmetric(horizontal: 12, vertical: dense ? 8 : 12),
           child: Row(
             children: [
               if (leading != null) ...[leading!, const SizedBox(width: 12)],
@@ -738,11 +808,12 @@ class GhostListTile extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      title,
+                      AppL10n.of(context).s(title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: selected ? AppColors.primaryNeonPurple : titleColor,
+                        color:
+                            selected ? AppColors.primaryNeonPurple : titleColor,
                         fontSize: 14.5,
                         fontWeight: FontWeight.w600,
                       ),
@@ -750,10 +821,11 @@ class GhostListTile extends StatelessWidget {
                     if (subtitle != null && subtitle!.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
-                        subtitle!,
+                        AppL10n.of(context).s(subtitle!),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: AppColors.secondaryText, fontSize: 12.5),
+                        style: TextStyle(
+                            color: AppColors.secondaryText, fontSize: 12.5),
                       ),
                     ],
                   ],
@@ -806,14 +878,20 @@ class GhostEmptyState extends StatelessWidget {
               Text(
                 title,
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppColors.primaryText, fontSize: 17, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                    color: AppColors.primaryText,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700),
               ),
               if (message != null) ...[
                 const SizedBox(height: 6),
                 Text(
                   message!,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppColors.secondaryText, fontSize: 13.5, height: 1.45),
+                  style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 13.5,
+                      height: 1.45),
                 ),
               ],
               if (action != null) ...[const SizedBox(height: 20), action!],
@@ -844,8 +922,13 @@ class GhostChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != null) ...[Icon(icon, size: 13, color: c), const SizedBox(width: 5)],
-          Text(label, style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600)),
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: c),
+            const SizedBox(width: 5)
+          ],
+          Text(AppL10n.of(context).s(label),
+              style: TextStyle(
+                  color: c, fontSize: 12, fontWeight: FontWeight.w600)),
         ],
       ),
     );
@@ -867,6 +950,7 @@ void showGhostToast(
 }) {
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
+  final text = AppL10n.instance.s(message);
   IconData icon;
   Color color;
   switch (type) {
@@ -896,7 +980,7 @@ void showGhostToast(
           children: [
             Icon(icon, color: color, size: 20),
             const SizedBox(width: 10),
-            Expanded(child: Text(message)),
+            Expanded(child: Text(text)),
           ],
         ),
       ),
@@ -911,18 +995,32 @@ Future<bool> showGhostConfirm(
   String confirmLabel = 'Onayla',
   String cancelLabel = 'Vazgeç',
   bool destructive = false,
+  GhostButtonVariant variant = GhostButtonVariant.primary,
 }) async {
+  final l10n = AppL10n.instance;
+  final shownTitle = l10n.s(title);
+  final shownMessage = message == null ? null : l10n.s(message);
   final res = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: message != null ? Text(message) : null,
+      title: Text(shownTitle),
+      content: shownMessage != null ? Text(shownMessage) : null,
       actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       actions: [
-        GhostButton.ghost(label: cancelLabel, compact: true, onPressed: () => Navigator.pop(ctx, false)),
-        destructive
-            ? GhostButton.danger(label: confirmLabel, compact: true, onPressed: () => Navigator.pop(ctx, true))
-            : GhostButton(label: confirmLabel, compact: true, onPressed: () => Navigator.pop(ctx, true)),
+        GhostButton.ghost(
+            label: cancelLabel,
+            compact: true,
+            onPressed: () => Navigator.pop(ctx, false)),
+        destructive || variant == GhostButtonVariant.danger
+            ? GhostButton.danger(
+                label: confirmLabel,
+                compact: true,
+                onPressed: () => Navigator.pop(ctx, true))
+            : GhostButton(
+                label: confirmLabel,
+                compact: true,
+                variant: variant,
+                onPressed: () => Navigator.pop(ctx, true)),
       ],
     ),
   );
@@ -934,5 +1032,6 @@ class GhostBreakpoints {
   static const double mobile = 720;
   static const double desktop = 1100;
   static bool isMobile(BuildContext c) => MediaQuery.sizeOf(c).width < mobile;
-  static bool isDesktop(BuildContext c) => MediaQuery.sizeOf(c).width >= desktop;
+  static bool isDesktop(BuildContext c) =>
+      MediaQuery.sizeOf(c).width >= desktop;
 }

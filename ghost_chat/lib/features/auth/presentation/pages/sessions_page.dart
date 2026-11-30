@@ -51,7 +51,7 @@ class _SessionsPageState extends State<SessionsPage> {
       title: 'Oturumu kapat?',
       message: '${session.deviceName} cihazından çıkış yapılacak.',
       confirmLabel: 'Çıkış Yap',
-      destructive: true,
+      variant: GhostButtonVariant.danger,
     );
 
     if (!confirmed) return;
@@ -59,9 +59,10 @@ class _SessionsPageState extends State<SessionsPage> {
     try {
       final uid = AppDataService.instance.currentUser.uid;
       await SessionService.instance.revokeSession(uid, session.sessionId);
-      
+
       if (mounted) {
-        showGhostToast(context, 'Oturum kapatıldı', type: GhostToastType.success);
+        showGhostToast(context, 'Oturum kapatıldı',
+            type: GhostToastType.success);
         _loadSessions();
       }
     } catch (e) {
@@ -77,7 +78,7 @@ class _SessionsPageState extends State<SessionsPage> {
       title: 'Tüm diğer cihazlardan çıkış yap?',
       message: 'Bu cihaz hariç tüm aktif oturumlar kapatılacak.',
       confirmLabel: 'Tümünden Çıkış Yap',
-      destructive: true,
+      variant: GhostButtonVariant.danger,
     );
 
     if (!confirmed) return;
@@ -86,13 +87,14 @@ class _SessionsPageState extends State<SessionsPage> {
     try {
       final uid = AppDataService.instance.currentUser.uid;
       final currentSessionId = SessionService.instance.currentSessionId;
-      
+
       if (currentSessionId == null) {
         throw Exception('Mevcut oturum ID bulunamadı');
       }
 
-      await SessionService.instance.revokeAllOtherSessions(uid, currentSessionId);
-      
+      await SessionService.instance
+          .revokeAllOtherSessions(uid, currentSessionId);
+
       if (mounted) {
         showGhostToast(
           context,
@@ -119,7 +121,9 @@ class _SessionsPageState extends State<SessionsPage> {
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         elevation: 0,
-        leading: const GhostBackButton(),
+        leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.pop(context)),
         title: Text(
           'Aktif Oturumlar',
           style: TextStyle(color: AppColors.textPrimary),
@@ -180,13 +184,13 @@ class _SessionsPageState extends State<SessionsPage> {
                           ],
                           if (_sessions.length > 1) ...[
                             const SizedBox(height: AppSpacing.lg),
-                            GhostButton.secondary(
+                            GhostButton.danger(
                               label: 'Tüm Diğer Cihazlardan Çıkış Yap',
                               icon: Icons.logout_rounded,
                               expand: true,
-                              destructive: true,
                               loading: _revokingAll,
-                              onPressed: _revokingAll ? null : _revokeAllOtherSessions,
+                              onPressed:
+                                  _revokingAll ? null : _revokeAllOtherSessions,
                             ),
                           ],
                         ],
@@ -196,11 +200,13 @@ class _SessionsPageState extends State<SessionsPage> {
                           decoration: BoxDecoration(
                             color: AppColors.accentSoft.withOpacity(0.5),
                             borderRadius: BorderRadius.circular(AppRadius.md),
-                            border: Border.all(color: AppColors.accent.withOpacity(0.2)),
+                            border: Border.all(
+                                color: AppColors.accent.withOpacity(0.2)),
                           ),
                           child: Row(
                             children: [
-                              Icon(Icons.info_outline_rounded, color: AppColors.accent, size: 20),
+                              Icon(Icons.info_outline_rounded,
+                                  color: AppColors.accent, size: 20),
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(

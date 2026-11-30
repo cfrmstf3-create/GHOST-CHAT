@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../security/e2ee_service.dart';
 
 enum ThreatLevel { safe, suspicious, dangerous }
 
@@ -165,10 +166,15 @@ class GhostGuardService extends ChangeNotifier {
 
     for (final m in matches) {
       final rawUrl = m.group(0)?.toLowerCase() ?? '';
-      
-      // 1. IP Grabber / Bilinen oltalama domain tespiti
+      final normalized =
+          rawUrl.startsWith('http') ? rawUrl : 'https://$rawUrl';
+      final uri = Uri.tryParse(normalized);
+      final host = (uri?.host ?? '').toLowerCase();
+      final path = (uri?.path ?? '').toLowerCase();
+
+      // 1. IP Grabber / Bilinen oltalama domain tespiti (host üzerinde)
       for (final bad in _maliciousPatterns) {
-        if (rawUrl.contains(bad)) {
+        if (host == bad || host.endsWith('.$bad') || host.contains(bad)) {
           _blockedLinksCount++;
           notifyListeners();
           return LinkScanResult(
@@ -181,9 +187,9 @@ class GhostGuardService extends ChangeNotifier {
         }
       }
 
-      // 2. Tehlikeli çalıştırılabilir dosya uzantısı tespiti
+      // 2. Tehlikeli çalıştırılabilir dosya uzantısı tespiti (path sonu)
       for (final ext in _executableExtensions) {
-        if (rawUrl.contains(ext)) {
+        if (path.endsWith(ext)) {
           _blockedLinksCount++;
           notifyListeners();
           return LinkScanResult(
@@ -195,10 +201,10 @@ class GhostGuardService extends ChangeNotifier {
         }
       }
 
-      // 3. Şüpheli TLD / Domain incelemesi (Yüksek ve Paranoyak modda)
+      // 3. Şüpheli TLD incelemesi (yalnızca host sonu - Yüksek ve Paranoyak modda)
       if (_guardMode == GuardMode.high || _guardMode == GuardMode.paranoid) {
         for (final tld in _suspiciousTlds) {
-          if (rawUrl.contains(tld)) {
+          if (host.endsWith(tld)) {
             _blockedLinksCount++;
             notifyListeners();
             return LinkScanResult(
@@ -244,39 +250,84 @@ class GhostGuardService extends ChangeNotifier {
 
   // ── 3. MÜSTEHCEN & HASSAS İÇERİK KONTROLÜ ──
 
+  static final RegExp _nsfwWordRegex = RegExp(
+    r'(?:^|\W)(?:' +
+        _nsfwKeywords.map(RegExp.escape).join('|') +
+        r')(?:$|\W)',
+    caseSensitive: false,
+  );
+
   bool isPotentiallySensitiveContent(String? text, String? mediaUrl) {
     if (!_isShieldActive || !_nsfwFilterEnabled) {
       return false;
     }
 
-    final combined = '${text ?? ''} ${mediaUrl ?? ''}'.toLowerCase();
-    for (final kw in _nsfwKeywords) {
-      if (combined.contains(kw)) {
-        _filteredMediaCount++;
-        notifyListeners();
-        return true;
-      }
+    final combined = '${text ?? ''} ${mediaUrl ?? ''}';
+    if (_nsfwWordRegex.hasMatch(combined)) {
+      _filteredMediaCount++;
+      notifyListeners();
+      return true;
     }
     return false;
   }
 
   // ── 4. UÇTAN UCA ŞİFRELEME (E2EE) DOĞRULAMA PARMAK İZİ ──
 
-  String generateSafetyFingerprint(String userId1, String userId2) {
-    final sorted = [userId1, userId2]..sort();
-    final combined = 'GHOST_SECURE_E2EE_${sorted[0]}_${sorted[1]}_256BIT';
-    final bytes = utf8.encode(combined);
-    final digest = sha256.convert(bytes);
-    
-    // 6 haneli gruplar halinde okunabilir güvenlik kodu
-    final hex = digest.toString().toUpperCase();
-    return '${hex.substring(0, 5)} ${hex.substring(5, 10)} ${hex.substring(10, 15)} ${hex.substring(15, 20)}';
+  /// Gerçek X25519 açık anahtarları üzerinden hesaplanan Signal-benzeri
+  /// 60 haneli güvenlik numarasını döndürür.
+  Future<String?> getCryptographicSafetyNumber(String peerUid) {
+    return E2EEService.instance.safetyNumber(peerUid);
   }
 
   // ── 5. CANLI GÜVENLİK GÜNLÜĞÜ (SECURITY AUDIT LOG) ──
 
+  static const String _logsStorageKey = 'ghost_guard_security_logs_v1';
   final List<GhostSecurityEvent> _securityLogs = [];
   List<GhostSecurityEvent> get securityLogs => List.unmodifiable(_securityLogs);
+
+  /// Kalıcı depolamadan güvenlik günlüklerini yükler.
+  Future<void> loadPersistedLogs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_logsStorageKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw) as List<dynamic>;
+      _securityLogs
+        ..clear()
+        ..addAll(list.whereType<Map<String, dynamic>>().map((m) {
+          final levelName = m['level'] as String? ?? 'suspicious';
+          final level = ThreatLevel.values.firstWhere(
+            (l) => l.name == levelName,
+            orElse: () => ThreatLevel.suspicious,
+          );
+          return GhostSecurityEvent(
+            timestamp: DateTime.tryParse(m['timestamp'] as String? ?? '') ??
+                DateTime.now(),
+            type: m['type'] as String? ?? 'Bilinmeyen',
+            details: m['details'] as String? ?? '',
+            level: level,
+          );
+        }));
+      notifyListeners();
+    } catch (e) {
+      debugPrint('GhostGuard log yükleme hatası: $e');
+    }
+  }
+
+  Future<void> _persistLogs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(_securityLogs
+          .map((e) => {
+                'timestamp': e.timestamp.toIso8601String(),
+                'type': e.type,
+                'details': e.details,
+                'level': e.level.name,
+              })
+          .toList());
+      await prefs.setString(_logsStorageKey, encoded);
+    } catch (_) {}
+  }
 
   void logSecurityEvent({
     required String type,
@@ -295,6 +346,7 @@ class GhostGuardService extends ChangeNotifier {
     if (_securityLogs.length > 50) {
       _securityLogs.removeLast();
     }
+    _persistLogs();
     notifyListeners();
   }
 

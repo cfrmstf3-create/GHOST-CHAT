@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 /// göre ayarlanmıştır. Yeni kodda semantik isimleri tercih edin:
 /// [accent], [background], [surface], [surfaceAlt], [border], [textPrimary]...
 class AppColors {
-  static String currentTheme = 'Neon Mor';
+  static String currentTheme = 'Normal';
   static bool isLight = false;
 
   // ---------------- Vurgu (Accent) ----------------
@@ -129,48 +129,22 @@ class AppColors {
     shimmerHighlightColor = hover;
   }
 
-  /// Seçili temaya göre tüm global renk paletini günceller.
-  static void setTheme(String themeName) {
-    currentTheme = themeName;
+  /// Kayıtlı eski tema adlarını Normal veya Beyaz'a indirger.
+  static bool isLightThemeName(String themeName) {
     final lower = themeName.toLowerCase();
+    return lower.contains('beyaz') ||
+        lower.contains('gündüz') ||
+        lower.contains('açık') ||
+        lower.contains('light') ||
+        lower.contains('white');
+  }
 
-    if (lower.contains('zümrüt') || lower.contains('matrix') || lower.contains('emerald')) {
-      _apply(
-        accent: const Color(0xFF10B981),
-        accentAlt: const Color(0xFF059669),
-        accentLight: const Color(0xFF6EE7B7),
-        accentDark: const Color(0xFF065F46),
-        bg: const Color(0xFF0B0F0E),
-        surface: const Color(0xFF121816),
-        card: const Color(0xFF19211E),
-        hover: const Color(0xFF223029),
-        border: const Color(0xFF1F2925),
-        text: const Color(0xFFEFF6F3),
-        text2: const Color(0xFF9DB2A9),
-        hint: const Color(0xFF627A70),
-        sent: const Color(0xFF059669),
-        received: const Color(0xFF19211E),
-        gradient: const [Color(0xFF34D399), Color(0xFF059669)],
-      );
-    } else if (lower.contains('siber') || lower.contains('mavi') || lower.contains('blue')) {
-      _apply(
-        accent: const Color(0xFF3B82F6),
-        accentAlt: const Color(0xFF2563EB),
-        accentLight: const Color(0xFF93C5FD),
-        accentDark: const Color(0xFF1E3A8A),
-        bg: const Color(0xFF0A0E16),
-        surface: const Color(0xFF10151F),
-        card: const Color(0xFF171E2B),
-        hover: const Color(0xFF212A3B),
-        border: const Color(0xFF1C2433),
-        text: const Color(0xFFF0F4FA),
-        text2: const Color(0xFF9AA8BF),
-        hint: const Color(0xFF5E6B82),
-        sent: const Color(0xFF2563EB),
-        received: const Color(0xFF171E2B),
-        gradient: const [Color(0xFF60A5FA), Color(0xFF2563EB)],
-      );
-    } else if (lower.contains('gündüz') || lower.contains('açık') || lower.contains('light')) {
+  /// Seçili temaya göre paleti günceller. Yalnızca Normal ve Beyaz vardır.
+  static void setTheme(String themeName) {
+    final light = isLightThemeName(themeName);
+    currentTheme = light ? 'Beyaz' : 'Normal';
+
+    if (light) {
       _apply(
         light: true,
         accent: const Color(0xFF6A4BFF),
@@ -189,26 +163,7 @@ class AppColors {
         received: const Color(0xFFEDEEF4),
         gradient: const [Color(0xFF8B6CFF), Color(0xFF5B3DF5)],
       );
-    } else if (lower.contains('amoled') || lower.contains('siyah')) {
-      _apply(
-        accent: const Color(0xFF8B6CFF),
-        accentAlt: const Color(0xFF7C5CFF),
-        accentLight: const Color(0xFFB9A8FF),
-        accentDark: const Color(0xFF3E2A99),
-        bg: Colors.black,
-        surface: const Color(0xFF0B0B0E),
-        card: const Color(0xFF141418),
-        hover: const Color(0xFF1D1D23),
-        border: const Color(0xFF1A1A20),
-        text: Colors.white,
-        text2: const Color(0xFFA1A1AA),
-        hint: const Color(0xFF6B6B75),
-        sent: const Color(0xFF6A4BFF),
-        received: const Color(0xFF141418),
-        gradient: const [Color(0xFF8B6CFF), Color(0xFF5B3DF5)],
-      );
     } else {
-      // Varsayılan: Ghost (koyu, mor vurgu)
       _apply(
         accent: const Color(0xFF7C5CFF),
         accentAlt: const Color(0xFF6A4BFF),

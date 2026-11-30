@@ -119,9 +119,11 @@ class _MobileChatViewState extends State<MobileChatView> {
         final allContacts = data.allUsers.where((u) => u.uid != myUid).toList();
 
         // Filtreleme
+        final onlineCount = allContacts.where((u) => u.isOnline).length;
         final query = _searchCtrl.text.trim().toLowerCase();
         final filtered = allContacts.where((u) {
-          if (_activeTab == 1 && !data.isMutualFollow(u.uid)) return false;
+          if (_activeTab == 1 && !u.isOnline) return false;
+          if (_activeTab == 2 && !data.isMutualFollow(u.uid)) return false;
           if (query.isEmpty) return true;
           return u.fullName.toLowerCase().contains(query) || u.username.toLowerCase().contains(query);
         }).toList();
@@ -135,8 +137,12 @@ class _MobileChatViewState extends State<MobileChatView> {
           return timeB.compareTo(timeA);
         });
 
-        // Çevrimiçi / GT arkadaşlar şeridi
-        final onlineMutuals = allContacts.where((u) => u.isOnline || data.isMutualFollow(u.uid)).toList();
+        // Çevrimiçi / GT arkadaşlar şeridi (Önce çevrim içi olanlar)
+        final onlineUsers = allContacts.where((u) => u.isOnline).toList();
+        final onlineMutuals = [
+          ...onlineUsers,
+          ...allContacts.where((u) => !u.isOnline && data.isMutualFollow(u.uid)),
+        ];
 
         return Scaffold(
           backgroundColor: AppColors.backgroundColor,
@@ -252,15 +258,20 @@ class _MobileChatViewState extends State<MobileChatView> {
                   ),
                 ),
 
-              // Sekme seçici: [Tümü] | [Takipleşenler (GT)]
+              // Sekme seçici: [Tümü] | [Çevrimiçi (N)] | [Takipleşenler (GT)]
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                child: Row(
-                  children: [
-                    _buildFilterChip('Tümü', 0),
-                    const SizedBox(width: 8),
-                    _buildFilterChip('Takipleşenler (GT)', 1),
-                  ],
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _buildFilterChip('Tümü', 0),
+                      const SizedBox(width: 8),
+                      _buildFilterChip('Çevrimiçi ($onlineCount)', 1, hasOnlineDot: true),
+                      const SizedBox(width: 8),
+                      _buildFilterChip('Takipleşenler (GT)', 2),
+                    ],
+                  ),
                 ),
               ),
 
@@ -316,7 +327,7 @@ class _MobileChatViewState extends State<MobileChatView> {
     );
   }
 
-  Widget _buildFilterChip(String label, int index) {
+  Widget _buildFilterChip(String label, int index, {bool hasOnlineDot = false}) {
     final isSelected = _activeTab == index;
     return Material(
       color: isSelected ? AppColors.accentSoft : Colors.transparent,
@@ -329,13 +340,29 @@ class _MobileChatViewState extends State<MobileChatView> {
         onTap: () => setState(() => _activeTab = index),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? AppColors.primaryNeonPurple : AppColors.secondaryText,
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasOnlineDot) ...[
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFF10B981),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                label,
+                style: TextStyle(
+                  color: isSelected ? AppColors.primaryNeonPurple : AppColors.secondaryText,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
       ),

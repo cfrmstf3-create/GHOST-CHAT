@@ -2,19 +2,25 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
+import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/ghost_error_log.dart';
 import '../../../../core/services/desktop_notification_service.dart';
+import '../../../../core/services/desktop_tray_service.dart';
+import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../../core/widgets/ui/ghost_store_dialog.dart';
 import '../../../auth/presentation/pages/login_page.dart';
 import '../../../auth/presentation/pages/mfa_setup_page.dart';
 import '../../../auth/presentation/pages/sessions_page.dart';
 import '../../../auth/presentation/pages/biometric_setup_page.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../admin/presentation/pages/admin_panel_view.dart';
-import '../../../market/presentation/pages/market_page.dart';
 import '../../../market/presentation/pages/inventory_page.dart';
 import 'intro_view.dart';
 
@@ -55,8 +61,8 @@ const List<_SettingsGroupDef> _settingsGroups = [
         7, 'GHOST Guard', 'Güvenlik kalkanı', Icons.shield_outlined),
   ]),
   _SettingsGroupDef('Kişiselleştirme', [
-    _SettingsSection(12, 'Market', 'Profil özelleştirmeleri ve efektler',
-        Icons.shopping_bag_outlined),
+    _SettingsSection(12, 'Market (Yakında)', 'Profil özelleştirmeleri ve efektler (Çok yakında)',
+        Icons.lock_clock_outlined),
     _SettingsSection(
         13, 'Envanterim', 'Satın aldığın öğeler', Icons.inventory_2_outlined),
   ]),
@@ -105,9 +111,9 @@ class _ThemeOption {
 
 const List<_ThemeOption> _themeOptions = [
   _ThemeOption(
-    value: 'Neon Mor',
-    title: 'Ghost',
-    subtitle: 'Varsayılan koyu tema, mor vurgu',
+    value: 'Normal',
+    title: 'Normal',
+    subtitle: 'Koyu, sade arayüz',
     bg: Color(0xFF0E0F13),
     surface: Color(0xFF16171D),
     card: Color(0xFF1E2028),
@@ -115,39 +121,9 @@ const List<_ThemeOption> _themeOptions = [
     text: Color(0xFFF2F3F7),
   ),
   _ThemeOption(
-    value: 'Matrix Zümrüt',
-    title: 'Zümrüt',
-    subtitle: 'Koyu tema, yeşil vurgu',
-    bg: Color(0xFF0B0F0E),
-    surface: Color(0xFF121816),
-    card: Color(0xFF19211E),
-    accent: Color(0xFF10B981),
-    text: Color(0xFFEFF6F3),
-  ),
-  _ThemeOption(
-    value: 'Siber Mavi',
-    title: 'Siber Mavi',
-    subtitle: 'Koyu tema, mavi vurgu',
-    bg: Color(0xFF0A0E16),
-    surface: Color(0xFF10151F),
-    card: Color(0xFF171E2B),
-    accent: Color(0xFF3B82F6),
-    text: Color(0xFFF0F4FA),
-  ),
-  _ThemeOption(
-    value: 'AMOLED',
-    title: 'AMOLED Siyah',
-    subtitle: 'OLED ekranlar için saf siyah',
-    bg: Color(0xFF000000),
-    surface: Color(0xFF0B0B0E),
-    card: Color(0xFF141418),
-    accent: Color(0xFF8B6CFF),
-    text: Color(0xFFFFFFFF),
-  ),
-  _ThemeOption(
-    value: 'Gündüz Modu',
-    title: 'Açık',
-    subtitle: 'Aydınlık, yüksek kontrastlı arayüz',
+    value: 'Beyaz',
+    title: 'Beyaz',
+    subtitle: 'Aydınlık, sade arayüz',
     bg: Color(0xFFF6F7FB),
     surface: Color(0xFFFFFFFF),
     card: Color(0xFFF0F1F6),
@@ -155,23 +131,6 @@ const List<_ThemeOption> _themeOptions = [
     text: Color(0xFF14151A),
   ),
 ];
-
-/// AppColors.setTheme ile aynı alt dize eşleştirmesini kullanarak tema
-/// adını normalleştirir (ör. 'AMOLED' ve 'AMOLED Siyah' aynı temadır).
-String _themeKey(String name) {
-  final lower = name.toLowerCase();
-  if (lower.contains('zümrüt') ||
-      lower.contains('matrix') ||
-      lower.contains('emerald')) return 'emerald';
-  if (lower.contains('siber') ||
-      lower.contains('mavi') ||
-      lower.contains('blue')) return 'blue';
-  if (lower.contains('gündüz') ||
-      lower.contains('açık') ||
-      lower.contains('light')) return 'light';
-  if (lower.contains('amoled') || lower.contains('siyah')) return 'amoled';
-  return 'default';
-}
 
 class SettingsView extends StatefulWidget {
   const SettingsView({super.key});
@@ -200,16 +159,8 @@ class _SettingsViewState extends State<SettingsView> {
   bool _savingProfile = false;
   bool _changingPassword = false;
 
-  // Ses ayarları (yerel önizleme değerleri)
-  double _inputVolume = 85.0;
-  double _outputVolume = 90.0;
-  bool _echoCancellation = true;
-  bool _noiseSuppression = true;
-  bool _autoGainControl = true;
   bool _testingMic = false;
-
-  // Yazı boyutu önizlemesi
-  double _fontSizeScale = 14.0;
+  bool _hasAdminClaim = false;
 
   @override
   void initState() {
@@ -218,6 +169,11 @@ class _SettingsViewState extends State<SettingsView> {
     _fullNameCtrl.text = user.fullName;
     _usernameCtrl.text = user.username;
     _bioCtrl.text = user.bio;
+    AdminPanelView.isCurrentUserAdmin().then((isAdmin) {
+      if (mounted && isAdmin != _hasAdminClaim) {
+        setState(() => _hasAdminClaim = isAdmin);
+      }
+    });
   }
 
   @override
@@ -244,7 +200,7 @@ class _SettingsViewState extends State<SettingsView> {
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
         child: Text(
-          'Ayarlar',
+          AppL10n.of(context).s('Ayarlar'),
           style: TextStyle(
             color: AppColors.textPrimary,
             fontSize: 20,
@@ -272,6 +228,7 @@ class _SettingsViewState extends State<SettingsView> {
         for (final s in group.sections)
           // Admin panelini yalnızca admin kullanıcılara göster
           if (s.id != 10 ||
+              _hasAdminClaim ||
               (AppDataService.instance.currentUser.badge
                   .toLowerCase()
                   .contains('admin')))
@@ -399,7 +356,7 @@ class _SettingsViewState extends State<SettingsView> {
   /// Geniş ekranda sağ paneli değiştirir, mobilde bölümü yeni sayfa olarak açar.
   void _openSection(int id) {
     if (_isWide) {
-      setState(() => _selectedTab = id);
+      if (mounted) setState(() => _selectedTab = id);
       return;
     }
     _selectedTab = id;
@@ -517,10 +474,7 @@ class _SettingsViewState extends State<SettingsView> {
   List<Widget> _buildMobileSidebarItems(
       AppDataService data, GhostUserModel user) {
     return [
-      const GhostPageHeader(
-        title: 'Ayarlar',
-        padding: EdgeInsets.fromLTRB(4, 16, 4, 12),
-      ),
+      const SizedBox(height: 12),
       GhostCard(
         padding: const EdgeInsets.all(AppSpacing.lg),
         onTap: () => _openSection(0),
@@ -570,6 +524,7 @@ class _SettingsViewState extends State<SettingsView> {
             children: [
               for (final s in group.sections)
                 if (s.id != 10 ||
+                    _hasAdminClaim ||
                     (AppDataService.instance.currentUser.badge
                         .toLowerCase()
                         .contains('admin')))
@@ -656,7 +611,7 @@ class _SettingsViewState extends State<SettingsView> {
       children: [
         if (showHeading) ...[
           Text(
-            section.title,
+            AppL10n.of(context).s(section.title),
             style: TextStyle(
               color: AppColors.textPrimary,
               fontSize: 24,
@@ -666,7 +621,7 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           const SizedBox(height: 4),
           Text(
-            section.subtitle,
+            AppL10n.of(context).s(section.subtitle),
             style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
           ),
           const SizedBox(height: AppSpacing.xl),
@@ -814,7 +769,7 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
         _SettingsGroup(
-          title: 'Oturum',
+          title: 'Oturum ve Hesap Yönetimi',
           children: [
             GhostListTile(
               icon: Icons.logout_rounded,
@@ -822,6 +777,14 @@ class _SettingsViewState extends State<SettingsView> {
               subtitle: 'Bu cihazdaki oturumu kapat',
               variant: GhostButtonVariant.danger,
               onTap: _confirmLogout,
+            ),
+            GhostListTile(
+              icon: Icons.delete_forever_rounded,
+              title: 'Hesabımı Kalıcı Olarak Sil',
+              subtitle:
+                  'Profilini, gönderilerini ve şifreli anahtar yedeklerini geri alınamaz şekilde siler',
+              variant: GhostButtonVariant.danger,
+              onTap: () => _showDeleteAccountDialog(context, user),
             ),
           ],
         ),
@@ -906,11 +869,70 @@ class _SettingsViewState extends State<SettingsView> {
           first: true,
           children: [
             _SwitchRow(
-              title: 'Görünmez mod',
-              subtitle:
-                  'Açık olduğunda diğer kullanıcılara çevrimdışı görünürsün.',
-              value: data.stealthMode,
-              onChanged: (val) => data.toggleStealthMode(val),
+              title: 'Çevrimiçi',
+              subtitle: 'Aramalar ve bildirimler gelir.',
+              value: data.presence == 'online',
+              onChanged: (val) {
+                if (val) data.setPresence('online');
+              },
+            ),
+            _SwitchRow(
+              title: 'Meşgul',
+              subtitle: 'Arama ve masaüstü bildirimi susar.',
+              value: data.presence == 'busy',
+              onChanged: (val) {
+                if (val) data.setPresence('busy');
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: TextField(
+                decoration: const InputDecoration(labelText: 'Özel durum'),
+                controller: TextEditingController(text: data.currentUser.customStatus),
+                onSubmitted: (value) => data.setCustomStatus(value, data.currentUser.activity),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: TextField(
+                decoration: const InputDecoration(labelText: 'Ne yapıyorsun'),
+                controller: TextEditingController(text: data.currentUser.activity),
+                onSubmitted: (value) => data.setCustomStatus(data.currentUser.customStatus, value),
+              ),
+            ),
+            AnimatedBuilder(
+              animation: GhostErrorLog.instance,
+              builder: (context, _) {
+                final lines = GhostErrorLog.instance.items;
+                if (lines.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text('Kayıtlı hata yok.',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final line in lines.take(6))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+                        child: Text(line,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                      ),
+                  ],
+                );
+              },
+            ),
+            _SwitchRow(
+              title: 'Görünmez',
+              subtitle: 'Diğerlerine çevrimdışı görünürsün.',
+              value: data.presence == 'invisible',
+              onChanged: (val) {
+                if (val) data.setPresence('invisible');
+              },
             ),
           ],
         ),
@@ -930,8 +952,13 @@ class _SettingsViewState extends State<SettingsView> {
             _SwitchRow(
               title: 'Sunucu üyelerinden doğrudan mesaj',
               subtitle:
-                  'Ortak sunuculardaki kişilerin sana özel mesaj atabilmesini sağlar.',
+                  'Ortak sunucudaki kişiler sana özel mesaj yazabilir.',
               value: true,
+              trailingOverride: GhostChip(
+                label: 'Her zaman açık',
+                icon: Icons.forum_outlined,
+                color: AppColors.successColor,
+              ),
             ),
           ],
         ),
@@ -952,7 +979,7 @@ class _SettingsViewState extends State<SettingsView> {
           children: [
             _SwitchRow(
               title: 'Ekran görüntüsü koruması',
-              subtitle: 'Sohbet ekranında ekran görüntüsünü engelle (Android)',
+              subtitle: 'Sohbet ekranında ekran görüntüsünü engelle',
               value: data.screenshotProtectionEnabled,
               onChanged: (val) => data.toggleScreenshotProtection(val),
             ),
@@ -1008,6 +1035,15 @@ class _SettingsViewState extends State<SettingsView> {
                 MaterialPageRoute(builder: (_) => const BiometricSetupPage()),
               ),
             ),
+            GhostListTile(
+              icon: Icons.phonelink_lock_rounded,
+              title: 'Çoklu cihaz E2EE anahtar eşitleme',
+              subtitle:
+                  'Şifreli mesajları hem telefon hem bilgisayarda okumak için anahtarını yedekle/yükle',
+              trailing:
+                  Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => _showE2EEKeySyncDialog(context),
+            ),
           ],
         ),
       ],
@@ -1016,7 +1052,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   // ── 3. GÖRÜNÜM ──────────────────────────────────────────────────────────────
   Widget _buildAppearanceTab(AppDataService data, GhostUserModel user) {
-    final selectedKey = _themeKey(data.selectedTheme);
+    final light = AppColors.isLightThemeName(data.selectedTheme);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1025,7 +1061,7 @@ class _SettingsViewState extends State<SettingsView> {
         LayoutBuilder(
           builder: (context, c) {
             const spacing = AppSpacing.md;
-            final cols = c.maxWidth >= 560 ? 3 : 2;
+            final cols = c.maxWidth >= 520 ? 2 : 1;
             final w = (c.maxWidth - spacing * (cols - 1)) / cols;
             return Wrap(
               spacing: spacing,
@@ -1036,13 +1072,40 @@ class _SettingsViewState extends State<SettingsView> {
                     width: w,
                     child: _ThemeSwatch(
                       option: t,
-                      selected: _themeKey(t.value) == selectedKey,
+                      selected: AppColors.isLightThemeName(t.value) == light,
                       onTap: () => data.updateTheme(t.value),
                     ),
                   ),
               ],
             );
           },
+        ),
+        _SettingsGroup(
+          title: AppL10n.instance.tr('Uygulama Dili', 'App Language'),
+          children: [
+            GhostListTile(
+              icon: Icons.translate_rounded,
+              title: 'Türkçe',
+              subtitle: 'Varsayılan arayüz dili',
+              selected: !AppL10n.instance.isEnglish,
+              trailing: !AppL10n.instance.isEnglish
+                  ? Icon(Icons.check_circle_rounded,
+                      color: AppColors.accent, size: 20)
+                  : null,
+              onTap: () => AppL10n.instance.setLanguage('tr'),
+            ),
+            GhostListTile(
+              icon: Icons.language_rounded,
+              title: 'English',
+              subtitle: 'International UI language (Take Off / Global)',
+              selected: AppL10n.instance.isEnglish,
+              trailing: AppL10n.instance.isEnglish
+                  ? Icon(Icons.check_circle_rounded,
+                      color: AppColors.accent, size: 20)
+                  : null,
+              onTap: () => AppL10n.instance.setLanguage('en'),
+            ),
+          ],
         ),
         _SettingsGroup(
           title: 'Sohbet Yazı Boyutu',
@@ -1057,7 +1120,7 @@ class _SettingsViewState extends State<SettingsView> {
                           fontSize: 14,
                           fontWeight: FontWeight.w600)),
                 ),
-                Text('${_fontSizeScale.toInt()} px',
+                Text('${data.chatFontSize.toInt()} px',
                     style: TextStyle(
                         color: AppColors.accent,
                         fontSize: 13.5,
@@ -1065,11 +1128,11 @@ class _SettingsViewState extends State<SettingsView> {
               ],
             ),
             Slider(
-              value: _fontSizeScale,
+              value: data.chatFontSize,
               min: 12.0,
               max: 20.0,
               divisions: 8,
-              onChanged: (val) => _update(() => _fontSizeScale = val),
+              onChanged: data.setChatFontSize,
             ),
             Container(
               padding: const EdgeInsets.all(AppSpacing.md),
@@ -1080,7 +1143,7 @@ class _SettingsViewState extends State<SettingsView> {
               child: Text(
                 'Örnek mesaj: GHOST CHAT ile her şey çok akıcı!',
                 style: TextStyle(
-                    color: AppColors.textPrimary, fontSize: _fontSizeScale),
+                    color: AppColors.textPrimary, fontSize: data.chatFontSize),
               ),
             ),
           ],
@@ -1126,28 +1189,20 @@ class _SettingsViewState extends State<SettingsView> {
           first: true,
           children: [
             volume('Giriş sesi (mikrofon)', Icons.mic_none_rounded,
-                _inputVolume, (v) => _update(() => _inputVolume = v)),
+                data.micVolume, data.setMicVolume),
             const SizedBox(height: AppSpacing.sm),
             volume('Çıkış sesi (hoparlör)', Icons.volume_up_outlined,
-                _outputVolume, (v) => _update(() => _outputVolume = v)),
+                data.speakerVolume, data.setSpeakerVolume),
             const SizedBox(height: AppSpacing.md),
             Align(
               alignment: Alignment.centerLeft,
-              child: _testingMic
-                  ? GhostButton.danger(
-                      label: 'Testi Durdur',
-                      icon: Icons.stop_rounded,
-                      compact: true,
-                      onPressed: () =>
-                          _update(() => _testingMic = !_testingMic),
-                    )
-                  : GhostButton.secondary(
-                      label: 'Mikrofonu Test Et',
-                      icon: Icons.mic_rounded,
-                      compact: true,
-                      onPressed: () =>
-                          _update(() => _testingMic = !_testingMic),
-                    ),
+              child: GhostButton.secondary(
+                label: _testingMic ? 'Mikrofon dinleniyor…' : 'Mikrofonu Test Et',
+                icon: Icons.mic_rounded,
+                compact: true,
+                loading: _testingMic,
+                onPressed: _testingMic ? null : _testMicrophone,
+              ),
             ),
           ],
         ),
@@ -1158,20 +1213,21 @@ class _SettingsViewState extends State<SettingsView> {
               title: 'Yankı engelleme',
               subtitle:
                   'Hoparlörden gelen sesin mikrofona yankılanmasını önler.',
-              value: _echoCancellation,
-              onChanged: (v) => _update(() => _echoCancellation = v),
+              value: data.echoCancellation,
+              onChanged: data.setEchoCancellation,
             ),
             _SwitchRow(
               title: 'Gürültü engelleme',
-              subtitle: 'Klavye sesi ve ortam gürültüsünü filtreler.',
-              value: _noiseSuppression,
-              onChanged: (v) => _update(() => _noiseSuppression = v),
+              subtitle:
+                  'Klavye sesi ve ortam gürültüsünü filtreler. Sonraki odaya girişte uygulanır.',
+              value: data.noiseSuppression,
+              onChanged: data.setNoiseSuppression,
             ),
             _SwitchRow(
               title: 'Otomatik ses kazancı',
               subtitle: 'Ses seviyeni otomatik olarak dengeler.',
-              value: _autoGainControl,
-              onChanged: (v) => _update(() => _autoGainControl = v),
+              value: data.autoGain,
+              onChanged: data.setAutoGain,
             ),
           ],
         ),
@@ -1194,10 +1250,11 @@ class _SettingsViewState extends State<SettingsView> {
               value: data.desktopNotifications,
               onChanged: (v) => data.toggleNotifications(v),
             ),
-            const _SwitchRow(
+            _SwitchRow(
               title: 'Mesaj sesi',
               subtitle: 'Gelen her mesaj için bildirim sesi çal.',
-              value: true,
+              value: data.messageSounds,
+              onChanged: data.setMessageSounds,
             ),
           ],
         ),
@@ -1221,33 +1278,72 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   // ── 6. KISAYOLLAR VE SİSTEM ─────────────────────────────────────────────────
+  Future<void> _testMicrophone() async {
+    _update(() => _testingMic = true);
+    final ok = await WebRTCService.probeMicrophone();
+    if (!mounted) return;
+    _update(() => _testingMic = false);
+    showGhostToast(
+      context,
+      ok ? 'Mikrofon açıldı ve hemen serbest bırakıldı.' : 'Mikrofon açılamadı.',
+      type: ok ? GhostToastType.success : GhostToastType.error,
+    );
+  }
+
   Widget _buildKeybindsTab(AppDataService data, GhostUserModel user) {
-    return const Column(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsGroup(
           title: 'Klavye Kısayolları',
-          description:
-              'Diğer uygulamalardayken bile arka planda çalışan kısayollar.',
+          description: 'GHOST CHAT odaktayken sunucu ekranında çalışır.',
           first: true,
           children: [
+            _SwitchRow(
+              title: 'Bas-konuş',
+              subtitle: 'Alt + Boşluk basılıyken mikrofon açılır.',
+              value: data.pushToTalk,
+              onChanged: data.setPushToTalk,
+            ),
             _KeybindRow(
-                action: 'Bas-konuş',
-                keys: ['Alt', 'Boşluk'],
-                note: 'Basılı tut'),
+              action: 'Bas-konuş',
+              keys: ['Alt', 'Boşluk'],
+            ),
             _KeybindRow(
                 action: 'Mikrofonu aç / kapat', keys: ['Ctrl', 'Shift', 'M']),
             _KeybindRow(action: 'Sağırlaştır', keys: ['Ctrl', 'Shift', 'D']),
           ],
         ),
         _SettingsGroup(
-          title: 'Sistem Tepsisi',
+          title: 'Pencere',
+          padded: true,
           children: [
-            _SwitchRow(
-              title: 'Kapatıldığında tepsiye küçült',
-              subtitle:
-                  'Pencere kapatıldığında uygulama arka planda çalışmaya ve bildirim almaya devam eder.',
-              value: true,
+            Text(
+              'Pencereyi arka plana alır. Bildirimler gelmeye devam eder.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  GhostButton.secondary(
+                    label: 'Arka plana al',
+                    icon: Icons.vertical_align_bottom_rounded,
+                    compact: true,
+                    onPressed: () =>
+                        DesktopTrayService.instance.minimizeToTray(),
+                  ),
+                  GhostButton.secondary(
+                    label: 'Uygulamadan çık',
+                    icon: Icons.close_rounded,
+                    compact: true,
+                    onPressed: () => DesktopTrayService.instance.quit(),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1363,19 +1459,15 @@ class _SettingsViewState extends State<SettingsView> {
   // ── 12. MARKET ──────────────────────────────────────────────────────────────
   Widget _buildMarketNavCard(BuildContext context) {
     return _ActionCard(
-      icon: Icons.shopping_bag_outlined,
-      title: 'Market',
+      icon: Icons.lock_clock_outlined,
+      title: 'Market (Çok Yakında)',
       description:
-          'Profil arka planları, efektler ve bayraklar. Profilini özelleştir.',
-      action: GhostButton(
-        label: 'Market\'i Aç',
-        icon: Icons.arrow_forward_rounded,
+          'GHOSTECH Dijital Market ve Özelleştirme Altyapısı v2.6 sürümünde sizlerle olacaktır.',
+      action: GhostButton.secondary(
+        label: 'Kilitli · Yakında',
+        icon: Icons.lock_rounded,
         compact: true,
-        onPressed: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const MarketPage()),
-          );
-        },
+        onPressed: () => showGhostStoreComingSoonDialog(context),
       ),
     );
   }
@@ -1418,14 +1510,255 @@ class _SettingsViewState extends State<SettingsView> {
           children: [
             const _FieldRow(
                 label: 'Uygulama', value: 'GHOST CHAT', inline: true),
-            const _FieldRow(label: 'Sürüm', value: '1.0.0+4', inline: true),
+            const _FieldRow(label: 'Sürüm', value: '1.0.0+7', inline: true),
             _FieldRow(label: 'İşletim sistemi', value: osName, inline: true),
             const _FieldRow(
-                label: 'Şifreleme', value: 'Uçtan uca (256-bit)', inline: true),
+                label: 'Şifreleme',
+                value: 'X25519 + AES-256-GCM (E2EE)',
+                inline: true),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Resmi Bağlantılar & Yasal Metinler',
+          children: [
+            GhostListTile(
+              icon: Icons.public_rounded,
+              title: 'Resmi Web Sitesi',
+              subtitle: AppL10n.websiteUrl,
+              trailing:
+                  Icon(Icons.open_in_new_rounded, color: AppColors.textMuted, size: 18),
+              onTap: () => _launchExternalUrl(AppL10n.websiteUrl),
+            ),
+            GhostListTile(
+              icon: Icons.privacy_tip_outlined,
+              title: 'Gizlilik Politikası (Privacy Policy)',
+              subtitle: 'Veri işleme ve sıfır-güven gizlilik ilkeleri',
+              trailing:
+                  Icon(Icons.open_in_new_rounded, color: AppColors.textMuted, size: 18),
+              onTap: () => _launchExternalUrl(AppL10n.privacyUrl),
+            ),
+            GhostListTile(
+              icon: Icons.gavel_rounded,
+              title: 'Kullanım Koşulları (Terms of Service)',
+              subtitle: 'Topluluk kuralları ve hizmet şartları',
+              trailing:
+                  Icon(Icons.open_in_new_rounded, color: AppColors.textMuted, size: 18),
+              onTap: () => _launchExternalUrl(AppL10n.termsUrl),
+            ),
+            GhostListTile(
+              icon: Icons.verified_user_outlined,
+              title: 'KVKK Aydınlatma Metni',
+              subtitle: '6698 sayılı KVKK kapsamında haklarınız',
+              trailing:
+                  Icon(Icons.open_in_new_rounded, color: AppColors.textMuted, size: 18),
+              onTap: () => _launchExternalUrl(AppL10n.kvkkUrl),
+            ),
           ],
         ),
       ],
     );
+  }
+
+  Future<void> _launchExternalUrl(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri != null && await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  void _showE2EEKeySyncDialog(BuildContext context) {
+    final passCtrl = TextEditingController();
+    bool busy = false;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDs) => AlertDialog(
+          title: const Text('Çoklu Cihaz E2EE Anahtar Eşitleme'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Kurtarma parolanız cihazınızda PBKDF2-SHA256 (100.000 iterasyon) ile türetilir ve anahtarınız AES-256-GCM ile şifrelenir. Sunucu parolanızı veya ham anahtarınızı asla göremez.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                GhostTextField(
+                  controller: passCtrl,
+                  label: 'Kurtarma parolası (en az 6 karakter)',
+                  hint: '••••••••',
+                  obscure: true,
+                  prefixIcon: Icons.vpn_key_outlined,
+                  enabled: !busy,
+                ),
+              ],
+            ),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          actions: [
+            GhostButton.ghost(
+              label: 'Kapat',
+              compact: true,
+              onPressed: busy ? null : () => Navigator.pop(ctx),
+            ),
+            GhostButton.secondary(
+              label: 'Yedeği Bu Cihaza Yükle',
+              compact: true,
+              loading: busy,
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDs(() => busy = true);
+                      try {
+                        await E2EEService.instance
+                            .restoreIdentityKey(passCtrl.text);
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (context.mounted) {
+                          showGhostToast(
+                            context,
+                            'Şifreleme anahtarı bu cihaza başarıyla eşitlendi!',
+                            type: GhostToastType.success,
+                          );
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) setDs(() => busy = false);
+                        if (context.mounted) {
+                          showGhostToast(context, '$e',
+                              type: GhostToastType.error);
+                        }
+                      }
+                    },
+            ),
+            GhostButton(
+              label: 'Buluta Şifreli Yedekle',
+              compact: true,
+              loading: busy,
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setDs(() => busy = true);
+                      try {
+                        await E2EEService.instance
+                            .backupIdentityKey(passCtrl.text);
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (context.mounted) {
+                          showGhostToast(
+                            context,
+                            'Anahtar uçtan uca şifrelenerek yedeklendi!',
+                            type: GhostToastType.success,
+                          );
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) setDs(() => busy = false);
+                        if (context.mounted) {
+                          showGhostToast(context, '$e',
+                              type: GhostToastType.error);
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 300), passCtrl.dispose);
+    });
+  }
+
+  void _showDeleteAccountDialog(BuildContext context, GhostUserModel user) {
+    final pwdCtrl = TextEditingController();
+    bool deleting = false;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDs) => AlertDialog(
+          title: const Text('Hesabı Kalıcı Olarak Sil'),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Bu işlem geri alınamaz. Profiliniz (@${user.username}), gönderileriniz, MFA ayarlarınız ve şifreli anahtar yedekleriniz kalıcı olarak silinecektir.',
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.45,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                GhostTextField(
+                  controller: pwdCtrl,
+                  label: 'Onay için hesap şifreniz (varsa)',
+                  hint: '••••••••',
+                  obscure: true,
+                  prefixIcon: Icons.lock_outline_rounded,
+                  enabled: !deleting,
+                ),
+              ],
+            ),
+          ),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          actions: [
+            GhostButton.ghost(
+              label: 'Vazgeç',
+              compact: true,
+              onPressed: deleting ? null : () => Navigator.pop(ctx),
+            ),
+            GhostButton.danger(
+              label: 'Kalıcı Olarak Sil',
+              icon: Icons.delete_forever_rounded,
+              compact: true,
+              loading: deleting,
+              onPressed: deleting
+                  ? null
+                  : () async {
+                      setDs(() => deleting = true);
+                      try {
+                        await FirebaseAuthRestService.deleteAccountPermanently(
+                          uid: user.uid,
+                          email: user.email,
+                          password: pwdCtrl.text.trim().isEmpty
+                              ? null
+                              : pwdCtrl.text,
+                        );
+                        AppDataService.instance.logout();
+                        if (!ctx.mounted) return;
+                        Navigator.pop(ctx);
+                        if (!context.mounted) return;
+                        Navigator.of(context).pushAndRemoveUntil(
+                          MaterialPageRoute(builder: (_) => const LoginPage()),
+                          (route) => false,
+                        );
+                      } catch (e) {
+                        if (ctx.mounted) setDs(() => deleting = false);
+                        if (context.mounted) {
+                          showGhostToast(
+                            context,
+                            e.toString().replaceAll('Exception: ', ''),
+                            type: GhostToastType.error,
+                          );
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(() {
+      Future.delayed(const Duration(milliseconds: 300), pwdCtrl.dispose);
+    });
   }
 
   // ──────────────────────────── HESAP DEĞİŞTİR ─────────────────────────────
@@ -1570,9 +1903,10 @@ class _SettingsGroup extends StatelessWidget {
     } else {
       rows = [];
       for (var i = 0; i < children.length; i++) {
-        if (i > 0)
+        if (i > 0) {
           rows.add(Divider(
               color: AppColors.border, height: 1, indent: 16, endIndent: 16));
+        }
         rows.add(children[i]);
       }
     }
@@ -1637,7 +1971,7 @@ class _SwitchRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    AppL10n.of(context).s(title),
                     style: TextStyle(
                       color: AppColors.textPrimary,
                       fontSize: 14.5,
@@ -1646,7 +1980,7 @@ class _SwitchRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    subtitle,
+                    AppL10n.of(context).s(subtitle),
                     style: TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12.5,
@@ -1747,8 +2081,7 @@ class _FieldRow extends StatelessWidget {
 class _KeybindRow extends StatelessWidget {
   final String action;
   final List<String> keys;
-  final String? note;
-  const _KeybindRow({required this.action, required this.keys, this.note});
+  const _KeybindRow({required this.action, required this.keys});
 
   @override
   Widget build(BuildContext context) {
@@ -1757,22 +2090,11 @@ class _KeybindRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(action,
-                    style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w500)),
-                if (note != null) ...[
-                  const SizedBox(height: 2),
-                  Text(note!,
-                      style:
-                          TextStyle(color: AppColors.textMuted, fontSize: 12)),
-                ],
-              ],
-            ),
+            child: Text(action,
+                style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500)),
           ),
           const SizedBox(width: AppSpacing.md),
           Wrap(

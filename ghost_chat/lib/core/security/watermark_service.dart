@@ -117,7 +117,7 @@ class WatermarkService {
       final watermarkedFile = File('${imageFile.path}.watermarked.png');
       await watermarkedFile.writeAsBytes(watermarkedBytes);
 
-      debugPrint('✅ Watermark embedded: ${dataBytes.length} bytes in ${bitIndex} bits');
+      debugPrint('✅ Watermark embedded: ${dataBytes.length} bytes in $bitIndex bits');
       return watermarkedFile;
     } catch (e) {
       debugPrint('❌ Watermark embedding failed: $e');

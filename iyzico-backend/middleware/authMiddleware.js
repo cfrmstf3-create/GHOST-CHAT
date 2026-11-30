@@ -13,7 +13,8 @@
  * Example: app.post('/create-payment', authMiddleware, handler)
  */
 
-const admin = require('firebase-admin');
+const { getApps } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 
 /**
  * Verify Firebase ID token and authenticate request
@@ -23,17 +24,11 @@ const admin = require('firebase-admin');
  * @param {Object} req - Express request object
  * @param {Object} res - Express response object
  * @param {Function} next - Express next middleware function
- * 
- * Returns 401 if:
- * - Authorization header is missing
- * - Token format is invalid (not Bearer <token>)
- * - Token verification fails (expired, invalid signature, revoked)
- * - Firebase Admin SDK is not initialized
  */
 async function authMiddleware(req, res, next) {
   try {
     // Check if Firebase Admin is initialized
-    if (admin.apps.length === 0) {
+    if (getApps().length === 0) {
       console.error('🔒 Auth middleware: Firebase Admin SDK not initialized');
       return res.status(500).json({ 
         success: false,
@@ -61,13 +56,7 @@ async function authMiddleware(req, res, next) {
       });
     }
 
-    // Verify token with Firebase
-    // This checks:
-    // - Token signature (signed by Firebase)
-    // - Expiration time
-    // - Token revocation status
-    // - Issuer and audience claims
-    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    const decodedToken = await getAuth().verifyIdToken(idToken);
     
     // Attach user info to request object for downstream handlers
     req.user = {

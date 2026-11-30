@@ -52,7 +52,7 @@ class SpamDetectionService {
     // Aşırı özel karakter kullanımı (>50% özel karakter)
     final specialCharCount =
         noSpaces.replaceAll(RegExp(r'[a-zA-Z0-9\s]'), '').length;
-    final ratio = noSpaces.length > 0 ? specialCharCount / noSpaces.length : 0;
+    final ratio = noSpaces.isNotEmpty ? specialCharCount / noSpaces.length : 0;
     if (ratio > 0.5 && noSpaces.length > 3) {
       return true;
     }

@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/chat/link_preview_fetch.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/firestore_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import 'community_hub.dart';
 import 'server_common.dart';
 
 /// Metin kanalı: başlık, mesaj akışı ve mesaj yazma alanı.
-class ServerTextChannel extends StatelessWidget {
+class ServerTextChannel extends StatefulWidget {
   final GhostServer server;
   final GhostChannel channel;
   final List<GhostChannelMessage> messages;
@@ -37,7 +43,83 @@ class ServerTextChannel extends StatelessWidget {
   });
 
   @override
+  State<ServerTextChannel> createState() => _ServerTextChannelState();
+}
+
+class _ServerTextChannelState extends State<ServerTextChannel> {
+  final _search = TextEditingController();
+  Timer? _typingPoll;
+
+  @override
+  void initState() {
+    super.initState();
+    CommunityDesk.instance.addListener(_onDesk);
+    _typingPoll = Timer.periodic(const Duration(seconds: 3), (_) => _pullTyping());
+  }
+
+  void _onDesk() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    CommunityDesk.instance.removeListener(_onDesk);
+    AppDataService.instance.setChannelDraft(
+      widget.channel.id,
+      widget.messageController.text,
+    );
+    _typingPoll?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _onTyping(String text) {
+    AppDataService.instance.setChannelTyping(widget.channel.id, text);
+  }
+
+  Future<void> _pullTyping() async {
+    try {
+      final rows =
+          await FirestoreService.fetchChannelTyping(widget.channel.id);
+      for (final row in rows) {
+        final at = DateTime.tryParse('${row['at'] ?? ''}');
+        if (at == null) continue;
+        AppDataService.instance.noteRemoteTyping(
+          widget.channel.id,
+          '${row['uid'] ?? ''}',
+          '${row['name'] ?? ''}',
+          at,
+        );
+      }
+    } catch (_) {}
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final server = widget.server;
+    final channel = widget.channel;
+    final user = widget.user;
+    final desk = CommunityDesk.instance;
+    final kind = desk.kindOf(server.id, channel.id);
+    final rawFocus = desk.focusThreadId;
+    final inThread = rawFocus != null &&
+        rawFocus.isNotEmpty &&
+        desk.threads(server.id, channel.id).any((t) => t['id'] == rawFocus);
+    final focus = inThread ? rawFocus : '';
+    final threaded = focus.isEmpty
+        ? widget.messages.where((m) => m.threadId.isEmpty).toList()
+        : widget.messages.where((m) => m.threadId == focus).toList();
+    final query = _search.text.trim().toLowerCase();
+    final messages = query.isEmpty
+        ? threaded
+        : threaded
+            .where((m) =>
+                m.text.toLowerCase().contains(query) ||
+                m.senderUsername.toLowerCase().contains(query))
+            .toList();
+    final pinned = widget.messages.where((m) => m.pinned).toList();
+    final typing = AppDataService.instance.typingIn(channel.id);
+    final reply = AppDataService.instance.replyingTo;
     return Container(
       color: AppColors.background,
       child: Column(
@@ -46,31 +128,97 @@ class ServerTextChannel extends StatelessWidget {
             icon: Icons.tag_rounded,
             title: channel.name,
             topic: server.description,
-            leading: leading,
+            leading: widget.leading,
             actions: [
+              SizedBox(
+                width: 140,
+                child: TextField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                  decoration: InputDecoration(
+                    hintText: 'Ara',
+                    isDense: true,
+                    hintStyle:
+                        TextStyle(color: AppColors.textMuted, fontSize: 13),
+                    border: InputBorder.none,
+                  ),
+                ),
+              ),
+              GhostIconButton(
+                icon: AppDataService.instance.isChannelMuted(channel.id)
+                    ? Icons.notifications_off_rounded
+                    : Icons.notifications_none_rounded,
+                size: 36,
+                tooltip: AppDataService.instance.isChannelMuted(channel.id)
+                    ? 'Kanal sessiz'
+                    : 'Kanalı sessize al',
+                onPressed: () => AppDataService.instance
+                    .toggleChannelMute(channel.id),
+              ),
+              GhostIconButton(
+                icon: Icons.travel_explore_rounded,
+                size: 36,
+                tooltip: 'Sunucuda ara',
+                onPressed: () => showServerSearch(context, server.id),
+              ),
               GhostIconButton(
                 icon: Icons.person_add_alt_1_rounded,
                 size: 36,
                 tooltip: 'Davet Kodunu Kopyala (${server.code})',
-                onPressed: onCopyCode,
+                onPressed: widget.onCopyCode,
               ),
               const SizedBox(width: 2),
               GhostIconButton(
                 icon: Icons.people_alt_rounded,
                 size: 36,
-                tooltip: membersVisible
+                tooltip: widget.membersVisible
                     ? 'Üye listesini gizle'
                     : 'Üye listesini göster',
-                active: membersVisible,
-                onPressed: onToggleMembers,
+                active: widget.membersVisible,
+                onPressed: widget.onToggleMembers,
               ),
             ],
           ),
+          if (pinned.isNotEmpty)
+            Container(
+              width: double.infinity,
+              color: AppColors.surfaceAlt,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(
+                'Sabit: ${pinned.first.senderUsername}: ${pinned.first.text}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+              ),
+            ),
+          if (kind == 'forum' && focus.isEmpty)
+            SizedBox(
+              height: 120,
+              child: ListView(
+                children: [
+                  for (final thread in desk.threads(server.id, channel.id))
+                    ListTile(
+                      title: Text('${thread['title']}'),
+                      subtitle: Text('${thread['author']}'),
+                      onTap: () => desk.setFocusThread('${thread['id']}'),
+                    ),
+                ],
+              ),
+            ),
+          if (focus.isNotEmpty)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => desk.setFocusThread(null),
+                child: const Text('Konudan çık'),
+              ),
+            ),
           Expanded(
             child: messages.isEmpty
                 ? _WelcomeState(channel: channel)
                 : ListView.builder(
-                    controller: scrollController,
+                    controller: widget.scrollController,
                     padding: const EdgeInsets.only(top: 16, bottom: 12),
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
@@ -93,17 +241,81 @@ class ServerTextChannel extends StatelessWidget {
                             message: msg,
                             isMine: msg.senderUid == user.uid,
                             grouped: grouped,
+                            serverId: server.id,
+                            kind: kind,
                           ),
                         ],
                       );
                     },
                   ),
           ),
+          if (typing.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 16, bottom: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '${typing.values.join(', ')} yazıyor',
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+              ),
+            ),
+          if (reply != null && reply.channelId == channel.id)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Yanıt: ${reply.senderUsername}: ${reply.text}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () =>
+                        AppDataService.instance.setReplyingTo(null),
+                    icon: Icon(Icons.close_rounded,
+                        size: 16, color: AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          if (desk.emoji(server.id).isNotEmpty || desk.stickers(server.id).isNotEmpty)
+            SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final item in desk.emoji(server.id))
+                    TextButton(
+                      onPressed: () => widget.messageController.text += ':${item.name}:',
+                      child: Text(item.glyph),
+                    ),
+                  for (final item in desk.stickers(server.id))
+                    TextButton(
+                      onPressed: () async {
+                        final err = await AppDataService.instance.sendChannelMessage(
+                          channel.id,
+                          item.glyph,
+                          threadId: focus,
+                        );
+                        if (err != null && context.mounted) {
+                          showGhostToast(context, err, type: GhostToastType.error);
+                        }
+                      },
+                      child: Text(item.glyph),
+                    ),
+                ],
+              ),
+            ),
           _Composer(
-            controller: messageController,
+            controller: widget.messageController,
             channelName: channel.name,
-            onSend: onSend,
-            onAttach: onAttach,
+            onSend: widget.onSend,
+            onAttach: widget.onAttach,
+            onChanged: _onTyping,
           ),
         ],
       ),
@@ -205,9 +417,16 @@ class _MessageRow extends StatelessWidget {
   final GhostChannelMessage message;
   final bool isMine;
   final bool grouped;
+  final String serverId;
+  final String kind;
 
-  const _MessageRow(
-      {required this.message, required this.isMine, required this.grouped});
+  const _MessageRow({
+    required this.message,
+    required this.isMine,
+    required this.grouped,
+    required this.serverId,
+    required this.kind,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -275,14 +494,109 @@ class _MessageRow extends StatelessWidget {
                         ],
                       ),
                     ),
+                  if (message.replyToText != null &&
+                      message.replyToText!.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        '${message.replyToSender ?? ''}: ${message.replyToText}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: AppColors.textMuted, fontSize: 12),
+                      ),
+                    ),
+                  if (message.pinned)
+                    Text('Sabitlendi',
+                        style: TextStyle(
+                            color: AppColors.accent, fontSize: 11)),
+                  if (message.forwardFrom.isNotEmpty)
+                    Text('İletildi · ${message.forwardFrom}',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                  if (message.text.startsWith('[dosya:'))
+                    SelectableText(
+                      _fileLabel(message.text),
+                      style: TextStyle(
+                        color: AppColors.accent,
+                        fontSize: AppDataService.instance.chatFontSize,
+                      ),
+                    )
+                  else
                   SelectableText(
-                    message.text,
+                    CommunityDesk.instance.expandEmoji(serverId, message.text),
                     style: TextStyle(
                       color: AppColors.textPrimary.withOpacity(0.92),
-                      fontSize: 14.5,
+                      fontSize: AppDataService.instance.chatFontSize,
                       height: 1.4,
                     ),
                   ),
+                  if (!message.text.startsWith('[dosya:') && !message.text.startsWith('!['))
+                    _LinkLine(text: message.text),
+                  if (message.editedAt != null)
+                    Text('düzenlendi',
+                        style: TextStyle(color: AppColors.textMuted, fontSize: 11)),
+                  _PollBox(serverId: serverId, message: message),
+                  if (hovered)
+                    Wrap(
+                      children: [
+                        _mini('Yanıtla', () => AppDataService.instance
+                            .setReplyingTo(message)),
+                        _mini('Sabitle', () => AppDataService.instance
+                            .togglePinChannelMessage(
+                                message.channelId, message.id)),
+                        _mini('👍', () => AppDataService.instance
+                            .toggleChannelReaction(
+                                message.channelId, message.id, '👍')),
+                        _mini('❤️', () => AppDataService.instance
+                            .toggleChannelReaction(
+                                message.channelId, message.id, '❤️')),
+                        if (isMine)
+                          _mini('Düzenle', () => _editMessage(context, message)),
+                        _mini('İlet', () async {
+                          final target = await pickForwardChannel(context, serverId);
+                          if (target == null) return;
+                          final err = await AppDataService.instance.sendChannelMessage(
+                            target,
+                            message.text,
+                            forwardFrom: message.senderUsername,
+                          );
+                          if (err != null && context.mounted) {
+                            showGhostToast(context, err, type: GhostToastType.error);
+                          }
+                        }),
+                        _mini('Konu', () {
+                          CommunityDesk.instance.addThread(
+                            serverId: serverId,
+                            channelId: message.channelId,
+                            title: message.text,
+                            author: message.senderUsername,
+                          );
+                        }),
+                        _mini('Kaydet', () {
+                          CommunityDesk.instance.saveMessage({
+                            'id': message.id,
+                            'sender': message.senderUsername,
+                            'text': message.text,
+                          });
+                        }),
+                        _mini('Anket', () => _askPoll(context, serverId, message.channelId)),
+                        if (kind == 'announcement' && isMine)
+                          _mini('Yayınla', () {
+                            final server = AppDataService.instance.getServerById(serverId);
+                            CommunityDesk.instance.publishAnnouncement(
+                              serverId: serverId,
+                              serverName: server?.name ?? '',
+                              text: message.text,
+                              authorUid: message.senderUid,
+                            );
+                          }),
+                      ],
+                    ),
+                  if (message.reactions.isNotEmpty)
+                    Text(
+                      message.reactions.values.join(' '),
+                      style: TextStyle(fontSize: 13),
+                    ),
                 ],
               ),
             ),
@@ -293,17 +607,27 @@ class _MessageRow extends StatelessWidget {
   }
 }
 
+Widget _mini(String label, VoidCallback onTap) {
+  return TextButton(
+    onPressed: onTap,
+    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+    child: Text(label, style: TextStyle(fontSize: 12, color: AppColors.accent)),
+  );
+}
+
 class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final String channelName;
   final VoidCallback onSend;
   final VoidCallback onAttach;
+  final ValueChanged<String> onChanged;
 
   const _Composer({
     required this.controller,
     required this.channelName,
     required this.onSend,
     required this.onAttach,
+    required this.onChanged,
   });
 
   @override
@@ -330,13 +654,15 @@ class _Composer extends StatelessWidget {
                 child: TextField(
                   controller: controller,
                   textInputAction: TextInputAction.send,
-                  style:
-                      TextStyle(color: AppColors.textPrimary, fontSize: 14.5),
+                  style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: AppDataService.instance.chatFontSize),
                   cursorColor: AppColors.accent,
                   decoration: InputDecoration(
                     hintText: '#$channelName kanalına mesaj gönder',
-                    hintStyle:
-                        TextStyle(color: AppColors.textMuted, fontSize: 14.5),
+                    hintStyle: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: AppDataService.instance.chatFontSize),
                     filled: false,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
@@ -344,6 +670,7 @@ class _Composer extends StatelessWidget {
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 6, vertical: 15),
                   ),
+                  onChanged: onChanged,
                   onSubmitted: (_) => onSend(),
                 ),
               ),
@@ -365,6 +692,140 @@ class _Composer extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+Future<void> _editMessage(BuildContext context, GhostChannelMessage message) async {
+  final ctrl = TextEditingController(text: message.text);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Düzenle'),
+      content: TextField(controller: ctrl, autofocus: true, maxLines: 4),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kaydet')),
+      ],
+    ),
+  );
+  final text = ctrl.text;
+  ctrl.dispose();
+  if (ok != true) return;
+  final err = AppDataService.instance.editChannelMessage(message.channelId, message.id, text);
+  if (err != null && context.mounted) {
+    showGhostToast(context, err, type: GhostToastType.error);
+  }
+}
+
+Future<void> _askPoll(BuildContext context, String serverId, String channelId) async {
+  final question = TextEditingController();
+  final options = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Anket'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: question, decoration: const InputDecoration(labelText: 'Soru')),
+          TextField(
+            controller: options,
+            decoration: const InputDecoration(labelText: 'Seçenekler, virgülle'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vazgeç')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Aç')),
+      ],
+    ),
+  );
+  final q = question.text.trim();
+  final opts = options.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  question.dispose();
+  options.dispose();
+  if (ok != true || q.length < 2 || opts.length < 2) return;
+  final err = await AppDataService.instance.sendChannelMessage(channelId, 'Anket: $q');
+  if (err != null) {
+    if (context.mounted) showGhostToast(context, err, type: GhostToastType.error);
+    return;
+  }
+  final sent = AppDataService.instance.getChannelMessages(channelId);
+  if (sent.isEmpty) return;
+  await CommunityDesk.instance.addPoll(
+    serverId: serverId,
+    messageId: sent.last.id,
+    question: q,
+    options: opts,
+  );
+}
+
+String _fileLabel(String text) {
+  final match = RegExp(r'^\[dosya:([^\]]+)\]').firstMatch(text);
+  return match == null ? text : 'Dosya: ${match.group(1)}';
+}
+
+class _LinkLine extends StatelessWidget {
+  final String text;
+  const _LinkLine({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: LinkPreviewFetch.load(text),
+      builder: (context, snapshot) {
+        final preview = snapshot.data;
+        if (preview == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(preview.title,
+                  style: TextStyle(
+                      color: AppColors.textPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
+              if (preview.description.isNotEmpty)
+                Text(preview.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _PollBox extends StatelessWidget {
+  final String serverId;
+  final GhostChannelMessage message;
+  const _PollBox({required this.serverId, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final poll = CommunityDesk.instance.pollFor(serverId, message.id);
+    if (poll == null) return const SizedBox.shrink();
+    final options = poll['options'];
+    if (options is! List) return const SizedBox.shrink();
+    final votes = poll['votes'] is Map ? Map<String, dynamic>.from(poll['votes'] as Map) : {};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < options.length; i++)
+          TextButton(
+            onPressed: () => CommunityDesk.instance.vote(
+              serverId,
+              message.id,
+              AppDataService.instance.currentUser.uid,
+              i,
+            ),
+            child: Text(
+              '${options[i]} · ${votes.values.where((v) => '$v' == '$i').length}',
+            ),
+          ),
+      ],
     );
   }
 }

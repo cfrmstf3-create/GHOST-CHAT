@@ -33,32 +33,32 @@ class _IntroViewState extends State<IntroView> {
 
   static const List<_IntroSlide> _slides = [
     _IntroSlide(
-      title: 'Hoş Geldin',
-      subtitle: 'GHOST CHAT',
+      title: 'Güvenli iletişim',
+      subtitle: 'Mesaj, ses ve topluluk',
       description:
-          'Türkiye\'nin yerli sosyal medya platformu. Güvenli mesajlaşma, HD görüntülü arama ve topluluk özellikleriyle tanış.',
-      icon: Icons.waving_hand_rounded,
+          'Uçtan uca şifreli mesajlaşma, sesli aramalar ve topluluk sunucuları tek uygulamada.',
+      icon: Icons.shield_outlined,
     ),
     _IntroSlide(
-      title: 'Güvenli İletişim',
-      subtitle: 'Uçtan Uca Şifreleme',
+      title: 'Uçtan uca şifreleme',
+      subtitle: 'Anahtarlar cihazda kalır',
       description:
-          'Mesajların ve aramalarının sadece sen ve karşındaki kişi görebilir. Verileriniz Firebase güvencesinde.',
-      icon: Icons.lock_rounded,
+          'Mesajlar ve aramalar cihazından çıkmadan şifrelenir. Sunucu düz metni görmez.',
+      icon: Icons.lock_outline_rounded,
     ),
     _IntroSlide(
-      title: 'Görüntülü Arama',
-      subtitle: 'HD Kalitede WebRTC',
+      title: 'Ses ve görüntü',
+      subtitle: 'Şifreli aramalar',
       description:
-          'Kesintisiz sesli ve görüntülü arama yap. Ekranını paylaş, grup aramaları oluştur.',
-      icon: Icons.video_call_rounded,
+          'Sesli ve görüntülü arama yap, ekranını paylaş ve ses odalarına katıl.',
+      icon: Icons.headset_mic_outlined,
     ),
     _IntroSlide(
       title: 'Topluluklar',
-      subtitle: 'Discord Tarzı Sunucular',
+      subtitle: 'Sunucular ve kanallar',
       description:
-          'Arkadaşlarınla sunucular oluştur, kanallar aç, rol ve yetkiler ver. Topluluk kurmak hiç bu kadar kolay olmamıştı.',
-      icon: Icons.people_rounded,
+          'Kendi sunucunu kur, kanallar aç, roller ver ve ekibinle aynı yerde kal.',
+      icon: Icons.forum_outlined,
     ),
   ];
 
@@ -77,12 +77,20 @@ class _IntroViewState extends State<IntroView> {
     }
   }
 
-  void _next() {
-    if (!_isLast) {
-      _pageController.nextPage(
-        duration: const Duration(milliseconds: 320),
+  void _selectPage(int idx) {
+    setState(() => _currentPage = idx);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        idx,
+        duration: const Duration(milliseconds: 280),
         curve: Curves.easeOutCubic,
       );
+    }
+  }
+
+  void _next() {
+    if (!_isLast) {
+      _selectPage(_currentPage + 1);
     } else {
       _finish();
     }
@@ -90,10 +98,7 @@ class _IntroViewState extends State<IntroView> {
 
   void _previous() {
     if (_currentPage > 0) {
-      _pageController.previousPage(
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
+      _selectPage(_currentPage - 1);
     }
   }
 
@@ -105,9 +110,6 @@ class _IntroViewState extends State<IntroView> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final compact = size.height < 680 || size.width < 380;
-
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowRight): _next,
@@ -120,102 +122,40 @@ class _IntroViewState extends State<IntroView> {
         child: Scaffold(
           backgroundColor: AppColors.background,
           body: SafeArea(
-            child: Column(
-              children: [
-                // Üst bar: logo + Geç
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 12, 6),
-                  child: Row(
-                    children: [
-                      const GhostLogo(size: 26, showText: false, glow: false),
-                      const SizedBox(width: AppSpacing.sm + 2),
-                      Text(
-                        'GHOST CHAT',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const Spacer(),
-                      if (!_isLast)
-                        GhostButton.ghost(
-                          label: 'Geç',
-                          compact: true,
-                          onPressed: _finish,
-                        ),
-                    ],
-                  ),
-                ),
-
-                // Slaytlar
-                Expanded(
-                  child: PageView.builder(
-                    controller: _pageController,
-                    itemCount: _slides.length,
-                    onPageChanged: (idx) => setState(() => _currentPage = idx),
-                    itemBuilder: (context, index) =>
-                        _SlideView(slide: _slides[index], compact: compact),
-                  ),
-                ),
-
-                // Alt bar: göstergeler + gezinme
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 560),
-                      child: Row(
-                        children: [
-                          // Sayfa göstergeleri
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: List.generate(
-                              _slides.length,
-                              (idx) => GestureDetector(
-                                onTap: () => _pageController.animateToPage(
-                                  idx,
-                                  duration: const Duration(milliseconds: 320),
-                                  curve: Curves.easeOutCubic,
-                                ),
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeOutCubic,
-                                  margin: const EdgeInsets.only(right: 6),
-                                  width: _currentPage == idx ? 20 : 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: _currentPage == idx
-                                        ? AppColors.accent
-                                        : AppColors.surfaceHover,
-                                    borderRadius: BorderRadius.circular(3),
-                                  ),
-                                ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 840;
+                return Column(
+                  children: [
+                    _TopBar(onSkip: _finish),
+                    Expanded(
+                      child: wide
+                          ? _WideBody(
+                              slides: _slides,
+                              index: _currentPage,
+                              onSelect: _selectPage,
+                            )
+                          : PageView.builder(
+                              controller: _pageController,
+                              itemCount: _slides.length,
+                              onPageChanged: (i) =>
+                                  setState(() => _currentPage = i),
+                              itemBuilder: (context, i) => _SlideBody(
+                                slide: _slides[i],
+                                compact: constraints.maxWidth < 380,
                               ),
                             ),
-                          ),
-                          const Spacer(),
-                          if (_currentPage > 0) ...[
-                            GhostButton.ghost(
-                              label: 'Geri',
-                              compact: true,
-                              onPressed: _previous,
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                          ],
-                          GhostButton(
-                            label: _isLast ? 'Hemen başla' : 'İleri',
-                            icon: _isLast ? Icons.check_rounded : Icons.arrow_forward_rounded,
-                            compact: true,
-                            onPressed: _next,
-                          ),
-                        ],
-                      ),
                     ),
-                  ),
-                ),
-              ],
+                    _BottomBar(
+                      count: _slides.length,
+                      index: _currentPage,
+                      isLast: _isLast,
+                      onBack: _currentPage > 0 ? _previous : null,
+                      onNext: _next,
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -224,124 +164,254 @@ class _IntroViewState extends State<IntroView> {
   }
 }
 
-class _SlideView extends StatelessWidget {
-  final _IntroSlide slide;
-  final bool compact;
-  const _SlideView({required this.slide, required this.compact});
+class _TopBar extends StatelessWidget {
+  final VoidCallback onSkip;
+  const _TopBar({required this.onSkip});
 
   @override
   Widget build(BuildContext context) {
-    final iconBox = compact ? 72.0 : 96.0;
-    final iconSize = compact ? 36.0 : 48.0;
-    
-    return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  // Icon container
-                  Container(
-                    width: iconBox,
-                    height: iconBox,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          AppColors.accent.withOpacity(0.2),
-                          AppColors.accent.withOpacity(0.1),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: AppColors.accent.withOpacity(0.3),
-                        width: 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: AppColors.accent.withOpacity(0.15),
-                          blurRadius: 20,
-                          offset: const Offset(0, 8),
-                        ),
-                      ],
-                    ),
-                    child: Icon(
-                      slide.icon,
-                      size: iconSize,
-                      color: AppColors.accent,
-                    ),
-                  ),
-                  
-                  SizedBox(height: compact ? 24 : 32),
-                  
-                  // Subtitle (üstteki küçük yazı)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: AppColors.accent.withOpacity(0.2),
-                      ),
-                    ),
-                    child: Text(
-                      slide.subtitle.toUpperCase(),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.accent,
-                        fontSize: compact ? 11 : 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
-                  ),
-                  
-                  SizedBox(height: compact ? 16 : 20),
-                  
-                  // Title (ana başlık)
-                  Text(
-                    slide.title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: compact ? 28 : 34,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                      height: 1.2,
-                    ),
-                  ),
-                  
-                  SizedBox(height: compact ? 16 : 20),
-                  
-                  // Description
-                  Text(
-                    slide.description,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: compact ? 15 : 16,
-                      height: 1.6,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  
-                  const SizedBox(height: 32),
-                ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
+      child: Row(
+        children: [
+          const GhostLogo(size: 28, showText: false, glow: false),
+          const SizedBox(width: 10),
+          Text(
+            'GHOST CHAT',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: onSkip,
+            child: Text(
+              'Atla',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WideBody extends StatelessWidget {
+  final List<_IntroSlide> slides;
+  final int index;
+  final ValueChanged<int> onSelect;
+
+  const _WideBody({
+    required this.slides,
+    required this.index,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 8, 28, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 280,
+            child: ListView.separated(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              itemCount: slides.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, i) {
+                final selected = i == index;
+                return Material(
+                  color: selected ? AppColors.accentSoft : AppColors.surface,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    onTap: () => onSelect(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      child: Row(
+                        children: [
+                          Icon(
+                            slides[i].icon,
+                            size: 20,
+                            color: selected
+                                ? AppColors.accent
+                                : AppColors.textSecondary,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              slides[i].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(width: 28),
+          Expanded(child: _SlideBody(slide: slides[index])),
+        ],
+      ),
+    );
+  }
+}
+
+class _SlideBody extends StatelessWidget {
+  final _IntroSlide slide;
+  final bool compact;
+
+  const _SlideBody({required this.slide, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const pad = EdgeInsets.fromLTRB(24, 8, 24, 8);
+        final minHeight = (constraints.maxHeight - pad.vertical)
+            .clamp(0.0, double.infinity);
+        return SingleChildScrollView(
+          padding: pad,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minHeight),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: compact ? 64 : 72,
+                      height: compact ? 64 : 72,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: AppColors.accentSoft,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Icon(
+                        slide.icon,
+                        size: compact ? 28 : 32,
+                        color: AppColors.accent,
+                      ),
+                    ),
+                    SizedBox(height: compact ? 18 : 24),
+                    Text(
+                      slide.title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: compact ? 22 : 28,
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      slide.subtitle,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      slide.description,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: compact ? 14.5 : 16,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BottomBar extends StatelessWidget {
+  final int count;
+  final int index;
+  final bool isLast;
+  final VoidCallback? onBack;
+  final VoidCallback onNext;
+
+  const _BottomBar({
+    required this.count,
+    required this.index,
+    required this.isLast,
+    required this.onBack,
+    required this.onNext,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 0; i < count; i++)
+                Container(
+                  width: i == index ? 18 : 7,
+                  height: 7,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  decoration: BoxDecoration(
+                    color: i == index ? AppColors.accent : AppColors.border,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              if (onBack != null) ...[
+                GhostButton.secondary(
+                  label: 'Geri',
+                  onPressed: onBack,
+                  compact: true,
+                ),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: GhostButton(
+                  label: isLast ? 'Başla' : 'İleri',
+                  expand: true,
+                  onPressed: onNext,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

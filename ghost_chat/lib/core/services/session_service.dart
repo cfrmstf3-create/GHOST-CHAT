@@ -19,10 +19,10 @@ class SessionService {
 
   final _deviceInfo = DeviceInfoPlugin();
   String? _currentSessionId;
-  
+
   static const String _sessionIdKey = 'current_session_id';
   final _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(),
   );
 
   String? get currentSessionId => _currentSessionId;
@@ -33,7 +33,8 @@ class SessionService {
       final sessionId = _generateSessionId();
       final deviceInfo = await _collectDeviceInfo();
       final refreshToken = TokenService.instance.generateRefreshToken();
-      final refreshTokenHash = TokenService.instance.hashRefreshToken(refreshToken);
+      final refreshTokenHash =
+          TokenService.instance.hashRefreshToken(refreshToken);
 
       final session = SessionModel(
         sessionId: sessionId,
@@ -48,7 +49,8 @@ class SessionService {
       );
 
       // Store session in Firestore
-      await FirestoreRest.setDoc('users/$uid/sessions', sessionId, session.toJson());
+      await FirestoreRest.setDoc(
+          'users/$uid/sessions', sessionId, session.toJson());
 
       _currentSessionId = sessionId;
       // Persist session ID and link it in TokenService
@@ -61,7 +63,9 @@ class SessionService {
       // Fallback session ID if Firestore unavailable
       final fallback = _generateSessionId();
       _currentSessionId = fallback;
-      await _storage.write(key: _sessionIdKey, value: fallback).catchError((_) {});
+      await _storage
+          .write(key: _sessionIdKey, value: fallback)
+          .catchError((_) {});
       return fallback;
     }
   }
@@ -94,7 +98,8 @@ class SessionService {
   Future<void> updateSessionActivity(String uid, String sessionId) async {
     try {
       await FirestoreRest.setDoc(
-        'users/$uid/sessions', sessionId,
+        'users/$uid/sessions',
+        sessionId,
         {'lastActive': DateTime.now().toIso8601String()},
         merge: true,
       );
@@ -103,18 +108,28 @@ class SessionService {
     }
   }
 
-  /// Revokes a specific session
+  /// Revokes a specific session (soft-delete for remote invalidation)
   Future<void> revokeSession(String uid, String sessionId) async {
     try {
-      // Delete session document
-      await FirestoreRest.deleteDoc('users/$uid/sessions', sessionId);
-      
+      // Soft-delete: Mark as revoked instead of deleting
+      await FirestoreRest.setDoc(
+        'users/$uid/sessions',
+        sessionId,
+        {
+          'revokedAt': DateTime.now().toIso8601String(),
+          'refreshTokenHash': null, // Invalidate token immediately
+        },
+        merge: true,
+      );
+
       // Revoke associated tokens if it's the current session
       if (sessionId == _currentSessionId) {
         await TokenService.instance.revokeToken(sessionId);
         _currentSessionId = null;
         await _storage.delete(key: _sessionIdKey).catchError((_) {});
       }
+
+      debugPrint('✅ Session $sessionId revoked for user $uid');
     } catch (e) {
       debugPrint('Error revoking session: $e');
       rethrow;
@@ -122,7 +137,8 @@ class SessionService {
   }
 
   /// Revokes all sessions except the current one
-  Future<void> revokeAllOtherSessions(String uid, String currentSessionId) async {
+  Future<void> revokeAllOtherSessions(
+      String uid, String currentSessionId) async {
     try {
       final sessions = await getAllSessions(uid);
       for (final session in sessions) {
@@ -149,7 +165,8 @@ class SessionService {
         final webInfo = await _deviceInfo.webBrowserInfo;
         return {
           'deviceType': 'web',
-          'deviceName': '${webInfo.browserName} ${webInfo.platform ?? ''}'.trim(),
+          'deviceName':
+              '${webInfo.browserName} ${webInfo.platform ?? ''}'.trim(),
           'appVersion': appVersion,
         };
       }
@@ -209,25 +226,71 @@ class SessionService {
     };
   }
 
-  /// Gets IP address (best-effort, may fail)
+  /// Gets IP address with fallback services (best-effort, may fail)
+  static const List<String> _ipServices = [
+    'https://api.ipify.org?format=json',
+    'https://icanhazip.com',
+    'https://ifconfig.me/ip',
+  ];
+
   Future<String?> _getIpAddress() async {
-    try {
-      final response = await http
-          .get(Uri.parse('https://api.ipify.org?format=json'))
-          .timeout(const Duration(seconds: 5));
-      if (response.statusCode == 200) {
-        final json = response.body;
-        // parse {"ip":"x.x.x.x"}
-        final start = json.indexOf('"ip":"') + 6;
-        final end = json.indexOf('"', start);
-        if (start > 5 && end > start) {
-          return json.substring(start, end);
+    for (int i = 0; i < _ipServices.length; i++) {
+      final serviceUrl = _ipServices[i];
+      try {
+        final response = await http
+            .get(Uri.parse(serviceUrl))
+            .timeout(const Duration(seconds: 3));
+
+        if (response.statusCode == 200) {
+          String? ip;
+
+          if (serviceUrl.contains('ipify')) {
+            // parse {"ip":"x.x.x.x"}
+            final json = response.body;
+            final start = json.indexOf('"ip":"') + 6;
+            final end = json.indexOf('"', start);
+            if (start > 5 && end > start) {
+              ip = json.substring(start, end);
+            }
+          } else {
+            // Plain text response
+            ip = response.body.trim();
+          }
+
+          // Validate IP format
+          if (ip != null && _isValidIp(ip)) {
+            debugPrint('✅ IP fetched from ${Uri.parse(serviceUrl).host}: $ip');
+            return ip;
+          }
+        }
+      } catch (e) {
+        debugPrint('IP fetch failed from $serviceUrl: $e');
+        if (i < _ipServices.length - 1) {
+          debugPrint('   Trying next service...');
         }
       }
-    } catch (e) {
-      debugPrint('IP fetch failed (non-critical): $e');
     }
+
+    debugPrint('⚠️ All IP services failed, proceeding with null');
     return null;
+  }
+
+  /// Validates IPv4 or IPv6 format
+  bool _isValidIp(String ip) {
+    // IPv4 validation
+    final ipv4 = RegExp(r'^(\d{1,3}\.){3}\d{1,3}$');
+    if (ipv4.hasMatch(ip)) {
+      final parts = ip.split('.');
+      return parts.every(
+          (part) => int.tryParse(part) != null && int.parse(part) <= 255);
+    }
+
+    // IPv6 validation (basic)
+    if (ip.contains(':')) {
+      return ip.split(':').length >= 3; // Simplified check
+    }
+
+    return false;
   }
 
   /// Generates a unique session ID
@@ -235,7 +298,8 @@ class SessionService {
     const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
     final random = Random.secure();
     final timestamp = DateTime.now().millisecondsSinceEpoch.toString();
-    final randomPart = List.generate(16, (_) => chars[random.nextInt(chars.length)]).join();
+    final randomPart =
+        List.generate(16, (_) => chars[random.nextInt(chars.length)]).join();
     return 'sess_${timestamp}_$randomPart';
   }
 

@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/input_sanitizer.dart';
+import '../../../../core/security/server_admin_policy.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/firestore_service.dart';
+import '../../../../core/services/media_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'server_common.dart';
 
@@ -164,7 +170,16 @@ class CreateChannelDialog extends StatefulWidget {
 
 class _CreateChannelDialogState extends State<CreateChannelDialog> {
   final TextEditingController _nameCtrl = TextEditingController();
-  String _channelType = 'text';
+  String _kind = 'text';
+  String _world = 'fish';
+
+  static const _worlds = <(String, String)>[
+    ('fish', 'Balık iskelesi'),
+    ('camp', 'Kamp ateşi'),
+    ('library', 'Kütüphane'),
+    ('grill', 'Mangal'),
+    ('raki', 'Rakı masası'),
+  ];
 
   @override
   void dispose() {
@@ -175,7 +190,13 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
   void _submit() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
-    Navigator.pop(context, (name, _channelType));
+    final voice = _kind == 'voice' || _kind == 'stage' || _kind == 'world';
+    final type = voice ? 'voice' : 'text';
+    final world = _kind == 'world' ? _world : '';
+    final kind = _kind == 'world' || _kind == 'voice'
+        ? 'voice'
+        : (_kind == 'text' ? 'text' : _kind);
+    Navigator.pop(context, (name, type, world, kind));
   }
 
   @override
@@ -184,7 +205,7 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
       header: const _DialogHeader(
         icon: Icons.add_rounded,
         title: 'Kanal Oluştur',
-        subtitle: 'Metin kanalı veya ses & toplantı odası ekle.',
+        subtitle: 'Metin, düz ses ya da isteğe bağlı 3D oda.',
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -200,25 +221,76 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
             icon: Icons.tag_rounded,
             title: 'Metin',
             subtitle: 'Mesaj, bağlantı ve fikir paylaş',
-            selected: _channelType == 'text',
-            onTap: () => setState(() => _channelType = 'text'),
+            selected: _kind == 'text',
+            onTap: () => setState(() => _kind = 'text'),
           ),
           const SizedBox(height: 8),
           _TypeOption(
             icon: Icons.volume_up_rounded,
             title: 'Ses & Toplantı',
-            subtitle: 'Sesli konuş, kamera ve ekran paylaş',
-            selected: _channelType == 'voice',
-            onTap: () => setState(() => _channelType = 'voice'),
+            subtitle: 'Klasik sesli oda, kamera ve ekran paylaş',
+            selected: _kind == 'voice',
+            onTap: () => setState(() => _kind = 'voice'),
           ),
+          const SizedBox(height: 8),
+          _TypeOption(
+            icon: Icons.campaign_rounded,
+            title: 'Duyuru',
+            subtitle: 'Takip eden sunuculara yayınlanır',
+            selected: _kind == 'announcement',
+            onTap: () => setState(() => _kind = 'announcement'),
+          ),
+          const SizedBox(height: 8),
+          _TypeOption(
+            icon: Icons.forum_rounded,
+            title: 'Forum',
+            subtitle: 'Her mesaj yeni bir konu açar',
+            selected: _kind == 'forum',
+            onTap: () => setState(() => _kind = 'forum'),
+          ),
+          const SizedBox(height: 8),
+          _TypeOption(
+            icon: Icons.mic_external_on_rounded,
+            title: 'Sahne',
+            subtitle: 'Söz verilmeden mikrofon kapalı',
+            selected: _kind == 'stage',
+            onTap: () => setState(() => _kind = 'stage'),
+          ),
+          const SizedBox(height: 8),
+          _TypeOption(
+            icon: Icons.view_in_ar_rounded,
+            title: '3D oda',
+            subtitle: 'Yürü, otur, yakınındakini daha yüksek duy',
+            selected: _kind == 'world',
+            onTap: () => setState(() => _kind = 'world'),
+          ),
+          if (_kind == 'world') ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final map in _worlds)
+                  ChoiceChip(
+                    label: Text(map.$2),
+                    selected: _world == map.$1,
+                    onSelected: (_) => setState(() => _world = map.$1),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 18),
           GhostTextField(
             controller: _nameCtrl,
             label: 'Kanal Adı',
-            hint: _channelType == 'text' ? 'yeni-kanal' : 'Sohbet Odası',
-            prefixIcon: _channelType == 'text'
+            hint: _kind == 'text'
+                ? 'yeni-kanal'
+                : (_kind == 'world' ? 'İskele' : 'Sohbet Odası'),
+            prefixIcon: _kind == 'text'
                 ? Icons.tag_rounded
-                : Icons.volume_up_rounded,
+                : (_kind == 'world'
+                    ? Icons.view_in_ar_rounded
+                    : Icons.volume_up_rounded),
             autofocus: true,
             textInputAction: TextInputAction.done,
             onChanged: (_) => setState(() {}),
@@ -379,14 +451,241 @@ class _QuickMeetingDialogState extends State<QuickMeetingDialog> {
 
 // ─────────────────────────── SUNUCU AYARLARI ───────────────────────────
 
-class ServerSettingsDialog extends StatelessWidget {
+class ServerSettingsDialog extends StatefulWidget {
   final GhostServer server;
   const ServerSettingsDialog({super.key, required this.server});
 
   @override
+  State<ServerSettingsDialog> createState() => _ServerSettingsDialogState();
+}
+
+class _ServerSettingsDialogState extends State<ServerSettingsDialog> {
+  bool _uploading = false;
+
+  GhostServer get _server {
+    for (final s in AppDataService.instance.getServers()) {
+      if (s.id == widget.server.id) return s;
+    }
+    return widget.server;
+  }
+
+  bool get _isOwner =>
+      _server.ownerId == AppDataService.instance.currentUser.uid;
+
+  Future<void> _pickServerImage({required bool banner}) async {
+    if (!_isOwner) {
+      showGhostToast(context, 'Yalnızca sunucu sahibi görsel ekleyebilir.',
+          type: GhostToastType.warning);
+      return;
+    }
+    try {
+      final file = await MediaService.pickImage();
+      if (file == null) return;
+      final problem = await FileSecurity.validateImageUpload(file);
+      if (problem != null) {
+        if (!mounted) return;
+        showGhostToast(context, problem, type: GhostToastType.error);
+        return;
+      }
+      final fileSize = await file.length();
+      final limit = banner ? 5 * 1024 * 1024 : 2 * 1024 * 1024;
+      if (fileSize > limit) {
+        if (!mounted) return;
+        showGhostToast(
+          context,
+          banner
+              ? 'Banner en fazla 5 MB olabilir.'
+              : 'Logo en fazla 2 MB olabilir.',
+          type: GhostToastType.error,
+        );
+        return;
+      }
+
+      setState(() => _uploading = true);
+      final url = banner
+          ? await FirestoreService.uploadServerBanner(_server.id, file)
+          : await FirestoreService.uploadServerLogo(_server.id, file);
+      final stored = (url != null && url.isNotEmpty) ? url : file.path;
+      if (banner) {
+        AppDataService.instance.updateServerBanner(_server.id, stored);
+      } else {
+        AppDataService.instance.updateServerLogo(_server.id, stored);
+      }
+      if (!mounted) return;
+      showGhostToast(
+        context,
+        url != null
+            ? (banner ? 'Banner yüklendi.' : 'Logo yüklendi.')
+            : 'Buluta gidemedi, görsel bu cihazda kaydedildi.',
+        type: GhostToastType.success,
+      );
+    } catch (e) {
+      debugPrint('Server image error: $e');
+      if (!mounted) return;
+      showGhostToast(context, 'Görsel eklenemedi.', type: GhostToastType.error);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _createRole() async {
+    final nameCtrl = TextEditingController();
+    var channels = false;
+    var members = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Yeni rol'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                maxLength: ServerAdminPolicy.maxNameLength,
+                decoration: const InputDecoration(labelText: 'Rol adı'),
+              ),
+              CheckboxListTile(
+                value: channels,
+                onChanged: (v) => setLocal(() => channels = v ?? false),
+                title: const Text('Kanalları yönet'),
+                contentPadding: EdgeInsets.zero,
+              ),
+              CheckboxListTile(
+                value: members,
+                onChanged: (v) => setLocal(() => members = v ?? false),
+                title: const Text('Üyeleri yönet'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Vazgeç')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Oluştur')),
+          ],
+        ),
+      ),
+    );
+    final name = nameCtrl.text;
+    nameCtrl.dispose();
+    if (ok != true || !mounted) return;
+    final err = AppDataService.instance.createRole(
+      _server.id,
+      name: name,
+      canManageChannels: channels,
+      canManageMembers: members,
+      canManageRoles: false,
+    );
+    if (!mounted) return;
+    showGhostToast(
+      context,
+      err ?? 'Rol oluşturuldu.',
+      type: err == null ? GhostToastType.success : GhostToastType.error,
+    );
+  }
+
+  Future<void> _createBot() async {
+    final nameCtrl = TextEditingController();
+    var canRead = true;
+    var canSend = false;
+    var canChannels = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('Bot oluştur'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                maxLength: ServerAdminPolicy.maxNameLength,
+                decoration: const InputDecoration(labelText: 'Bot adı'),
+              ),
+              CheckboxListTile(
+                value: canRead,
+                onChanged: (v) => setLocal(() => canRead = v ?? false),
+                title: const Text('Mesajları okuyabilir'),
+                contentPadding: EdgeInsets.zero,
+              ),
+              CheckboxListTile(
+                value: canSend,
+                onChanged: (v) => setLocal(() => canSend = v ?? false),
+                title: const Text('Mesaj gönderebilir'),
+                contentPadding: EdgeInsets.zero,
+              ),
+              CheckboxListTile(
+                value: canChannels,
+                onChanged: (v) => setLocal(() => canChannels = v ?? false),
+                title: const Text('Kanalları yönetebilir'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Vazgeç')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Oluştur')),
+          ],
+        ),
+      ),
+    );
+    final name = nameCtrl.text;
+    nameCtrl.dispose();
+    if (ok != true || !mounted) return;
+    final created = AppDataService.instance.createServerBot(
+      _server.id,
+      name: name,
+      canRead: canRead,
+      canSend: canSend,
+      canManageChannels: canChannels,
+    );
+    if (!mounted) return;
+    if (created == null) {
+      showGhostToast(context, 'Bot oluşturulamadı. Adı kontrol et veya sınıra bak.',
+          type: GhostToastType.error);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${created.bot.name} anahtarı'),
+        content: SelectableText(created.token),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: created.token));
+              Navigator.pop(ctx);
+            },
+            child: const Text('Kopyala ve kapat'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final channels = AppDataService.instance.getChannels(server.id);
-    final members = AppDataService.instance.getMembers(server.id);
+    return AnimatedBuilder(
+      animation: AppDataService.instance,
+      builder: (context, _) => _buildDialog(context),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context) {
+    final data = AppDataService.instance;
+    final server = _server;
+    final channels = data.getChannels(server.id);
+    final members = data.getMembers(server.id);
+    final roles = data.getRoles(server.id);
+    final bots = data.getBots(server.id);
     return _GhostDialogShell(
       header: Row(
         children: [
@@ -424,7 +723,121 @@ class ServerSettingsDialog extends StatelessWidget {
           _InfoRow(label: 'Kategori', value: server.category),
           _InfoRow(label: 'Kanallar', value: '${channels.length}'),
           _InfoRow(label: 'Üyeler', value: '${members.length}'),
-          const SizedBox(height: 14),
+          const SizedBox(height: 18),
+
+          // Banner Upload Section
+          Text('BANNER GÖRSEL',
+              style: TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6)),
+          const SizedBox(height: 8),
+          Container(
+            height: 100,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceAlt,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.border),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: server.bannerUrl != null
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ServerBanner(
+                          url: server.bannerUrl, height: 100, fade: false),
+                      Positioned(
+                        right: 8,
+                        top: 8,
+                        child: GhostButton.secondary(
+                          label: 'Değiştir',
+                          icon: Icons.edit_rounded,
+                          compact: true,
+                          onPressed: _uploading
+                              ? null
+                              : () => _pickServerImage(banner: true),
+                        ),
+                      ),
+                    ],
+                  )
+                : Center(
+                    child: GhostButton.secondary(
+                      label: 'Dosyadan banner',
+                      icon: Icons.add_photo_alternate_rounded,
+                      compact: true,
+                      onPressed: _uploading
+                          ? null
+                          : () => _pickServerImage(banner: true),
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 6),
+          Text('Yatay görsel önerilir (örn: 1200x300), max 5MB',
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11.5)),
+          const SizedBox(height: 16),
+
+          // Logo Upload Section
+          Text('SUNUCU LOGOSU',
+              style: TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Container(
+                width: 80,
+                height: 80,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: AppColors.border),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: server.logoUrl != null
+                    ? Image(
+                        image: ghostImageProvider(server.logoUrl)!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Icon(
+                          Icons.image_outlined,
+                          color: AppColors.textMuted,
+                          size: 28,
+                        ),
+                      )
+                    : Icon(
+                        Icons.image_outlined,
+                        color: AppColors.textMuted,
+                        size: 28,
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GhostButton.secondary(
+                      label: server.logoUrl != null
+                          ? 'Logoyu değiştir'
+                          : 'Dosyadan logo',
+                      icon: Icons.upload_rounded,
+                      compact: true,
+                      onPressed: _uploading
+                          ? null
+                          : () => _pickServerImage(banner: false),
+                    ),
+                    const SizedBox(height: 6),
+                    Text('Kare görsel önerilir (örn: 128x128), max 2MB',
+                        style: TextStyle(
+                            color: AppColors.textMuted, fontSize: 11.5)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+
           Padding(
             padding: const EdgeInsets.only(left: 2, bottom: 6),
             child: Text('Toplantı Kodu',
@@ -434,6 +847,185 @@ class ServerSettingsDialog extends StatelessWidget {
                     fontWeight: FontWeight.w600)),
           ),
           CodeBox(code: server.code),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text('ROLLER',
+                    style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6)),
+              ),
+              if (_isOwner)
+                GhostButton.secondary(
+                  label: 'Rol',
+                  icon: Icons.add_rounded,
+                  compact: true,
+                  onPressed: _createRole,
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (roles.isEmpty)
+            Text('Henüz rol yok.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+          else
+            for (final role in roles)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  '${role.name} · ${[
+                    if (role.canManageChannels) 'kanallar',
+                    if (role.canManageMembers) 'üyeler',
+                  ].join(', ')}',
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5),
+                ),
+              ),
+          if (_isOwner && members.length > 1) ...[
+            const SizedBox(height: 8),
+            Text('Yetki ver',
+                style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
+            for (final member in members)
+              if (member.userId != data.currentUser.uid && roles.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          data.findUserByUid(member.userId)?.fullName ??
+                              member.nickname,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: AppColors.textPrimary, fontSize: 13.5),
+                        ),
+                      ),
+                      DropdownButton<String>(
+                        value: member.roleIds
+                            .where((id) => roles.any((r) => r.id == id))
+                            .cast<String?>()
+                            .lastWhere((_) => true, orElse: () => null),
+                        hint: const Text('Rol'),
+                        items: [
+                          for (final role in roles)
+                            DropdownMenuItem(
+                              value: role.id,
+                              child: Text(role.name),
+                            ),
+                        ],
+                        onChanged: (roleId) {
+                          if (roleId == null) return;
+                          final err = data.setMemberRole(
+                            server.id,
+                            member.userId,
+                            roleId,
+                            grant: true,
+                          );
+                          if (err != null && context.mounted) {
+                            showGhostToast(context, err,
+                                type: GhostToastType.error);
+                          } else {
+                            final fresh = data.getRoles(server.id);
+                            final mods = data
+                                .getMembers(server.id)
+                                .where((person) => fresh.any((r) =>
+                                    person.roleIds.contains(r.id) &&
+                                    r.canManageMembers))
+                                .map((person) => person.userId)
+                                .toList();
+                            CommunityDesk.instance.syncModerators(server.id, mods);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+          ],
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Text('BOTLAR',
+                    style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6)),
+              ),
+              if (_isOwner)
+                GhostButton.secondary(
+                  label: 'Bot',
+                  icon: Icons.smart_toy_outlined,
+                  compact: true,
+                  onPressed: _createBot,
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Anahtar bir kez gösterilir ve yalnızca özeti saklanır.',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+          ),
+          const SizedBox(height: 8),
+          if (bots.isEmpty)
+            Text('Henüz bot yok.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+          else
+            for (final bot in bots)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.smart_toy_outlined, color: AppColors.accent),
+                title: Text(bot.name,
+                    style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  [
+                    if (bot.canRead) 'okur',
+                    if (bot.canSend) 'yazar',
+                    if (bot.canManageChannels) 'kanallar',
+                  ].join(' · '),
+                  style: TextStyle(color: AppColors.textMuted, fontSize: 12),
+                ),
+                trailing: _isOwner
+                    ? IconButton(
+                        tooltip: 'Sil',
+                        icon: Icon(Icons.delete_outline_rounded,
+                            color: AppColors.textMuted),
+                        onPressed: () =>
+                            data.deleteServerBot(server.id, bot.id),
+                      )
+                    : null,
+              ),
+
+          if (_uploading) ...[
+            const SizedBox(height: 12),
+            Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('Yükleniyor...',
+                      style:
+                          TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
       actions: [
@@ -626,6 +1218,26 @@ class ServerPreviewSheet extends StatelessWidget {
                         .toList(),
                   ),
                 const SizedBox(height: 22),
+                StatefulBuilder(
+                  builder: (context, setLocal) {
+                    final following = AppDataService.instance
+                        .isFollowingServer(server.id);
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: GhostButton.secondary(
+                        label: following ? 'Takibi bırak' : 'Takip et',
+                        icon: following
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        expand: true,
+                        onPressed: () {
+                          AppDataService.instance.toggleFollowServer(server.id);
+                          setLocal(() {});
+                        },
+                      ),
+                    );
+                  },
+                ),
                 GhostButton(
                   label: isMember ? 'Sunucuya Gir' : 'Topluluğa Katıl',
                   icon:

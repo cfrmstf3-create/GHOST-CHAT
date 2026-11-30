@@ -22,12 +22,14 @@ class FirestoreRest {
   /// 429 Quota Exceeded koruması (circuit breaker)
   static DateTime? _quotaCooldownUntil;
   static bool get isQuotaBlocked =>
-      _quotaCooldownUntil != null && DateTime.now().isBefore(_quotaCooldownUntil!);
+      _quotaCooldownUntil != null &&
+      DateTime.now().isBefore(_quotaCooldownUntil!);
 
   static void _handleResponseCode(int code, String action) {
     if (code == 429) {
       _quotaCooldownUntil = DateTime.now().add(const Duration(seconds: 45));
-      debugPrint('FirestoreRest: 429 Kota aşıldı ($action). 45 saniye soğuma başlatıldı.');
+      debugPrint(
+          'FirestoreRest: 429 Kota aşıldı ($action). 45 saniye soğuma başlatıldı.');
     }
   }
 
@@ -48,6 +50,7 @@ class FirestoreRest {
     }
     if (v is String) return {'stringValue': v};
     if (v is List) {
+      if (v.isEmpty) return {'arrayValue': <String, dynamic>{}};
       return {
         'arrayValue': {'values': v.map(encodeValue).toList()}
       };
@@ -68,7 +71,9 @@ class FirestoreRest {
     if (v.containsKey('integerValue')) {
       return int.tryParse('${v['integerValue']}') ?? 0;
     }
-    if (v.containsKey('doubleValue')) return (v['doubleValue'] as num).toDouble();
+    if (v.containsKey('doubleValue')) {
+      return (v['doubleValue'] as num).toDouble();
+    }
     if (v.containsKey('booleanValue')) return v['booleanValue'] == true;
     if (v.containsKey('timestampValue')) {
       return DateTime.tryParse(v['timestampValue'] as String)?.toLocal();
@@ -76,7 +81,9 @@ class FirestoreRest {
     if (v.containsKey('nullValue')) return null;
     if (v.containsKey('arrayValue')) {
       final vals = (v['arrayValue']['values'] as List?) ?? const [];
-      return vals.map((e) => decodeValue(Map<String, dynamic>.from(e))).toList();
+      return vals
+          .map((e) => decodeValue(Map<String, dynamic>.from(e)))
+          .toList();
     }
     if (v.containsKey('mapValue')) {
       final f = (v['mapValue']['fields'] as Map?) ?? const {};
@@ -87,7 +94,8 @@ class FirestoreRest {
   }
 
   static Map<String, dynamic> decodeFields(Map<String, dynamic> fields) =>
-      fields.map((k, v) => MapEntry(k, decodeValue(Map<String, dynamic>.from(v))));
+      fields.map(
+          (k, v) => MapEntry(k, decodeValue(Map<String, dynamic>.from(v))));
 
   static Map<String, dynamic> _decodeDoc(Map<String, dynamic> doc) {
     final name = doc['name'] as String? ?? '';
@@ -99,12 +107,14 @@ class FirestoreRest {
 
   // ───────────────────────── CRUD ─────────────────────────
 
-  static Future<Map<String, dynamic>?> getDoc(String collection, String id) async {
+  static Future<Map<String, dynamic>?> getDoc(
+      String collection, String id) async {
     if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
       final res = await _client
-          .get(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
+          .get(Uri.parse('$_base/$collection/$id?key=$apiKey'),
+              headers: headers)
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'getDoc $collection/$id');
       if (res.statusCode != 200) return null;
@@ -116,8 +126,9 @@ class FirestoreRest {
   }
 
   /// Dokümanı yazar. [merge] true ise yalnızca verilen alanlar güncellenir.
-  static Future<bool> setDoc(String collection, String id,
-      Map<String, dynamic> data, {bool merge = false}) async {
+  static Future<bool> setDoc(
+      String collection, String id, Map<String, dynamic> data,
+      {bool merge = false}) async {
     if (isQuotaBlocked) return false;
     try {
       var url = '$_base/$collection/$id?key=$apiKey';
@@ -129,7 +140,8 @@ class FirestoreRest {
       final headers = await _headers();
       final res = await _client
           .patch(Uri.parse(url),
-              headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
+              headers: headers,
+              body: jsonEncode({'fields': encodeFields(data)}))
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'setDoc $collection/$id');
       if (res.statusCode != 200) {
@@ -143,13 +155,15 @@ class FirestoreRest {
   }
 
   /// Otomatik ID ile doküman ekler, yeni ID'yi döndürür.
-  static Future<String?> addDoc(String collection, Map<String, dynamic> data) async {
+  static Future<String?> addDoc(
+      String collection, Map<String, dynamic> data) async {
     if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
       final res = await _client
           .post(Uri.parse('$_base/$collection?key=$apiKey'),
-              headers: headers, body: jsonEncode({'fields': encodeFields(data)}))
+              headers: headers,
+              body: jsonEncode({'fields': encodeFields(data)}))
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'addDoc $collection');
       if (res.statusCode != 200) return null;
@@ -165,7 +179,8 @@ class FirestoreRest {
     try {
       final headers = await _headers();
       final res = await _client
-          .delete(Uri.parse('$_base/$collection/$id?key=$apiKey'), headers: headers)
+          .delete(Uri.parse('$_base/$collection/$id?key=$apiKey'),
+              headers: headers)
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'deleteDoc $collection/$id');
     } catch (e) {
@@ -267,7 +282,8 @@ class FirestoreRest {
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'query $collection');
       if (res.statusCode != 200) {
-        debugPrint('FirestoreRest.query $collection ${res.statusCode}: ${res.body}');
+        debugPrint(
+            'FirestoreRest.query $collection ${res.statusCode}: ${res.body}');
         return [];
       }
       final list = jsonDecode(res.body) as List;
@@ -286,11 +302,64 @@ class FirestoreRest {
       String collection, String field, List<String> values) async {
     final out = <Map<String, dynamic>>[];
     for (var i = 0; i < values.length; i += 30) {
-      final chunk = values.sublist(i, i + 30 > values.length ? values.length : i + 30);
+      final chunk =
+          values.sublist(i, i + 30 > values.length ? values.length : i + 30);
       out.addAll(await query(collection, where: [
         [field, 'in', chunk]
       ]));
     }
     return out;
+  }
+
+  /// Alt koleksiyon sorgusu. [parent] örnek: `group_threads/abc`.
+  static Future<List<Map<String, dynamic>>> queryUnder(
+    String parent,
+    String collection, {
+    int? limit,
+  }) async {
+    if (isQuotaBlocked) return [];
+    final sq = <String, dynamic>{
+      'from': [
+        {'collectionId': collection}
+      ],
+      if (limit != null) 'limit': limit,
+    };
+    try {
+      final headers = await _headers();
+      final res = await _client
+          .post(Uri.parse('$_base/$parent:runQuery?key=$apiKey'),
+              headers: headers, body: jsonEncode({'structuredQuery': sq}))
+          .timeout(_timeout);
+      if (res.statusCode != 200) return [];
+      final list = jsonDecode(res.body) as List;
+      return list
+          .where((e) => e is Map && e['document'] != null)
+          .map((e) => _decodeDoc(Map<String, dynamic>.from(e['document'])))
+          .toList();
+    } catch (e) {
+      debugPrint('FirestoreRest.queryUnder $parent/$collection: $e');
+      return [];
+    }
+  }
+
+  // ───────────────────────── Wrapper methods for compatibility ─────────────────────────
+
+  /// Wrapper for getDoc() - provides getDocument() alias for callers expecting this signature
+  static Future<Map<String, dynamic>?> getDocument(
+      String collection, String id) async {
+    return getDoc(collection, id);
+  }
+
+  /// Wrapper for setDoc() - provides setDocument() alias for callers expecting this signature
+  static Future<bool> setDocument(
+      String collection, String id, Map<String, dynamic> data,
+      {bool merge = false}) async {
+    return setDoc(collection, id, data, merge: merge);
+  }
+
+  /// Wrapper for setDoc() with merge - provides updateDocument() alias for callers expecting this signature
+  static Future<bool> updateDocument(
+      String collection, String id, Map<String, dynamic> data) async {
+    return setDoc(collection, id, data, merge: true);
   }
 }

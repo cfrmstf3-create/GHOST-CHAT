@@ -23,7 +23,12 @@
  *   sudo clamdscan --version (test installation)
  */
 
-const clamav = require('clamav.js');
+let clamav = null;
+try {
+  clamav = require('clamav.js');
+} catch {
+  clamav = null;
+}
 
 let scanner = null;
 let scannerAvailable = false;
@@ -34,13 +39,16 @@ let scannerAvailable = false;
  * Falls back gracefully if unavailable
  */
 function initScanner() {
+  if (!clamav) {
+    console.warn('⚠️  clamav.js module not installed - virus scanning disabled');
+    scannerAvailable = false;
+    return;
+  }
   try {
-    scanner = new clamav.createScanner({
-      host: process.env.CLAMAV_HOST || 'localhost',
-      port: process.env.CLAMAV_PORT || 3310,
-      timeout: 10000, // 10 second timeout
-    });
-    
+    scanner = clamav.createScanner(
+      Number(process.env.CLAMAV_PORT || 3310),
+      process.env.CLAMAV_HOST || 'localhost'
+    );
     scannerAvailable = true;
     console.log('✅ ClamAV scanner initialized');
   } catch (error) {
@@ -74,10 +82,10 @@ async function scanBuffer(fileBuffer, filename = 'unknown') {
 
   try {
     console.log(`🔍 Scanning file: ${filename} (${fileBuffer.length} bytes)`);
-    
+
     // Scan the buffer
     const result = await scanner.scanBuffer(fileBuffer);
-    
+
     if (result.isInfected) {
       console.error(`🚨 VIRUS DETECTED in ${filename}: ${result.viruses.join(', ')}`);
       return {
@@ -86,7 +94,7 @@ async function scanBuffer(fileBuffer, filename = 'unknown') {
         skipped: false,
       };
     }
-    
+
     console.log(`✅ File clean: ${filename}`);
     return {
       isClean: true,
@@ -95,7 +103,7 @@ async function scanBuffer(fileBuffer, filename = 'unknown') {
     };
   } catch (error) {
     console.error(`❌ Virus scan error for ${filename}:`, error.message);
-    
+
     // On scan error, be cautious: reject the file
     // (Alternative: allow upload with warning, but this is less secure)
     return {

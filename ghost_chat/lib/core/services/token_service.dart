@@ -3,7 +3,6 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:jwt_decoder/jwt_decoder.dart';
 import 'firestore_rest.dart';
 
 /// Token service for managing short-lived access tokens and refresh token rotation.
@@ -16,7 +15,7 @@ class TokenService {
   TokenService._();
 
   final _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    aOptions: AndroidOptions(),
   );
 
   static const String _accessTokenKey = 'ghost_access_token';
@@ -25,7 +24,6 @@ class TokenService {
   static const String _uidKey = 'auth_uid';
   static const String _sessionIdKey = 'auth_session_id';
   static const Duration _accessTokenDuration = Duration(minutes: 30);
-  static const Duration _refreshTokenDuration = Duration(days: 30);
 
   /// Generates a JWT access token with given uid and expiry duration
   String generateAccessToken(String uid, {Duration? expiry}) {
@@ -42,7 +40,8 @@ class TokenService {
     };
 
     // Base64 encode (simplified JWT - should be signed in production)
-    final header = base64Url.encode(utf8.encode(jsonEncode({'typ': 'JWT', 'alg': 'HS256'})));
+    final header = base64Url
+        .encode(utf8.encode(jsonEncode({'typ': 'JWT', 'alg': 'HS256'})));
     final body = base64Url.encode(utf8.encode(jsonEncode(payload)));
     final signature = _generateSignature('$header.$body');
 
@@ -57,8 +56,13 @@ class TokenService {
   }
 
   /// Stores access token, refresh token, and uid securely
-  Future<void> storeTokens(String accessToken, String refreshToken, {String? uid}) async {
+  Future<void> storeTokens(String accessToken, String refreshToken,
+      {String? uid}) async {
     try {
+      if (accessToken.isEmpty || refreshToken.isEmpty) {
+        debugPrint('❌ Cannot store empty tokens');
+        return;
+      }
       final futures = [
         _storage.write(key: _accessTokenKey, value: accessToken),
         _storage.write(key: _refreshTokenKey, value: refreshToken),
@@ -67,21 +71,29 @@ class TokenService {
           value: DateTime.now().add(_accessTokenDuration).toIso8601String(),
         ),
       ];
-      if (uid != null) {
+      if (uid != null && uid.isNotEmpty) {
         futures.add(_storage.write(key: _uidKey, value: uid));
       }
       await Future.wait(futures);
+      debugPrint('✅ Tokens stored successfully');
     } catch (e) {
-      debugPrint('Error storing tokens: $e');
+      debugPrint('❌ Error storing tokens: $e');
+      rethrow;
     }
   }
 
   /// Saves the authenticated user UID for later token refresh
   Future<void> saveUid(String uid) async {
     try {
+      if (uid.isEmpty) {
+        debugPrint('❌ Cannot save empty UID');
+        return;
+      }
       await _storage.write(key: _uidKey, value: uid);
+      debugPrint('✅ UID saved successfully');
     } catch (e) {
-      debugPrint('Error saving uid: $e');
+      debugPrint('❌ Error saving uid: $e');
+      rethrow;
     }
   }
 
@@ -118,26 +130,31 @@ class TokenService {
   Future<String?> getAccessToken() async {
     try {
       final token = await _storage.read(key: _accessTokenKey);
-      if (token == null) return null;
+      if (token == null || token.isEmpty) return null;
 
-      // Check if expired
+      // Check if expired with improved validation
       final expiryStr = await _storage.read(key: _accessTokenExpiryKey);
-      if (expiryStr != null) {
+      if (expiryStr != null && expiryStr.isNotEmpty) {
         final expiry = DateTime.tryParse(expiryStr);
-        if (expiry != null && DateTime.now().isBefore(expiry)) {
-          return token;
+        if (expiry != null) {
+          final now = DateTime.now();
+          // Add 30 second buffer to prevent edge cases
+          if (now.isBefore(expiry.subtract(const Duration(seconds: 30)))) {
+            return token;
+          }
         }
       }
 
-      // Try to refresh token
+      // Try to refresh token if expired or no expiry found
       final refreshToken = await _storage.read(key: _refreshTokenKey);
-      if (refreshToken != null) {
+      if (refreshToken != null && refreshToken.isNotEmpty) {
         return await refreshAccessToken(refreshToken);
       }
 
+      debugPrint('⚠️ No valid tokens found');
       return null;
     } catch (e) {
-      debugPrint('Error getting access token: $e');
+      debugPrint('❌ Error getting access token: $e');
       return null;
     }
   }
@@ -156,20 +173,34 @@ class TokenService {
       final uid = await getStoredUid();
       if (uid == null || uid.isEmpty) return null;
 
-      // Check if the session still exists in Firestore (remote revocation guard)
+      // Check if the session still exists and is not revoked (remote revocation guard)
       final sessionId = await getStoredSessionId();
       if (sessionId != null && sessionId.isNotEmpty) {
-        final sessionDoc = await FirestoreRest.getDoc('users/$uid/sessions', sessionId);
+        final sessionDoc =
+            await FirestoreRest.getDoc('users/$uid/sessions', sessionId);
+
         if (sessionDoc == null) {
-          // Session was revoked remotely — clear all local state
+          // Session was deleted remotely — clear all local state
+          debugPrint('❌ Session not found - may have been deleted');
           await clearTokens();
           return null;
         }
-        // Optionally verify the refresh token hash matches the session document
+
+        // Check if session was revoked
+        if (sessionDoc['revokedAt'] != null) {
+          debugPrint(
+              '❌ Session revoked remotely at ${sessionDoc['revokedAt']}');
+          await clearTokens();
+          return null;
+        }
+
+        // Verify the refresh token hash matches the session document
         final storedHash = sessionDoc['refreshTokenHash'] as String?;
         if (storedHash != null && storedHash.isNotEmpty) {
           final currentHash = hashRefreshToken(refreshToken);
           if (storedHash != currentHash) {
+            debugPrint(
+                '❌ Refresh token hash mismatch - token may be compromised');
             await clearTokens();
             return null;
           }

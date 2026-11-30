@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/widgets/ghost_user_quick_sheet.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'profile_view.dart' show ProfileAvatar;
 
@@ -18,6 +19,16 @@ class _SearchViewState extends State<SearchView> {
   final _searchController = TextEditingController();
   List<GhostUserModel> _matchedUsers = [];
   bool _searchingUsers = false;
+  int _scope = 0;
+  final List<String> _recent = [];
+
+  static const List<String> _scopes = [
+    'Hepsi',
+    'Kişiler',
+    'Gönderiler',
+    'Sunucular',
+    'Sohbetler',
+  ];
 
   final List<String> _trendingTags = [
     '#genel',
@@ -40,6 +51,10 @@ class _SearchViewState extends State<SearchView> {
     if (trimmed.isEmpty) {
       setState(() => _matchedUsers = []);
       return;
+    }
+    if (!_recent.contains(trimmed) && trimmed.length >= 2) {
+      _recent.insert(0, trimmed);
+      if (_recent.length > 6) _recent.removeLast();
     }
     setState(() => _searchingUsers = true);
     try {
@@ -69,11 +84,38 @@ class _SearchViewState extends State<SearchView> {
         final query = _searchController.text.trim().toLowerCase();
 
         final filteredPosts = data.posts.where((p) {
-          if (query.isEmpty) return true;
+          if (query.isEmpty) return false;
           return p.content.toLowerCase().contains(query) ||
               (p.tag?.toLowerCase().contains(query) ?? false) ||
               p.authorUsername.toLowerCase().contains(query);
-        }).toList();
+        }).take(30).toList();
+
+        final matchedServers = query.isEmpty
+            ? const <GhostServer>[]
+            : data.getServers().where((s) {
+                return s.name.toLowerCase().contains(query) ||
+                    s.description.toLowerCase().contains(query) ||
+                    s.code.toLowerCase().contains(query) ||
+                    s.tags.any((t) => t.toLowerCase().contains(query));
+              }).take(12).toList();
+
+        final matchedChats = <_ChatHit>[];
+        if (query.length >= 2) {
+          data.chatMessages.forEach((peer, messages) {
+            for (final m in messages) {
+              final text = m.text.trim();
+              if (text.length < 2 ||
+                  (text.length > 240 && !text.contains(' '))) {
+                continue;
+              }
+              if (!text.toLowerCase().contains(query)) continue;
+              matchedChats.add(_ChatHit(peerUid: peer, text: text));
+              if (matchedChats.length >= 20) return;
+            }
+          });
+        }
+
+        bool show(int scope) => _scope == 0 || _scope == scope;
 
         final displayUsers = query.isNotEmpty
             ? _matchedUsers
@@ -121,6 +163,24 @@ class _SearchViewState extends State<SearchView> {
                         ],
                       ),
                     ),
+                    SizedBox(
+                      height: 40,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                        children: [
+                          for (var i = 0; i < _scopes.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            _TagChip(
+                              label: _scopes[i],
+                              active: _scope == i,
+                              onTap: () => setState(() => _scope = i),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Divider(height: 1, color: AppColors.border),
                     Expanded(
                       child: CustomScrollView(
@@ -153,8 +213,37 @@ class _SearchViewState extends State<SearchView> {
                             ),
                           ),
 
+                          if (query.isEmpty && _recent.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.lg),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const GhostSectionHeader(title: 'Son aramalar'),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        for (final item in _recent)
+                                          _TagChip(
+                                            label: item,
+                                            active: false,
+                                            onTap: () {
+                                              _searchController.text = item;
+                                              _onSearchChanged(item);
+                                            },
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
                           // Kullanıcılar
-                          if (!(displayUsers.isEmpty && query.isEmpty))
+                          if (show(1) && !(displayUsers.isEmpty && query.isEmpty))
                             SliverPadding(
                               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                               sliver: SliverToBoxAdapter(
@@ -216,34 +305,119 @@ class _SearchViewState extends State<SearchView> {
                               ),
                             ),
 
+                          if (show(3) && query.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.lg),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    GhostSectionHeader(
+                                      title: 'Sunucular (${matchedServers.length})',
+                                      padding: const EdgeInsets.fromLTRB(
+                                          4, AppSpacing.xl, 4, AppSpacing.sm),
+                                    ),
+                                    if (matchedServers.isEmpty)
+                                      const GhostCard(
+                                        child: Text('Eşleşen sunucu yok.'),
+                                      )
+                                    else
+                                      GhostCard(
+                                        padding: const EdgeInsets.all(AppSpacing.xs),
+                                        child: Column(
+                                          children: [
+                                            for (final s in matchedServers)
+                                              ListTile(
+                                                leading: Text(
+                                                  s.iconEmoji.isEmpty
+                                                      ? '#'
+                                                      : s.iconEmoji,
+                                                  style: const TextStyle(fontSize: 20),
+                                                ),
+                                                title: Text(s.name),
+                                                subtitle: Text(
+                                                  '${s.category} · ${s.memberCount} üye',
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                          if (show(4) && query.isNotEmpty)
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.lg),
+                              sliver: SliverToBoxAdapter(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    GhostSectionHeader(
+                                      title: 'Sohbetler (${matchedChats.length})',
+                                      padding: const EdgeInsets.fromLTRB(
+                                          4, AppSpacing.xl, 4, AppSpacing.sm),
+                                    ),
+                                    if (matchedChats.isEmpty)
+                                      const GhostCard(
+                                        child: Text('Eşleşen mesaj yok.'),
+                                      )
+                                    else
+                                      GhostCard(
+                                        padding: const EdgeInsets.all(AppSpacing.xs),
+                                        child: Column(
+                                          children: [
+                                            for (final hit in matchedChats)
+                                              ListTile(
+                                                leading: const Icon(Icons.chat_bubble_outline_rounded),
+                                                title: Text(
+                                                  data.findUserByUid(hit.peerUid)
+                                                          ?.fullName ??
+                                                      'Sohbet',
+                                                ),
+                                                subtitle: Text(
+                                                  hit.text,
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                                onTap: widget.onOpenChat,
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
                           // Gönderiler
+                          if (show(2) && query.isNotEmpty)
                           SliverPadding(
                             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                             sliver: SliverToBoxAdapter(
                               child: GhostSectionHeader(
-                                title: query.isEmpty
-                                    ? 'Tüm gönderiler'
-                                    : 'Gönderi sonuçları (${filteredPosts.length})',
+                                title: 'Gönderi sonuçları (${filteredPosts.length})',
                                 padding: const EdgeInsets.fromLTRB(4, AppSpacing.xl, 4, AppSpacing.sm),
                               ),
                             ),
                           ),
-                          if (filteredPosts.isEmpty)
+                          if (show(2) && query.isNotEmpty && filteredPosts.isEmpty)
                             SliverPadding(
                               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                               sliver: SliverToBoxAdapter(
                                 child: GhostCard(
                                   child: GhostEmptyState(
                                     icon: Icons.search_off_rounded,
-                                    title: query.isEmpty ? 'Henüz gönderi yok' : 'Sonuç bulunamadı',
-                                    message: query.isEmpty
-                                        ? 'Toplulukta paylaşılan gönderiler burada listelenecek.'
-                                        : 'Farklı bir kelime veya etiketle tekrar dene.',
+                                    title: 'Sonuç bulunamadı',
+                                    message: 'Farklı bir kelime veya etiketle tekrar dene.',
                                   ),
                                 ),
                               ),
-                            )
-                          else
+                            ),
+                          if (show(2) && filteredPosts.isNotEmpty)
                             SliverPadding(
                               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                               sliver: SliverList(
@@ -304,7 +478,8 @@ class _SearchViewState extends State<SearchView> {
             imageUrl: u.profileImageUrl,
             name: u.fullName,
             size: 40,
-            isOnline: u.isOnline ? true : null,
+            isOnline: u.isRecentlyActive ? true : null,
+            onTap: () => GhostUserQuickSheet.show(context, u),
           ),
           const SizedBox(width: AppSpacing.md),
           Expanded(
@@ -446,4 +621,10 @@ class _TagChip extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ChatHit {
+  final String peerUid;
+  final String text;
+  const _ChatHit({required this.peerUid, required this.text});
 }

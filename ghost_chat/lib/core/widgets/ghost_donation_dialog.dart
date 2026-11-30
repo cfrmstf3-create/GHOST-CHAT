@@ -99,9 +99,7 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
       animation: AppDataService.instance,
       builder: (context, _) {
         final data = AppDataService.instance;
-        final username = data.currentUser.username;
         final isSupporter = data.currentUser.badge.contains('SUPPORTER');
-        final description = '@$username - Ghost Destek';
 
         return GhostCard(
           padding: const EdgeInsets.all(AppSpacing.xl),

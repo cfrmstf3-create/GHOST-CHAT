@@ -39,14 +39,15 @@ class GhostMediaGalleryDialog extends StatefulWidget {
   }
 
   @override
-  State<GhostMediaGalleryDialog> createState() => _GhostMediaGalleryDialogState();
+  State<GhostMediaGalleryDialog> createState() =>
+      _GhostMediaGalleryDialogState();
 }
 
 class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
-  final TransformationController _transformController = TransformationController();
+  final TransformationController _transformController =
+      TransformationController();
   bool _zoomed = false;
   bool _checkingWatermark = false;
-  WatermarkInfo? _watermarkInfo;
 
   @override
   void initState() {
@@ -72,19 +73,18 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
 
   Future<void> _checkWatermark() async {
     if (_checkingWatermark) return;
-    
+
     setState(() {
       _checkingWatermark = true;
-      _watermarkInfo = null;
     });
 
     try {
       File? fileToCheck;
-      
+
       // Yerel dosya varsa onu kullan
       if (widget.localFile != null && widget.localFile!.existsSync()) {
         fileToCheck = widget.localFile;
-      } 
+      }
       // URL varsa indir
       else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
         final response = await http.get(Uri.parse(widget.imageUrl!));
@@ -97,10 +97,10 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
       }
 
       if (fileToCheck != null && mounted) {
-        final info = await WatermarkService.instance.extractWatermark(fileToCheck);
+        final info =
+            await WatermarkService.instance.extractWatermark(fileToCheck);
         if (mounted) {
           setState(() {
-            _watermarkInfo = info;
             _checkingWatermark = false;
           });
           _showWatermarkDialog(info);
@@ -126,7 +126,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
         backgroundColor: AppColors.surface,
         title: Text(
           'Filigran Bilgisi',
-          style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
+          style: TextStyle(
+              color: AppColors.textPrimary, fontWeight: FontWeight.w600),
         ),
         content: info != null && info.isValid
             ? Column(
@@ -135,7 +136,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
                 children: [
                   Text(
                     'Bu görselde gömülü filigran tespit edildi:',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                    style:
+                        TextStyle(color: AppColors.textSecondary, fontSize: 13),
                   ),
                   const SizedBox(height: 16),
                   _InfoRow(label: 'Kullanıcı ID', value: info.userId),
@@ -163,7 +165,7 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
   String _formatTimestamp(DateTime timestamp) {
     final now = DateTime.now();
     final diff = now.difference(timestamp);
-    
+
     if (diff.inDays > 0) {
       return '${timestamp.day}/${timestamp.month}/${timestamp.year} ${timestamp.hour}:${timestamp.minute.toString().padLeft(2, '0')}';
     } else if (diff.inHours > 0) {
@@ -179,7 +181,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () => Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
       },
       child: Focus(
         autofocus: true,
@@ -211,7 +214,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
                           onTap: () {},
                           onDoubleTap: _zoomed
                               ? _resetZoom
-                              : () => _transformController.value = Matrix4.identity()..scale(2.0),
+                              : () => _transformController.value =
+                                  Matrix4.identity()..scale(2.0),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: _buildImage(),
@@ -288,6 +292,10 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
       return CachedNetworkImage(
         imageUrl: widget.imageUrl!,
         fit: BoxFit.contain,
+        maxHeightDiskCache: 2048,
+        maxWidthDiskCache: 2048,
+        memCacheHeight: 1024,
+        memCacheWidth: 1024,
         placeholder: (context, url) => SizedBox(
           width: 48,
           height: 48,
@@ -302,7 +310,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
         ),
       );
     }
-    return const _ImageMessage(icon: Icons.image_not_supported_outlined, text: 'Görsel bulunamadı');
+    return const _ImageMessage(
+        icon: Icons.image_not_supported_outlined, text: 'Görsel bulunamadı');
   }
 }
 
@@ -311,7 +320,8 @@ class _ControlButton extends StatelessWidget {
   final String tooltip;
   final VoidCallback onPressed;
 
-  const _ControlButton({required this.icon, required this.tooltip, required this.onPressed});
+  const _ControlButton(
+      {required this.icon, required this.tooltip, required this.onPressed});
 
   @override
   Widget build(BuildContext context) {
@@ -355,9 +365,9 @@ class _ImageMessage extends StatelessWidget {
 class _InfoRow extends StatelessWidget {
   final String label;
   final String value;
-  
+
   const _InfoRow({required this.label, required this.value});
-  
+
   @override
   Widget build(BuildContext context) {
     return Row(

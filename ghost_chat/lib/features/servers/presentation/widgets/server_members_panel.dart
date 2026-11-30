@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/voice_mesh_service.dart';
+import 'community_hub.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'server_common.dart';
 
@@ -36,25 +38,33 @@ class ServerMembersPanel extends StatelessWidget {
                 ),
               ),
             )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-              children: [
-                if (owners.isNotEmpty) ...[
-                  GhostSectionHeader(
+          : Builder(
+              builder: (context) {
+                final items = <Widget>[];
+                if (owners.isNotEmpty) {
+                  items.add(GhostSectionHeader(
                     title: 'Kurucu — ${owners.length}',
                     padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
-                  ),
-                  for (final m in owners) _MemberTile(member: m, isOwner: true),
-                ],
-                if (others.isNotEmpty) ...[
-                  GhostSectionHeader(
+                  ));
+                  for (final m in owners) {
+                    items.add(_MemberTile(member: m, isOwner: true));
+                  }
+                }
+                if (others.isNotEmpty) {
+                  items.add(GhostSectionHeader(
                     title: 'Üyeler — ${others.length}',
                     padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
-                  ),
-                  for (final m in others)
-                    _MemberTile(member: m, isOwner: false),
-                ],
-              ],
+                  ));
+                  for (final m in others) {
+                    items.add(_MemberTile(member: m, isOwner: false));
+                  }
+                }
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => items[index],
+                );
+              },
             ),
     );
   }
@@ -73,9 +83,23 @@ class _MemberTile extends StatelessWidget {
         : data.getMemberNickname(member.serverId, member.userId);
     final display = name.isNotEmpty ? name : 'Üye';
     final isMe = member.userId == data.currentUser.uid;
+    final memberUser = data.findUserByUid(member.userId);
+    final presenceLabel = isMe
+        ? (data.presence == 'busy'
+            ? ' · meşgul'
+            : (data.presence == 'invisible' ? ' · görünmez' : ''))
+        : (memberUser?.presence == 'busy' ? ' · meşgul' : '');
+    final isMemberOnline = isMe
+        ? (data.currentUser.isOnline && !data.stealthMode)
+        : (memberUser?.isRecentlyActive ?? false);
 
+    final status = isMe
+        ? data.currentUser.customStatus
+        : (memberUser?.customStatus ?? '');
     return HoverBuilder(
-      builder: (context, hovered) => Container(
+      builder: (context, hovered) => InkWell(
+        onTap: () => showMemberCard(context, member),
+        child: Container(
         margin: const EdgeInsets.symmetric(vertical: 1),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
@@ -88,22 +112,52 @@ class _MemberTile extends StatelessWidget {
               imageUrl: avatarUrlFor(member.userId),
               name: display,
               size: 32,
-              isOnline: isMe ? true : null,
+              isOnline: isMemberOnline ? true : null,
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                display,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color:
-                      isOwner ? AppColors.textPrimary : AppColors.textSecondary,
-                  fontSize: 13.5,
-                  fontWeight: isOwner ? FontWeight.w600 : FontWeight.w500,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$display$presenceLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isOwner
+                          ? AppColors.textPrimary
+                          : AppColors.textSecondary,
+                      fontSize: 13.5,
+                      fontWeight: isOwner ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                  if (status.isNotEmpty)
+                    Text(
+                      status,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                    ),
+                ],
               ),
             ),
+            if (!isMe &&
+                VoiceMeshService.instance.peers
+                    .any((p) => p.uid == member.userId))
+              IconButton(
+                tooltip: 'Yanına git',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  for (final peer in VoiceMeshService.instance.peers) {
+                    if (peer.uid == member.userId) {
+                      VoiceMeshService.instance.walkToward(peer);
+                      break;
+                    }
+                  }
+                },
+                icon: Icon(Icons.directions_walk_rounded,
+                    size: 18, color: AppColors.accent),
+              ),
             if (isOwner)
               const Tooltip(
                 message: 'Sunucu Sahibi',
@@ -112,6 +166,7 @@ class _MemberTile extends StatelessWidget {
               ),
           ],
         ),
+      ),
       ),
     );
   }

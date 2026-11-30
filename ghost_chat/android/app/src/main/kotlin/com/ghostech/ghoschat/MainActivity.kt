@@ -1,5 +1,8 @@
 package com.ghostech.ghoschat
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
 import android.os.Handler
@@ -14,6 +17,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ensureMessageChannel()
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
@@ -32,9 +36,45 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                     "isRunning" -> result.success(CallForegroundService.isRunning)
+                    "notify" -> {
+                        val title = call.argument<String>("title") ?: "GHOST CHAT"
+                        val body = call.argument<String>("body") ?: ""
+                        showMessageNotification(title, body)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun showMessageNotification(title: String, body: String) {
+        ensureMessageChannel()
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, "ghost_chat_messages")
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setAutoCancel(true)
+            .build()
+        manager.notify((System.currentTimeMillis() % Int.MAX_VALUE).toInt(), notification)
+    }
+
+    private fun ensureMessageChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            "ghost_chat_messages",
+            "Mesajlar",
+            NotificationManager.IMPORTANCE_HIGH
+        )
+        channel.description = "Yeni mesaj ve arama bildirimleri"
+        manager.createNotificationChannel(channel)
     }
 
     private fun startCallService(

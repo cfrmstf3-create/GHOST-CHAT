@@ -38,7 +38,8 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
   Future<void> _verifyTotp() async {
     final code = _totpController.text.trim();
     if (code.isEmpty || code.length != 6) {
-      showGhostToast(context, '6 haneli kodu girin', type: GhostToastType.warning);
+      showGhostToast(context, '6 haneli kodu girin',
+          type: GhostToastType.warning);
       return;
     }
 
@@ -59,6 +60,7 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
       }
 
       final valid = MfaService.instance.verifyTotpCode(secret, code);
+      if (!mounted) return;
       if (!valid) {
         _attempts++;
         final remaining = _maxAttempts - _attempts;
@@ -84,14 +86,16 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
   Future<void> _verifyBackupCode() async {
     final code = _backupCodeController.text.trim();
     if (code.isEmpty || code.length != 8) {
-      showGhostToast(context, '8 karakterli yedek kodu girin', type: GhostToastType.warning);
+      showGhostToast(context, '8 karakterli yedek kodu girin',
+          type: GhostToastType.warning);
       return;
     }
 
     setState(() => _verifying = true);
     try {
-      final hashedCodes = await MfaService.instance.getBackupCodes(widget.uid);
-      final valid = await MfaService.instance.verifyBackupCode(widget.uid, code, hashedCodes);
+      final valid =
+          await MfaService.instance.verifyBackupCode(widget.uid, code);
+      if (!mounted) return;
 
       if (!valid) {
         showGhostToast(
@@ -120,7 +124,9 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         elevation: 0,
-        leading: const GhostBackButton(),
+        leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.pop(context)),
         title: Text(
           'İki Faktörlü Doğrulama',
           style: TextStyle(color: AppColors.textPrimary),
@@ -143,7 +149,8 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
                       borderRadius: BorderRadius.circular(AppRadius.xl),
                     ),
                     alignment: Alignment.center,
-                    child: Icon(Icons.security_rounded, color: AppColors.accent, size: 40),
+                    child: Icon(Icons.security_rounded,
+                        color: AppColors.accent, size: 40),
                   ),
                   const SizedBox(height: AppSpacing.xl),
                   Text(
@@ -215,7 +222,9 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
                     label: _useBackupCode
                         ? 'TOTP kodu kullan'
                         : 'Yedek kod kullan',
-                    icon: _useBackupCode ? Icons.security_rounded : Icons.backup_rounded,
+                    icon: _useBackupCode
+                        ? Icons.security_rounded
+                        : Icons.backup_rounded,
                     expand: true,
                     onPressed: () {
                       setState(() {

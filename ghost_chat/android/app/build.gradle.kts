@@ -1,3 +1,6 @@
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -6,22 +9,25 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+// Load keystore properties
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(keystorePropertiesFile.inputStream())
+}
+
 android {
     namespace = "com.ghostech.ghoschat"
     compileSdk = 36
-    ndkVersion = "27.0.12077973"
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     defaultConfig {
-        applicationId = "com.GHOSTECH.GHOSCHAT"
+        applicationId = "com.ghostech.ghoschat"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -29,25 +35,35 @@ android {
         multiDexEnabled = true
     }
 
+    val rawStorePassword = keystoreProperties["storePassword"] as String? ?: ""
+    val rawStoreFile = keystoreProperties["storeFile"] as String?
+    val hasValidReleaseKeystore = rawStorePassword.isNotBlank() &&
+        rawStorePassword != "YOUR_STORE_PASSWORD" &&
+        rawStoreFile != null &&
+        file(rawStoreFile).exists()
+
     signingConfigs {
         create("release") {
-            keyAlias = "upload"
-            keyPassword = "GhostChatReleaseKey2026!"
-            storeFile = file("upload-keystore.jks")
-            storePassword = "GhostChatReleaseKey2026!"
+            keyAlias = keystoreProperties["keyAlias"] as String? ?: "upload"
+            keyPassword = keystoreProperties["keyPassword"] as String? ?: ""
+            storeFile = rawStoreFile?.let { file(it) }
+            storePassword = rawStorePassword
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasValidReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             
             ndk {
                 debugSymbolLevel = "FULL"
-                abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
             }
         }
     }
@@ -58,6 +74,12 @@ android {
             pickFirsts.add("lib/arm64-v8a/libc++_shared.so")
             pickFirsts.add("lib/x86_64/libc++_shared.so")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 

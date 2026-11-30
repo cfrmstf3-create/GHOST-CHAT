@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/community_desk.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import 'community_hub.dart';
 import 'server_common.dart';
 
 /// Sunucu başlığı, katlanabilir kanal kategorileri ve alt kullanıcı panelinden
@@ -51,6 +53,22 @@ class ChannelSidebar extends StatefulWidget {
 class _ChannelSidebarState extends State<ChannelSidebar> {
   final Set<String> _collapsed = {};
 
+  @override
+  void initState() {
+    super.initState();
+    CommunityDesk.instance.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    CommunityDesk.instance.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) setState(() {});
+  }
+
   void _toggle(String key) {
     setState(() {
       if (!_collapsed.remove(key)) _collapsed.add(key);
@@ -59,11 +77,6 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
 
   @override
   Widget build(BuildContext context) {
-    final textChannels =
-        widget.channels.where((c) => c.type == 'text').toList();
-    final voiceChannels =
-        widget.channels.where((c) => c.type == 'voice').toList();
-
     return Container(
       width: widget.width,
       decoration: BoxDecoration(
@@ -80,35 +93,90 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
             onLeave: widget.onLeave,
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
-              children: [
-                _InviteRow(code: widget.server.code, onTap: widget.onCopyCode),
-                const SizedBox(height: 6),
-                _CategorySection(
-                  title: 'Metin Kanalları',
-                  collapsed: _collapsed.contains('text'),
-                  onToggle: () => _toggle('text'),
-                  onAdd: widget.onCreateChannel,
-                  channels: textChannels,
-                  selectedChannelId: widget.selectedChannelId,
-                  onSelect: widget.onSelectChannel,
-                  user: widget.user,
-                  isMuted: widget.isMuted,
-                ),
-                const SizedBox(height: 8),
-                _CategorySection(
-                  title: 'Ses Kanalları',
-                  collapsed: _collapsed.contains('voice'),
-                  onToggle: () => _toggle('voice'),
-                  onAdd: widget.onCreateChannel,
-                  channels: voiceChannels,
-                  selectedChannelId: widget.selectedChannelId,
-                  onSelect: widget.onSelectChannel,
-                  user: widget.user,
-                  isMuted: widget.isMuted,
-                ),
-              ],
+            child: Builder(
+              builder: (context) {
+                final data = AppDataService.instance;
+                final me = data.currentUser.uid;
+                final mine = data
+                    .getMembers(widget.server.id)
+                    .where((m) => m.userId == me);
+                final roleIds = mine.isEmpty ? const <String>[] : mine.first.roleIds;
+                final owner = widget.server.ownerId == me;
+                final visible = widget.channels.where((c) => CommunityDesk.instance.canView(
+                      serverId: widget.server.id,
+                      channelId: c.id,
+                      uid: me,
+                      roleIds: roleIds,
+                      isOwner: owner,
+                    )).toList();
+                final cats = CommunityDesk.instance.categories(widget.server.id);
+                final textChannels = visible.where((c) => c.type == 'text').toList();
+                final voiceChannels = visible.where((c) => c.type == 'voice').toList();
+
+                final items = <Widget>[
+                  _InviteRow(
+                      code: widget.server.code, onTap: widget.onCopyCode),
+                  const SizedBox(height: 6),
+                  if (cats.isEmpty) ...[
+                    _CategorySection(
+                      title: 'Metin Kanalları',
+                      collapsed: _collapsed.contains('text'),
+                      onToggle: () => _toggle('text'),
+                      onAdd: widget.onCreateChannel,
+                      channels: textChannels,
+                      selectedChannelId: widget.selectedChannelId,
+                      onSelect: widget.onSelectChannel,
+                      user: widget.user,
+                      isMuted: widget.isMuted,
+                    ),
+                    const SizedBox(height: 8),
+                    _CategorySection(
+                      title: 'Ses Kanalları',
+                      collapsed: _collapsed.contains('voice'),
+                      onToggle: () => _toggle('voice'),
+                      onAdd: widget.onCreateChannel,
+                      channels: voiceChannels,
+                      selectedChannelId: widget.selectedChannelId,
+                      onSelect: widget.onSelectChannel,
+                      user: widget.user,
+                      isMuted: widget.isMuted,
+                    ),
+                  ] else ...[
+                    for (final cat in cats)
+                      _CategorySection(
+                        title: cat.name,
+                        collapsed: _collapsed.contains(cat.id),
+                        onToggle: () => _toggle(cat.id),
+                        onAdd: widget.onCreateChannel,
+                        channels: visible.where((c) => CommunityDesk.instance.policy(widget.server.id, c.id).categoryId == cat.id).toList(),
+                        selectedChannelId: widget.selectedChannelId,
+                        onSelect: widget.onSelectChannel,
+                        user: widget.user,
+                        isMuted: widget.isMuted,
+                      ),
+                    _CategorySection(
+                      title: 'Diğer',
+                      collapsed: _collapsed.contains('rest'),
+                      onToggle: () => _toggle('rest'),
+                      onAdd: widget.onCreateChannel,
+                      channels: visible.where((c) {
+                        final id = CommunityDesk.instance.policy(widget.server.id, c.id).categoryId;
+                        return id.isEmpty || cats.every((cat) => cat.id != id);
+                      }).toList(),
+                      selectedChannelId: widget.selectedChannelId,
+                      onSelect: widget.onSelectChannel,
+                      user: widget.user,
+                      isMuted: widget.isMuted,
+                    ),
+                  ],
+                ];
+
+                return ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) => items[index],
+                );
+              },
             ),
           ),
           UserPanel(
@@ -180,6 +248,8 @@ class _ServerHeader extends StatelessWidget {
       onSelected: (val) {
         if (val == 'settings') {
           onOpenSettings();
+        } else if (val == 'community') {
+          showCommunityHub(context, server);
         } else if (val == 'copy_code') {
           onCopyCode();
         } else if (val == 'leave') {
@@ -189,12 +259,13 @@ class _ServerHeader extends StatelessWidget {
       itemBuilder: (ctx) => [
         _menuItem('copy_code', Icons.person_add_alt_1_rounded,
             'Davet Kodunu Kopyala'),
+        _menuItem('community', Icons.hub_rounded, 'Topluluk'),
         if (isOwner)
           _menuItem('settings', Icons.settings_rounded, 'Sunucu Ayarları'),
         if (!isOwner) ...[
           const PopupMenuDivider(),
           _menuItem('leave', Icons.logout_rounded, 'Sunucudan Ayrıl',
-              destructive: true),
+              variant: GhostButtonVariant.danger),
         ],
       ],
       child: hasBanner
@@ -230,8 +301,9 @@ class _ServerHeader extends StatelessWidget {
   }
 
   PopupMenuItem<String> _menuItem(String value, IconData icon, String label,
-      {bool destructive = false}) {
-    final color = destructive ? AppColors.errorColor : AppColors.textPrimary;
+      {bool destructive = false, GhostButtonVariant? variant}) {
+    final isDestructive = destructive || variant == GhostButtonVariant.danger;
+    final color = isDestructive ? AppColors.errorColor : AppColors.textPrimary;
     return PopupMenuItem<String>(
       value: value,
       height: 42,
@@ -451,8 +523,11 @@ class _ChannelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isVoice = channel.type == 'voice';
-    final unreadCount = AppDataService.instance.getUnreadCountForChannel(channel.id);
-    
+    final isWorld = channel.isWorld;
+    final kind = CommunityDesk.instance.kindOf(channel.serverId, channel.id);
+    final unreadCount =
+        AppDataService.instance.getUnreadCountForChannel(channel.id);
+
     return HoverBuilder(
       builder: (context, hovered) {
         final fg = selected
@@ -476,7 +551,17 @@ class _ChannelTile extends StatelessWidget {
                 child: Row(
                   children: [
                     Icon(
-                      isVoice ? Icons.volume_up_rounded : Icons.tag_rounded,
+                      kind == 'announcement'
+                          ? Icons.campaign_rounded
+                          : kind == 'forum'
+                              ? Icons.forum_rounded
+                              : kind == 'stage'
+                                  ? Icons.mic_external_on_rounded
+                                  : isWorld
+                                      ? Icons.view_in_ar_rounded
+                                      : (isVoice
+                                          ? Icons.volume_up_rounded
+                                          : Icons.tag_rounded),
                       size: 19,
                       color: selected
                           ? AppColors.textSecondary
@@ -497,10 +582,16 @@ class _ChannelTile extends StatelessWidget {
                       ),
                     ),
                     // Unread badge
-                    if (unreadCount > 0 && !selected)
+                    if (AppDataService.instance.isChannelMuted(channel.id))
+                      Icon(Icons.notifications_off_rounded,
+                          size: 14, color: AppColors.textMuted),
+                    if (unreadCount > 0 &&
+                        !selected &&
+                        !AppDataService.instance.isChannelMuted(channel.id))
                       Container(
                         margin: const EdgeInsets.only(left: 4),
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
                           color: AppColors.errorColor,
                           borderRadius: BorderRadius.circular(10),
@@ -561,7 +652,7 @@ class UserPanel extends StatelessWidget {
             imageUrl: user.profileImageUrl,
             name: displayName.isNotEmpty ? displayName : 'G',
             size: 34,
-            isOnline: true,
+            isOnline: user.isOnline ? true : null,
           ),
           const SizedBox(width: 10),
           Expanded(

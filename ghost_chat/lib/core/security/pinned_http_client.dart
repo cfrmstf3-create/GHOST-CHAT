@@ -37,6 +37,7 @@ class PinningPolicy {
     'firebasedatabase.app': ['Google Trust Services', 'GlobalSign', 'Google Internet Authority'],
     'firebasestorage.app': ['Google Trust Services', 'GlobalSign', 'Google Internet Authority'],
     'firebaseapp.com': ['Google Trust Services', 'GlobalSign', 'Google Internet Authority'],
+    'onrender.com': ['Google Trust Services', 'Let\'s Encrypt'],
   };
 
   /// host → izin verilen yaprak sertifika SHA-256 (hex, küçük harf) listesi.
@@ -127,6 +128,12 @@ class PinningPolicy {
   ///
   /// Daha fazla bilgi için: `lib/core/security/INTEGRATION_GUIDE.md`
   static const Map<String, List<String>> fingerprints = {};
+
+  static bool hostIsPinned(String host) {
+    final issuers = _match(_issuerPins, host);
+    final fps = _match(fingerprints, host);
+    return issuers != null || (fps != null && fps.isNotEmpty);
+  }
 
   static List<String>? _match(Map<String, List<String>> map, String host) {
     for (final e in map.entries) {

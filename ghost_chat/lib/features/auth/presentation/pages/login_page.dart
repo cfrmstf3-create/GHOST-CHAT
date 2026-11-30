@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
+import '../../../../core/services/mfa_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
-import '../../../home/presentation/pages/home_page.dart';
+import 'device_unlock_page.dart';
+import 'mfa_verify_page.dart';
 import 'register_page.dart';
 
 /// Hangi giriş eyleminin sürmekte olduğunu belirtir (buton yükleme durumları).
@@ -78,7 +81,9 @@ class _LoginPageState extends State<LoginPage> {
             (u) => '${u['username']}'.toLowerCase() == rawInput.toLowerCase(),
             orElse: () => {},
           );
-          if (matched.isNotEmpty && matched['email'] != null && '${matched['email']}'.contains('@')) {
+          if (matched.isNotEmpty &&
+              matched['email'] != null &&
+              '${matched['email']}'.contains('@')) {
             effectiveEmail = matched['email'];
           } else {
             effectiveEmail = '$rawInput@ghostchat.im';
@@ -93,9 +98,7 @@ class _LoginPageState extends State<LoginPage> {
         password: _passwordController.text,
       );
 
-      AppDataService.instance.setCurrentUser(user);
-      _showSuccessSnackBar('Giriş başarılı. Hoş geldin!');
-      _goToHome();
+      await _completeSignIn(user, 'Giriş başarılı. Hoş geldin!');
     } catch (e) {
       final msg = e.toString().replaceAll('Exception: ', '');
       if (msg.contains('E-posta veya şifre hatalı')) {
@@ -115,7 +118,8 @@ class _LoginPageState extends State<LoginPage> {
   // ---------------------------------------------------------------
   // LINUX: GOOGLE HESABINA ŞİFRE TANIMLAMA
   // ---------------------------------------------------------------
-  void _showSetPasswordDialog({String prefilledEmail = '', required String reason}) {
+  void _showSetPasswordDialog(
+      {String prefilledEmail = '', required String reason}) {
     final ctrl = TextEditingController(text: prefilledEmail);
 
     Future<void> submit(BuildContext ctx) async {
@@ -161,14 +165,18 @@ class _LoginPageState extends State<LoginPage> {
             children: [
               Text(
                 reason,
-                style: TextStyle(color: AppColors.textPrimary, fontSize: 14, height: 1.5),
+                style: TextStyle(
+                    color: AppColors.textPrimary, fontSize: 14, height: 1.5),
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'Google (Gmail) adresini gir, sana bir bağlantı gönderelim. '
                 'Bağlantıdan şifreni belirle, sonra burada e-posta ve şifre ile giriş yap. '
                 'Telefonda Google ile giriş aynı hesapla çalışmaya devam eder.',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.5),
+                style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.5),
               ),
               const SizedBox(height: AppSpacing.lg),
               GhostTextField(
@@ -213,7 +221,8 @@ class _LoginPageState extends State<LoginPage> {
         setState(() => _isLoading = false);
         _showSetPasswordDialog(
           prefilledEmail: _emailController.text.trim(),
-          reason: 'Masaüstünde Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
+          reason:
+              'Masaüstünde Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
         );
         return;
       }
@@ -223,14 +232,16 @@ class _LoginPageState extends State<LoginPage> {
       try {
         GoogleSignIn googleSignIn = GoogleSignIn(
           scopes: ['email'],
-          serverClientId: '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
+          serverClientId:
+              '654170735883-kfvsejoqbhbrgtqjsfo69sid284ggjv5.apps.googleusercontent.com',
         );
         try {
           await googleSignIn.signOut();
         } catch (_) {}
         googleUser = await googleSignIn.signIn();
       } catch (e1) {
-        debugPrint('GoogleSignIn serverClientId hatası: $e1, standart yapı deneniyor...');
+        debugPrint(
+            'GoogleSignIn serverClientId hatası: $e1, standart yapı deneniyor...');
         try {
           final googleSignIn = GoogleSignIn(scopes: ['email']);
           try {
@@ -238,9 +249,11 @@ class _LoginPageState extends State<LoginPage> {
           } catch (_) {}
           googleUser = await googleSignIn.signIn();
         } catch (e2) {
-          debugPrint('Standart GoogleSignIn hatası: $e2, Firebase Provider fallback deneniyor...');
+          debugPrint(
+              'Standart GoogleSignIn hatası: $e2, Firebase Provider fallback deneniyor...');
           try {
-            final userCred = await FirebaseAuth.instance.signInWithProvider(GoogleAuthProvider());
+            final userCred = await FirebaseAuth.instance
+                .signInWithProvider(GoogleAuthProvider());
             if (userCred.user != null) {
               await _handleFirebaseGoogleUser(userCred.user!);
               return;
@@ -264,16 +277,19 @@ class _LoginPageState extends State<LoginPage> {
       // 1. Firebase Auth Credential oluşturmayı dene
       UserCredential? userCred;
       try {
-        final GoogleSignInAuthentication googleAuth = await googleUser.authentication;
+        final GoogleSignInAuthentication googleAuth =
+            await googleUser.authentication;
         if (googleAuth.idToken != null || googleAuth.accessToken != null) {
           final credential = GoogleAuthProvider.credential(
             accessToken: googleAuth.accessToken,
             idToken: googleAuth.idToken,
           );
-          userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+          userCred =
+              await FirebaseAuth.instance.signInWithCredential(credential);
         }
       } catch (fbAuthErr) {
-        debugPrint('Firebase Auth Credential uyarısı (Fallback devam ediyor): $fbAuthErr');
+        debugPrint(
+            'Firebase Auth Credential uyarısı (Fallback devam ediyor): $fbAuthErr');
       }
 
       // 2. Eğer Firebase credential başarılıysa onun UID'sini, değilse doğrulanmış Google ID'sini kullan
@@ -291,24 +307,29 @@ class _LoginPageState extends State<LoginPage> {
 
       final loggedInUser = GhostUserModel(
         uid: uid,
-        username: existing?['username'] as String? ?? displayName.replaceAll(' ', '_').toLowerCase(),
+        username: existing?['username'] as String? ??
+            displayName.replaceAll(' ', '_').toLowerCase(),
         fullName: existing?['fullName'] as String? ?? displayName,
         email: email,
         profileImageUrl: photoUrl ?? existing?['profileImageUrl'] as String?,
         isOnline: true,
       );
 
-      AppDataService.instance.setCurrentUser(loggedInUser);
-      await FirestoreService.updateOnlineStatus(true);
-      _showSuccessSnackBar('Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!');
-      _goToHome();
+      await _completeSignIn(
+        loggedInUser,
+        'Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!',
+        updateOnline: true,
+      );
     } on FirebaseAuthException catch (e) {
       _showErrorSnackBar(_authErrorToTurkish(e.code));
     } catch (e) {
       final errStr = e.toString();
       debugPrint('Google giriş hatası: $errStr');
-      if (errStr.contains('10') || errStr.contains('12500') || errStr.contains('DEVELOPER_ERROR')) {
-        _showErrorSnackBar('Google girişi şu anda doğrulanamadı (Google Play Hizmetleri SHA-1 kontrolü). E-posta ve şifre ile giriş yapabilirsiniz.');
+      if (errStr.contains('10') ||
+          errStr.contains('12500') ||
+          errStr.contains('DEVELOPER_ERROR')) {
+        _showErrorSnackBar(
+            'Google girişi şu anda doğrulanamadı (Google Play Hizmetleri SHA-1 kontrolü). E-posta ve şifre ile giriş yapabilirsiniz.');
       } else {
         _showErrorSnackBar('Google girişi hatası: $e');
       }
@@ -334,17 +355,19 @@ class _LoginPageState extends State<LoginPage> {
 
     final loggedInUser = GhostUserModel(
       uid: fbUser.uid,
-      username: existing?['username'] as String? ?? displayName.replaceAll(' ', '_').toLowerCase(),
+      username: existing?['username'] as String? ??
+          displayName.replaceAll(' ', '_').toLowerCase(),
       fullName: existing?['fullName'] as String? ?? displayName,
       email: email,
       profileImageUrl: photoUrl ?? existing?['profileImageUrl'] as String?,
       isOnline: true,
     );
 
-    AppDataService.instance.setCurrentUser(loggedInUser);
-    await FirestoreService.updateOnlineStatus(true);
-    _showSuccessSnackBar('Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!');
-    _goToHome();
+    await _completeSignIn(
+      loggedInUser,
+      'Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!',
+      updateOnline: true,
+    );
   }
 
   // ---------------------------------------------------------------
@@ -354,7 +377,8 @@ class _LoginPageState extends State<LoginPage> {
     if (_isLoading) return;
     final rawPhone = _phoneController.text.trim();
     if (rawPhone.isEmpty || rawPhone.length < 7) {
-      _showErrorSnackBar('Geçerli bir telefon numarası girin (Örn: 0555 123 4567)');
+      _showErrorSnackBar(
+          'Geçerli bir telefon numarası girin (Örn: 0555 123 4567)');
       return;
     }
 
@@ -380,7 +404,8 @@ class _LoginPageState extends State<LoginPage> {
       await FirebaseAuth.instance.verifyPhoneNumber(
         phoneNumber: formattedPhone,
         verificationCompleted: (PhoneAuthCredential credential) async {
-          final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+          final userCred =
+              await FirebaseAuth.instance.signInWithCredential(credential);
           if (userCred.user != null) {
             await _onPhoneUserSuccess(userCred.user!);
           }
@@ -417,6 +442,11 @@ class _LoginPageState extends State<LoginPage> {
       _showErrorSnackBar('Lütfen SMS kodunu girin.');
       return;
     }
+    // M-1: SMS kodu 6 haneli olmalı
+    if (_smsController.text.trim().length != 6) {
+      _showErrorSnackBar('SMS kodu 6 haneli olmalıdır.');
+      return;
+    }
     _startLoading(_LoginAction.verify);
     try {
       final credential = PhoneAuthProvider.credential(
@@ -439,9 +469,12 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _onPhoneUserSuccess(User fbUser) async {
     final existing = await FirestoreService.getUserByUid(fbUser.uid);
-    final username = existing?['username'] ?? 'ghost_${fbUser.uid.substring(0, 6)}';
+    final username =
+        existing?['username'] ?? 'ghost_${fbUser.uid.substring(0, 6)}';
     final fullName = existing?['fullName'] ?? 'Telefon Kullanıcısı';
-    final email = existing?['email'] ?? fbUser.email ?? '${fbUser.phoneNumber ?? fbUser.uid}@ghostchat.im';
+    final email = existing?['email'] ??
+        fbUser.email ??
+        '${fbUser.phoneNumber ?? fbUser.uid}@ghostchat.im';
     final profileImageUrl = existing?['profileImageUrl'] ?? fbUser.photoURL;
 
     if (existing == null) {
@@ -463,18 +496,61 @@ class _LoginPageState extends State<LoginPage> {
       isOnline: true,
     );
 
-    AppDataService.instance.setCurrentUser(model);
-    await FirestoreService.updateOnlineStatus(true);
-    _showSuccessSnackBar('Telefon doğrulaması başarılı. Hoş geldin!');
+    await _completeSignIn(
+      model,
+      'Telefon doğrulaması başarılı. Hoş geldin!',
+      updateOnline: true,
+    );
+  }
+
+  /// MFA aktifse önce [MfaVerifyPage] doğrulamasını zorunlu kılar,
+  /// doğrulama tamamlandıktan sonra kullanıcı oturumunu açar.
+  Future<void> _completeSignIn(
+    GhostUserModel user,
+    String successMessage, {
+    bool updateOnline = false,
+  }) async {
+    final mfaEnabled = await MfaService.instance.isMfaEnabled(user.uid);
+    if (!mounted) return;
+
+    if (mfaEnabled) {
+      var verified = false;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (ctx) => MfaVerifyPage(
+            uid: user.uid,
+            onSuccess: () {
+              verified = true;
+              Navigator.of(ctx).pop();
+            },
+          ),
+        ),
+      );
+      if (!verified) {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+        if (mounted) {
+          _showErrorSnackBar(
+              'İki faktörlü doğrulama tamamlanmadığı için giriş iptal edildi.');
+        }
+        return;
+      }
+    }
+
+    AppDataService.instance.setCurrentUser(user);
+    if (updateOnline) {
+      await FirestoreService.updateOnlineStatus(true);
+    }
+    if (!mounted) return;
+    _showSuccessSnackBar(successMessage);
     _goToHome();
   }
 
   void _goToHome() {
     Future.delayed(const Duration(milliseconds: 400), () {
       if (mounted) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (context) => const HomePage()),
-        );
+        openAuthenticatedHome(context);
       }
     });
   }
@@ -522,7 +598,8 @@ class _LoginPageState extends State<LoginPage> {
     }
     try {
       await FirebaseAuthRestService.sendPasswordResetEmail(email: email);
-      _showSuccessSnackBar('Şifre sıfırlama bağlantısı $email adresine gönderildi.');
+      _showSuccessSnackBar(
+          'Şifre sıfırlama bağlantısı $email adresine gönderildi.');
     } catch (e) {
       _showErrorSnackBar(e.toString().replaceAll('Exception: ', ''));
     }
@@ -530,18 +607,20 @@ class _LoginPageState extends State<LoginPage> {
 
   // HIZLI MASAÜSTÜ GİRİŞİ (SIFIR YAPILANDIRMA)
   void _quickDesktopLogin() {
-    if (_isLoading) return;
-    final user = GhostUserModel(
-      uid: 'desktop_user_${DateTime.now().millisecondsSinceEpoch % 100000}',
-      username: 'hayalet_user',
-      fullName: 'Hayalet Kullanıcı',
-      email: 'hayalet@ghostchat.desktop',
-      bio: 'GHOST CHAT Masaüstü kullanıcısı 👻',
-      isOnline: true,
-    );
-    AppDataService.instance.setCurrentUser(user);
-    _showSuccessSnackBar('Masaüstü modunda giriş yapıldı.');
-    _goToHome();
+    if (kDebugMode) {
+      if (_isLoading) return;
+      final user = GhostUserModel(
+        uid: 'desktop_user_${DateTime.now().millisecondsSinceEpoch % 100000}',
+        username: 'hayalet_user',
+        fullName: 'Hayalet Kullanıcı',
+        email: 'hayalet@ghostchat.desktop',
+        bio: 'GHOST CHAT Masaüstü kullanıcısı 👻',
+        isOnline: true,
+      );
+      AppDataService.instance.setCurrentUser(user);
+      _showSuccessSnackBar('Masaüstü modunda giriş yapıldı.');
+      _goToHome();
+    }
   }
 
   // ---------------------------------------------------------------
@@ -581,12 +660,13 @@ class _LoginPageState extends State<LoginPage> {
             onPressed: _isLoading ? null : _signInWithGoogle,
           ),
           const SizedBox(height: AppSpacing.sm),
-          GhostButton.ghost(
-            label: 'Hızlı giriş (masaüstü modu)',
-            icon: Icons.bolt_rounded,
-            expand: true,
-            onPressed: _isLoading ? null : _quickDesktopLogin,
-          ),
+          if (kDebugMode)
+            GhostButton.ghost(
+              label: 'Hızlı giriş (masaüstü modu)',
+              icon: Icons.bolt_rounded,
+              expand: true,
+              onPressed: _isLoading ? null : _quickDesktopLogin,
+            ),
           const SizedBox(height: AppSpacing.xl),
           _FooterLink(
             prompt: 'Hesabın yok mu?',
@@ -595,7 +675,8 @@ class _LoginPageState extends State<LoginPage> {
                 ? null
                 : () => Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (context) => const RegisterPage()),
+                      MaterialPageRoute(
+                          builder: (context) => const RegisterPage()),
                     ),
           ),
         ],
@@ -620,8 +701,12 @@ class _LoginPageState extends State<LoginPage> {
             enabled: !_isLoading,
             onSubmitted: (_) => _passwordFocus.requestFocus(),
             validator: (val) {
-              if (val == null || val.trim().isEmpty) return 'Kullanıcı adı veya e-posta girin';
-              if (val.trim().length < 3) return 'En az 3 karakter girin';
+              if (val == null || val.trim().isEmpty) {
+                return 'Kullanıcı adı veya e-posta girin';
+              }
+              if (val.trim().length < 3) {
+                return 'En az 3 karakter girin';
+              }
               return null;
             },
           ),
@@ -638,7 +723,8 @@ class _LoginPageState extends State<LoginPage> {
             onSubmitted: (_) => _signInWithEmail(),
             suffix: _PasswordToggle(
               visible: _isPasswordVisible,
-              onPressed: () => setState(() => _isPasswordVisible = !_isPasswordVisible),
+              onPressed: () =>
+                  setState(() => _isPasswordVisible = !_isPasswordVisible),
             ),
             validator: (val) {
               if (val == null || val.isEmpty) return 'Şifre gerekli';
@@ -675,7 +761,8 @@ class _LoginPageState extends State<LoginPage> {
           const _InfoBanner(
             icon: Icons.sms_outlined,
             color: AppColors.successColor,
-            text: 'Doğrulama kodu gönderildi. Telefonuna gelen 6 haneli kodu gir.',
+            text:
+                'Doğrulama kodu gönderildi. Telefonuna gelen 6 haneli kodu gir.',
           ),
           const SizedBox(height: AppSpacing.lg),
           TextField(
@@ -696,7 +783,8 @@ class _LoginPageState extends State<LoginPage> {
             ),
             decoration: InputDecoration(
               hintText: '••••••',
-              hintStyle: TextStyle(color: AppColors.textMuted, letterSpacing: 10, fontSize: 22),
+              hintStyle: TextStyle(
+                  color: AppColors.textMuted, letterSpacing: 10, fontSize: 22),
               counterText: '',
             ),
           ),
@@ -713,7 +801,8 @@ class _LoginPageState extends State<LoginPage> {
             label: 'Numarayı değiştir',
             icon: Icons.arrow_back_rounded,
             expand: true,
-            onPressed: _isLoading ? null : () => setState(() => _smsSent = false),
+            onPressed:
+                _isLoading ? null : () => setState(() => _smsSent = false),
           ),
         ],
       );
@@ -847,20 +936,32 @@ class _AuthFormArea extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: EdgeInsets.symmetric(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final pad = EdgeInsets.symmetric(
                 horizontal: AppSpacing.xl,
-                vertical: wide ? 48 : AppSpacing.xxl,
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
+                vertical: wide ? 32 : 20,
+              );
+              final minHeight =
+                  (constraints.maxHeight - pad.vertical).clamp(0.0, 10000.0);
+              return SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: pad,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 400,
+                  minHeight: minHeight,
+                ),
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (!wide) ...[
-                      const Center(child: GhostLogo(size: 56, showText: false, glow: false)),
+                      const Center(
+                          child: GhostLogo(
+                              size: 56, showText: false, glow: false)),
                       const SizedBox(height: AppSpacing.md),
                       Text(
                         'GHOST CHAT',
@@ -872,13 +973,13 @@ class _AuthFormArea extends StatelessWidget {
                           letterSpacing: 1.6,
                         ),
                       ),
-                      const SizedBox(height: AppSpacing.xxl),
+                      const SizedBox(height: AppSpacing.lg),
                     ],
                     Column(
                       crossAxisAlignment: align,
                       children: [
                         Text(
-                          title,
+                          AppL10n.of(context).s(title),
                           textAlign: textAlign,
                           style: TextStyle(
                             color: AppColors.textPrimary,
@@ -891,7 +992,7 @@ class _AuthFormArea extends StatelessWidget {
                         if (subtitle != null) ...[
                           const SizedBox(height: AppSpacing.sm),
                           Text(
-                            subtitle!,
+                            AppL10n.of(context).s(subtitle!),
                             textAlign: textAlign,
                             style: TextStyle(
                               color: AppColors.textSecondary,
@@ -902,12 +1003,20 @@ class _AuthFormArea extends StatelessWidget {
                         ],
                       ],
                     ),
-                    const SizedBox(height: AppSpacing.xxl),
-                    child,
+                    const SizedBox(height: AppSpacing.lg),
+                    if (wide)
+                      GhostCard(
+                        padding: const EdgeInsets.all(24),
+                        child: child,
+                      )
+                    else
+                      child,
                   ],
                 ),
               ),
-            ),
+              ),
+            );
+            },
           ),
         ),
       ],
@@ -923,90 +1032,98 @@ class _BrandPanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
+        gradient: LinearGradient(
+          colors: [
+            AppColors.accent.withOpacity(0.12),
+            AppColors.surface,
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
         border: Border(right: BorderSide(color: AppColors.border)),
       ),
       child: SafeArea(
         right: false,
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
             child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: constraints.maxHeight),
-              child: IntrinsicHeight(
-                child: Padding(
-                  padding: const EdgeInsets.all(48),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - 64).clamp(0, 10000),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          const GhostLogo(size: 36, showText: false, glow: false),
-                          const SizedBox(width: AppSpacing.md),
-                          Text(
-                            'GHOST CHAT',
-                            style: TextStyle(
-                              color: AppColors.textPrimary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Spacer(),
-                      const SizedBox(height: 48),
+                      const GhostLogo(size: 36, showText: false, glow: false),
+                      const SizedBox(width: AppSpacing.md),
                       Text(
-                        'Gizli, hızlı ve sade iletişim.',
+                        'GHOST CHAT',
                         style: TextStyle(
                           color: AppColors.textPrimary,
-                          fontSize: 32,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.8,
-                          height: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        'Mesajlaş, sesli odalara katıl ve topluluğunla '
-                        'tek bir yerde buluş.',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
                           fontSize: 15,
-                          height: 1.55,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.3,
                         ),
-                      ),
-                      const SizedBox(height: 40),
-                      const _FeatureRow(
-                        icon: Icons.lock_outline_rounded,
-                        title: 'Uçtan uca şifreli',
-                        text: 'Mesajların yalnızca sen ve karşı taraf arasında kalır.',
-                      ),
-                      const SizedBox(height: AppSpacing.xl),
-                      const _FeatureRow(
-                        icon: Icons.headset_mic_outlined,
-                        title: 'Ses, görüntü ve ekran paylaşımı',
-                        text: 'Düşük gecikmeli görüşmeler, tek tıkla ekran paylaşımı.',
-                      ),
-                      const SizedBox(height: AppSpacing.xl),
-                      const _FeatureRow(
-                        icon: Icons.forum_outlined,
-                        title: 'Sunucular ve topluluklar',
-                        text: 'Kanallar oluştur, arkadaşlarınla birlikte takıl.',
-                      ),
-                      const Spacer(),
-                      const SizedBox(height: 48),
-                      Row(
-                        children: [
-                          GhostChip(label: _editionLabel(), icon: Icons.devices_rounded),
-                          const SizedBox(width: AppSpacing.md),
-                          Text(
-                            '© GHOSTECH',
-                            style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
-                          ),
-                        ],
                       ),
                     ],
                   ),
-                ),
+                  const SizedBox(height: 36),
+                  Text(
+                    AppL10n.of(context).s('Güvenli iletişim, sade arayüz.'),
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.6,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Text(
+                    AppL10n.of(context).s(
+                        'Şifreli mesajlaşma, sesli aramalar ve topluluk sunucuları tek uygulamada.'),
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 14.5,
+                      height: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  const _FeatureRow(
+                    icon: Icons.lock_outline_rounded,
+                    title: 'Uçtan uca şifreleme',
+                    text: 'Mesajlar ve aramalar yalnızca cihazlar arasında çözülür.',
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  const _FeatureRow(
+                    icon: Icons.shield_outlined,
+                    title: 'Bağlantı koruması',
+                    text:
+                        'Oltalama bağlantıları ve sahte dosya uzantıları otomatik engellenir.',
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  const _FeatureRow(
+                    icon: Icons.forum_outlined,
+                    title: 'Topluluk sunucuları',
+                    text: 'Kanallar oluştur, ses odasına katıl ve ekibinle kal.',
+                  ),
+                  const SizedBox(height: 36),
+                  Row(
+                    children: [
+                      GhostChip(
+                          label: _editionLabel(), icon: Icons.devices_rounded),
+                      const SizedBox(width: AppSpacing.md),
+                      Text(
+                        '© GHOSTECH',
+                        style: TextStyle(
+                            color: AppColors.textMuted, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -1020,7 +1137,8 @@ class _FeatureRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String text;
-  const _FeatureRow({required this.icon, required this.title, required this.text});
+  const _FeatureRow(
+      {required this.icon, required this.title, required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -1042,7 +1160,7 @@ class _FeatureRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                title,
+                AppL10n.of(context).s(title),
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 14.5,
@@ -1051,8 +1169,11 @@ class _FeatureRow extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                text,
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 13.5, height: 1.45),
+                AppL10n.of(context).s(text),
+                style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 13.5,
+                    height: 1.45),
               ),
             ],
           ),
@@ -1072,7 +1193,8 @@ class _MethodSwitch extends StatelessWidget {
   final bool enabled;
   final ValueChanged<int> onChanged;
 
-  const _MethodSwitch({required this.index, required this.enabled, required this.onChanged});
+  const _MethodSwitch(
+      {required this.index, required this.enabled, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -1092,12 +1214,16 @@ class _MethodSwitch extends StatelessWidget {
                 children: [
                   Icon(icon,
                       size: 16,
-                      color: selected ? AppColors.textPrimary : AppColors.textMuted),
+                      color: selected
+                          ? AppColors.textPrimary
+                          : AppColors.textMuted),
                   const SizedBox(width: 6),
                   Text(
                     label,
                     style: TextStyle(
-                      color: selected ? AppColors.textPrimary : AppColors.textSecondary,
+                      color: selected
+                          ? AppColors.textPrimary
+                          : AppColors.textSecondary,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w600,
                     ),
@@ -1196,14 +1322,16 @@ class _GoogleButton extends StatelessWidget {
                   SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textPrimary),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: AppColors.textPrimary),
                   )
                 else
                   Container(
                     width: 20,
                     height: 20,
                     alignment: Alignment.center,
-                    decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                    decoration: const BoxDecoration(
+                        color: Colors.white, shape: BoxShape.circle),
                     child: const Text(
                       'G',
                       style: TextStyle(
@@ -1236,7 +1364,8 @@ class _InfoBanner extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String text;
-  const _InfoBanner({required this.icon, required this.color, required this.text});
+  const _InfoBanner(
+      {required this.icon, required this.color, required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -1255,7 +1384,8 @@ class _InfoBanner extends StatelessWidget {
           Expanded(
             child: Text(
               text,
-              style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5, height: 1.45),
+              style: TextStyle(
+                  color: AppColors.textPrimary, fontSize: 13.5, height: 1.45),
             ),
           ),
         ],
@@ -1272,7 +1402,8 @@ class _TextLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
-      cursor: onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      cursor:
+          onTap != null ? SystemMouseCursors.click : SystemMouseCursors.basic,
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
@@ -1304,7 +1435,8 @@ class _FooterLink extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(prompt, style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
+        Text(prompt,
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
         const SizedBox(width: 4),
         _TextLink(label: action, onTap: onTap),
       ],
@@ -1317,7 +1449,8 @@ class GhostAuthFooterLink extends StatelessWidget {
   final String prompt;
   final String action;
   final VoidCallback? onTap;
-  const GhostAuthFooterLink({super.key, required this.prompt, required this.action, this.onTap});
+  const GhostAuthFooterLink(
+      {super.key, required this.prompt, required this.action, this.onTap});
 
   @override
   Widget build(BuildContext context) =>
@@ -1328,7 +1461,8 @@ class GhostAuthFooterLink extends StatelessWidget {
 class GhostPasswordToggle extends StatelessWidget {
   final bool visible;
   final VoidCallback onPressed;
-  const GhostPasswordToggle({super.key, required this.visible, required this.onPressed});
+  const GhostPasswordToggle(
+      {super.key, required this.visible, required this.onPressed});
 
   @override
   Widget build(BuildContext context) =>

@@ -3,6 +3,20 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "flutter/method_channel.h"
+#include "flutter/standard_method_codec.h"
+
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+#ifndef WDA_NONE
+#define WDA_NONE 0x00000000
+#endif
+
+namespace {
+std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+    g_screen_secure_channel;
+}
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -26,6 +40,35 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+
+  HWND hwnd = GetHandle();
+  g_screen_secure_channel =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "ghost_chat/screen_secure",
+          &flutter::StandardMethodCodec::GetInstance());
+  g_screen_secure_channel->SetMethodCallHandler(
+      [hwnd](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() != "setSecure") {
+          result->NotImplemented();
+          return;
+        }
+        bool enable = false;
+        if (const auto* args =
+                std::get_if<flutter::EncodableMap>(call.arguments())) {
+          const auto it = args->find(flutter::EncodableValue("enable"));
+          if (it != args->end()) {
+            if (const auto* flag = std::get_if<bool>(&it->second)) {
+              enable = *flag;
+            }
+          }
+        }
+        const BOOL ok = SetWindowDisplayAffinity(
+            hwnd, enable ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+        result->Success(flutter::EncodableValue(ok == TRUE));
+      });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();

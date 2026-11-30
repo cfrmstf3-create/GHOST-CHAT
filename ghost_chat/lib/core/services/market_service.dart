@@ -1,0 +1,303 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
+
+import '../data/background_data.dart';
+import '../data/country_flags_data.dart';
+import '../data/effect_data.dart';
+import '../models/market_item_model.dart';
+import '../models/user_inventory_model.dart';
+import 'payment_service.dart';
+
+/// Market servisi - market ürünleri ve kullanıcı envanterini yönetir.
+class MarketService extends ChangeNotifier {
+  static final MarketService instance = MarketService._();
+  MarketService._();
+
+  // Lazy: Firebase başlatılana kadar erişilmez
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+
+  List<MarketItemModel> _allItems = [];
+  Map<String, UserInventoryModel> _userInventory = {};
+  final Set<String> _pendingPurchases = {};
+  bool _isLoading = false;
+  String? _error;
+
+  List<MarketItemModel> get allItems => List.unmodifiable(_allItems);
+  List<UserInventoryModel> get userInventory => _userInventory.values.toList();
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+
+  /// Tüm market ürünlerini yükler (statik veri + Firestore).
+  Future<void> loadMarketItems() async {
+    // Çift yüklemeyi önle — ama hata varsa tekrar dene
+    if (_allItems.isNotEmpty && _error == null) return;
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+
+    try {
+      // Statik verilerden ürünleri yükle
+      final items = <MarketItemModel>[
+        ...BackgroundData.getAllBackgrounds(),
+        ...EffectData.getAllEffects(),
+        ...CountryFlagsData.getAllFlags(),
+      ];
+
+      // Firestore'dan ek ürünler yüklenebilir (opsiyonel)
+      try {
+        final snapshot = await _firestore.collection('marketplace').get();
+        for (final doc in snapshot.docs) {
+          try {
+            items.add(MarketItemModel.fromJson(doc.data()));
+          } catch (e) {
+            debugPrint('Market ürünü ayrıştırma hatası: $e');
+          }
+        }
+      } catch (e) {
+        debugPrint('Firestore market yükleme hatası (devam ediliyor): $e');
+      }
+
+      _allItems = items;
+      _isLoading = false;
+      notifyListeners();
+    } catch (e) {
+      _error = e.toString();
+      _isLoading = false;
+      notifyListeners();
+      debugPrint('Market yükleme hatası: $e');
+    }
+  }
+
+  /// Kullanıcı envanterini yükler.
+  Future<void> loadUserInventory(String userId) async {
+    try {
+      final snapshot = await _firestore
+          .collection('users')
+          .doc(userId)
+          .collection('inventory')
+          .get();
+
+      _userInventory = {
+        for (final doc in snapshot.docs)
+          doc.id: UserInventoryModel.fromJson(doc.data())
+      };
+
+      // Ücretsiz ürünleri otomatik ekle (bayraklar)
+      await _autoGrantFreeItems(userId);
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Envanter yükleme hatası: $e');
+    }
+  }
+
+  /// Ücretsiz ürünleri otomatik olarak kullanıcı envanterine ekler.
+  Future<void> _autoGrantFreeItems(String userId) async {
+    try {
+      final freeItems = _allItems.where((item) => item.isFree).toList();
+      for (final item in freeItems) {
+        if (!_userInventory.containsKey(item.id)) {
+          await purchaseFreeItem(userId, item);
+        }
+      }
+    } catch (e) {
+      debugPrint('Ücretsiz ürün otomatik ekleme hatası: $e');
+    }
+  }
+
+  /// Ürüne sahip mi?
+  bool isOwned(String userId, String itemId) {
+    return _userInventory.containsKey(itemId);
+  }
+
+  /// Ürün kuşanılmış mı?
+  bool isEquipped(String itemId) {
+    return _userInventory[itemId]?.equipped ?? false;
+  }
+
+  /// Ücretsiz ürünü envantere ekle.
+  Future<void> purchaseFreeItem(String userId, MarketItemModel item) async {
+    try {
+      final inventoryItem = UserInventoryModel(
+        itemId: item.id,
+        userId: userId,
+        purchasedAt: DateTime.now(),
+        equipped: false,
+        itemType: item.type,
+      );
+
+      // Offline mode: sadece local state'e ekle
+      _userInventory[item.id] = inventoryItem;
+      notifyListeners();
+
+      // Firebase'e de kaydet (offline ise sessizce fail eder)
+      try {
+        await _firestore
+            .collection('users')
+            .doc(userId)
+            .collection('inventory')
+            .doc(item.id)
+            .set({
+          ...inventoryItem.toJson(),
+          'isFree': item.isFree,
+        });
+      } catch (e) {
+        debugPrint('Firebase offline, local olarak kaydedildi: $e');
+        // Hata fırlatma, offline mode normal
+      }
+    } catch (e) {
+      debugPrint('Ücretsiz ürün ekleme hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Ücretli ürünü satın al.
+  Future<bool> purchasePaidItem({
+    required String userId,
+    required MarketItemModel item,
+    required String userEmail,
+    required String userName,
+  }) async {
+    try {
+      // Ödeme servisini çağır
+      final success = await PaymentService.purchaseMarketItem(
+        userId: userId,
+        userEmail: userEmail,
+        userName: userName,
+        itemId: item.id,
+        itemName: item.name,
+        price: item.price,
+      );
+
+      if (success) {
+        // Ödeme alındı ama envantere henüz ekleme; doğrulama bekliyor
+        _pendingPurchases.add(item.id);
+        notifyListeners();
+        return true;
+      }
+      return false;
+    } catch (e) {
+      debugPrint('Ücretli ürün satın alma hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Ödeme doğrulandıktan sonra ürünü envantere ekler.
+  Future<void> verifyAndGrantItem(String itemId, String userId) async {
+    try {
+      final item = _allItems.firstWhere(
+        (i) => i.id == itemId,
+        orElse: () => throw StateError('Ürün bulunamadı: $itemId'),
+      );
+
+      final inventoryItem = UserInventoryModel(
+        itemId: item.id,
+        userId: userId,
+        purchasedAt: DateTime.now(),
+        equipped: false,
+        itemType: item.type,
+      );
+
+      await _firestore
+          .collection('users')
+          .doc(userId)
+          .collection('inventory')
+          .doc(item.id)
+          .set(inventoryItem.toJson());
+
+      _userInventory[item.id] = inventoryItem;
+      _pendingPurchases.remove(itemId);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Ürün doğrulama/grant hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Ürünü kuşan.
+  Future<void> equipItem(
+      String userId, String itemId, MarketItemType type) async {
+    try {
+      // Aynı tipteki diğer ürünleri çıkar
+      for (final entry in _userInventory.entries) {
+        if (entry.value.itemType == type && entry.value.equipped) {
+          await _firestore
+              .collection('users')
+              .doc(userId)
+              .collection('inventory')
+              .doc(entry.key)
+              .update({'equipped': false});
+
+          _userInventory[entry.key] = entry.value.copyWith(equipped: false);
+        }
+      }
+
+      // Yeni ürünü kuşan
+      await _firestore
+          .collection('users')
+          .doc(userId)
+          .collection('inventory')
+          .doc(itemId)
+          .update({'equipped': true});
+
+      if (_userInventory.containsKey(itemId)) {
+        _userInventory[itemId] =
+            _userInventory[itemId]!.copyWith(equipped: true);
+      }
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Ürün kuşanma hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Ürünü çıkar.
+  Future<void> unequipItem(String userId, String itemId) async {
+    try {
+      await _firestore
+          .collection('users')
+          .doc(userId)
+          .collection('inventory')
+          .doc(itemId)
+          .update({'equipped': false});
+
+      if (_userInventory.containsKey(itemId)) {
+        _userInventory[itemId] =
+            _userInventory[itemId]!.copyWith(equipped: false);
+      }
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Ürün çıkarma hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Belirli bir tipte kuşanılmış ürünü döndür.
+  MarketItemModel? getEquippedItem(String userId, MarketItemType type) {
+    for (final entry in _userInventory.entries) {
+      if (entry.value.equipped && entry.value.itemType == type) {
+        try {
+          return _allItems.firstWhere((item) => item.id == entry.key);
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Tipe göre ürünleri filtrele.
+  List<MarketItemModel> getItemsByType(MarketItemType? type) {
+    if (type == null) return _allItems;
+    return _allItems.where((item) => item.type == type).toList();
+  }
+
+  /// Kullanıcının sahip olduğu ürünleri döndür.
+  List<MarketItemModel> getUserOwnedItems() {
+    return _allItems
+        .where((item) => _userInventory.containsKey(item.id))
+        .toList();
+  }
+}

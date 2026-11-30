@@ -28,6 +28,19 @@ class MfaService {
     return 'otpauth://totp/$issuer:$accountName?secret=$secret&issuer=$issuer&algorithm=SHA1&digits=6&period=30';
   }
 
+  /// Constant-time string comparison to reduce timing side-channels.
+  bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  /// Private owner-only subcollection path for MFA secrets.
+  String _privateCollection(String uid) => 'users/$uid/private';
+
   /// Verifies 6-digit TOTP code with time tolerance (±30s)
   bool verifyTotpCode(String secret, String code) {
     try {
@@ -45,7 +58,7 @@ class MfaService {
           algorithm: Algorithm.SHA1,
           isGoogle: true,
         );
-        if (code == generatedCode) return true;
+        if (_constantTimeEquals(code, generatedCode)) return true;
       }
       return false;
     } catch (e) {
@@ -59,7 +72,8 @@ class MfaService {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     final random = Random.secure();
     return List.generate(10, (_) {
-      return List.generate(8, (_) => chars[random.nextInt(chars.length)]).join();
+      return List.generate(8, (_) => chars[random.nextInt(chars.length)])
+          .join();
     });
   }
 
@@ -70,46 +84,84 @@ class MfaService {
     return digest.toString();
   }
 
-  /// Verifies backup code and marks it as used
-  Future<bool> verifyBackupCode(String uid, String code, List<String> hashedCodes) async {
+  /// Verifies backup code and marks it as used (stored in owner-only private doc)
+  Future<bool> verifyBackupCode(String uid, String code) async {
     try {
       if (uid.isEmpty || code.isEmpty) return false;
       final inputHash = hashBackupCode(code);
-      final index = hashedCodes.indexOf(inputHash);
-      
-      if (index == -1) return false;
 
-      // Clone list before mutation to keep state consistent if write fails
-      final updatedCodes = List<String>.from(hashedCodes);
-      updatedCodes.removeAt(index);
-      
+      // Fetch current codes from owner-only private subcollection
+      final doc = await FirestoreRest.getDoc(_privateCollection(uid), 'mfa');
+      if (doc == null) return false;
+
+      final hashedCodes =
+          (doc['backupCodes'] as List?)?.map((e) => e.toString()).toList() ??
+              [];
+
+      var matchedIndex = -1;
+      for (var i = 0; i < hashedCodes.length; i++) {
+        if (_constantTimeEquals(hashedCodes[i], inputHash)) {
+          matchedIndex = i;
+          break;
+        }
+      }
+      if (matchedIndex == -1) return false;
+
+      // Clone and remove used code
+      final updatedCodes = List<String>.from(hashedCodes)
+        ..removeAt(matchedIndex);
+
       final success = await FirestoreRest.setDoc(
-        'users', uid,
-        {'backupCodes': updatedCodes},
+        _privateCollection(uid),
+        'mfa',
+        {
+          'backupCodes': updatedCodes,
+          'lastBackupCodeUsed': DateTime.now().toIso8601String(),
+        },
         merge: true,
       );
-      
-      if (!success) return false;
-      return true;
+
+      return success;
     } catch (e) {
       debugPrint('Error verifying backup code: $e');
       return false;
     }
   }
 
-  /// Enables MFA for user (stores in Firestore)
-  Future<void> enableMfa(String uid, String secret, List<String> backupCodes) async {
+  /// Enables MFA for user:
+  /// - Stores sensitive `totpSecret` and hashed `backupCodes` ONLY in
+  ///   `users/{uid}/private/mfa` (owner-only Firestore rule).
+  /// - Clears any legacy plaintext secrets from public `users/{uid}`.
+  Future<void> enableMfa(
+      String uid, String secret, List<String> backupCodes) async {
     try {
       if (uid.isEmpty) throw ArgumentError('uid must not be empty');
-      final hashedCodes = backupCodes.map((code) => hashBackupCode(code)).toList();
-      
-      await FirestoreRest.setDoc(
-        'users', uid,
+      final hashedCodes =
+          backupCodes.map((code) => hashBackupCode(code)).toList();
+
+      final savedPrivate = await FirestoreRest.setDoc(
+        _privateCollection(uid),
+        'mfa',
         {
           'mfaEnabled': true,
           'totpSecret': secret,
           'backupCodes': hashedCodes,
           'mfaEnabledAt': DateTime.now().toIso8601String(),
+        },
+        merge: true,
+      );
+      if (!savedPrivate) {
+        throw StateError('MFA gizli verileri güvenli koleksiyona kaydedilemedi');
+      }
+
+      // Public user doc only stores non-sensitive flag; scrub legacy secrets
+      await FirestoreRest.setDoc(
+        'users',
+        uid,
+        {
+          'mfaEnabled': true,
+          'totpSecret': null,
+          'backupCodes': null,
         },
         merge: true,
       );
@@ -119,17 +171,28 @@ class MfaService {
     }
   }
 
-  /// Disables MFA for user (removes from Firestore)
+  /// Disables MFA for user (removes secrets from private doc and public doc)
   Future<void> disableMfa(String uid) async {
     try {
       if (uid.isEmpty) throw ArgumentError('uid must not be empty');
       await FirestoreRest.setDoc(
-        'users', uid,
+        _privateCollection(uid),
+        'mfa',
         {
           'mfaEnabled': false,
           'totpSecret': null,
           'backupCodes': null,
           'mfaDisabledAt': DateTime.now().toIso8601String(),
+        },
+        merge: true,
+      );
+      await FirestoreRest.setDoc(
+        'users',
+        uid,
+        {
+          'mfaEnabled': false,
+          'totpSecret': null,
+          'backupCodes': null,
         },
         merge: true,
       );
@@ -143,6 +206,11 @@ class MfaService {
   Future<bool> isMfaEnabled(String uid) async {
     try {
       if (uid.isEmpty) return false;
+      final privateDoc =
+          await FirestoreRest.getDoc(_privateCollection(uid), 'mfa');
+      if (privateDoc != null && privateDoc.containsKey('mfaEnabled')) {
+        return privateDoc['mfaEnabled'] == true;
+      }
       final doc = await FirestoreRest.getDoc('users', uid);
       return doc?['mfaEnabled'] == true;
     } catch (e) {
@@ -151,24 +219,26 @@ class MfaService {
     }
   }
 
-  /// Gets TOTP secret for user
+  /// Gets TOTP secret for user from owner-only private subcollection
   Future<String?> getTotpSecret(String uid) async {
     try {
       if (uid.isEmpty) return null;
-      final doc = await FirestoreRest.getDoc('users', uid);
-      return doc?['totpSecret'] as String?;
+      final privateDoc =
+          await FirestoreRest.getDoc(_privateCollection(uid), 'mfa');
+      return privateDoc?['totpSecret'] as String?;
     } catch (e) {
       debugPrint('Error getting TOTP secret: $e');
       return null;
     }
   }
 
-  /// Gets backup codes for user (hashed)
+  /// Gets backup codes for user (hashed) from owner-only private subcollection
   Future<List<String>> getBackupCodes(String uid) async {
     try {
       if (uid.isEmpty) return [];
-      final doc = await FirestoreRest.getDoc('users', uid);
-      final codes = doc?['backupCodes'] as List?;
+      final privateDoc =
+          await FirestoreRest.getDoc(_privateCollection(uid), 'mfa');
+      final codes = privateDoc?['backupCodes'] as List?;
       return codes?.map((e) => e.toString()).toList() ?? [];
     } catch (e) {
       debugPrint('Error getting backup codes: $e');

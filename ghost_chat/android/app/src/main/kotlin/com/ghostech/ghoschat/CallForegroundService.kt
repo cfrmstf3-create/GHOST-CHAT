@@ -78,15 +78,22 @@ class CallForegroundService : Service() {
             }
         }
 
-        // En geniş tip kümesinden başlayıp izin hatası olursa daraltarak dene.
+        val wantsProjection = types and TYPE_MEDIA_PROJECTION != 0
         val attempts = mutableListOf<Int>()
         attempts.add(toServiceTypes(types))
-        if (types and TYPE_CAMERA != 0) attempts.add(toServiceTypes(types and TYPE_CAMERA.inv()))
-        if (types and TYPE_MEDIA_PROJECTION != 0) attempts.add(toServiceTypes(TYPE_MEDIA_PROJECTION))
-        attempts.add(toServiceTypes(TYPE_MICROPHONE))
+        if (types and TYPE_CAMERA != 0) {
+            attempts.add(toServiceTypes(types and TYPE_CAMERA.inv()))
+        }
+        if (wantsProjection) attempts.add(toServiceTypes(TYPE_MEDIA_PROJECTION))
+        if (!wantsProjection) attempts.add(toServiceTypes(TYPE_MICROPHONE))
 
         for (serviceTypes in attempts.distinct()) {
             if (serviceTypes == 0) continue
+            if (wantsProjection &&
+                serviceTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION == 0
+            ) {
+                continue
+            }
             try {
                 startForeground(NOTIFICATION_ID, notification, serviceTypes)
                 return true
@@ -130,7 +137,7 @@ class CallForegroundService : Service() {
         }
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

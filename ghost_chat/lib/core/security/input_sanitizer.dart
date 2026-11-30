@@ -16,11 +16,14 @@ class InputSanitizer {
     caseSensitive: false,
   );
   // C0/C1 kontrol karakterleri (\n ve \t hariç)
-  static final RegExp _controlChars =
+  static final RegExp controlChars =
       RegExp(r'[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]');
   // Bidi override (U+202A-U+202E, U+2066-U+2069) Trojan Source ve
   // dosya adı sahteciliği saldırılarını engeller.
-  static final RegExp _bidi = RegExp(r'[\u202A-\u202E\u2066-\u2069\u200E\u200F]');
+  static final RegExp bidiChars =
+      RegExp(r'[\u202A-\u202E\u2066-\u2069\u200E\u200F]');
+  static final RegExp _controlChars = controlChars;
+  static final RegExp _bidi = bidiChars;
 
   /// Mesaj gönderilmeden ve gösterilmeden önce uygulanır.
   static String sanitizeMessage(String input) {
@@ -78,6 +81,7 @@ class FileSecurity {
 
   static const Set<String> allowedDocumentExtensions = {
     'pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'ppt', 'pptx',
+    'zip', 'rar', '7z',
   };
 
   /// Açılmadan önce uyarı gösterilmesi gereken çalıştırılabilir uzantılar.
@@ -96,6 +100,32 @@ class FileSecurity {
 
   static bool isDangerous(String path) =>
       dangerousExtensions.contains(extensionOf(path));
+
+  static bool archiveHeaderOk(String ext, List<int> header) {
+    if (ext == 'zip') {
+      return header.length >= 4 &&
+          header[0] == 0x50 &&
+          header[1] == 0x4B &&
+          (header[2] == 0x03 || header[2] == 0x05 || header[2] == 0x07);
+    }
+    if (ext == 'rar') {
+      return header.length >= 4 &&
+          header[0] == 0x52 &&
+          header[1] == 0x61 &&
+          header[2] == 0x72 &&
+          header[3] == 0x21;
+    }
+    if (ext == '7z') {
+      return header.length >= 6 &&
+          header[0] == 0x37 &&
+          header[1] == 0x7A &&
+          header[2] == 0xBC &&
+          header[3] == 0xAF &&
+          header[4] == 0x27 &&
+          header[5] == 0x1C;
+    }
+    return false;
+  }
 
   /// Gerçek dosya türünü "magic bytes" ile tespit eder (uzantıya güvenmez).
   static String? detectImageMime(Uint8List b) {
@@ -192,13 +222,22 @@ class FileSecurity {
       }
       return null;
     } else if (allowedDocumentExtensions.contains(ext)) {
-      // Doküman doğrulama
       if (size > maxDocumentBytes) {
         return 'Doküman çok büyük (${(size / 1048576).toStringAsFixed(1)} MB). '
             'Sınır: 10 MB.';
       }
-
-      // MIME type kontrolü
+      if (ext == 'zip' || ext == 'rar' || ext == '7z') {
+        final raf = await file.open();
+        try {
+          final header = await raf.read(8);
+          if (!archiveHeaderOk(ext, header)) {
+            return 'Arşiv içeriği uzantıyla uyuşmuyor.';
+          }
+        } finally {
+          await raf.close();
+        }
+        return null;
+      }
       final mimeType = lookupMimeType(file.path);
       if (mimeType == null) {
         return 'Doküman formatı belirlenemedi.';

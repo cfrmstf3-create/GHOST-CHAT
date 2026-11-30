@@ -11,7 +11,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/chat/ghost_view.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
+import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/security/screenshot_service.dart';
 import '../../../../core/security/url_security_service.dart';
@@ -20,8 +23,10 @@ import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
+import '../../../../core/services/voice_note_service.dart';
 import '../../../../core/widgets/ghost_media_gallery_dialog.dart';
 import '../../../../core/widgets/ghost_media_view.dart';
+import '../../../../core/widgets/ghost_report_dialog.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/url_warning_dialog.dart';
 import 'call_screen.dart';
@@ -43,11 +48,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   final _inputFocusNode = FocusNode();
-  // Karşı tarafın yazıyor durumu.
-  bool _isTyping = false;
+  // Karşı tarafın yazıyor durumu (Firestore üzerinden gerçek zamanlı).
+  bool _isPartnerTyping = false;
+  StreamSubscription<bool>? _partnerTypingSub;
   Timer? _typingTimer;
+  bool _sentTypingTrue = false;
   File? _selectedImage;
   bool _isUploading = false;
+  bool _isRecordingVoice = false;
+  String _ghostLife = '';
+
+  // Yanıtlama ve düzenleme durumu
+  ChatMessageItem? _replyingTo;
+  ChatMessageItem? _editingItem;
 
   Stream<DocumentSnapshot>? _userStream;
   late final Stream<QuerySnapshot> _messagesStream;
@@ -68,10 +81,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppDataService.instance.addListener(_onChatPrefs);
     final otherUid = _otherUid;
     if (otherUid.isNotEmpty) {
       AppDataService.instance.markMessagesAsRead(otherUid);
+      FirestoreService.markConversationRead(otherUid);
+      _partnerTypingSub =
+          FirestoreService.watchPartnerTyping(otherUid).listen((active) {
+        if (mounted && _isPartnerTyping != active) {
+          setState(() => _isPartnerTyping = active);
+        }
+      });
     }
+    _messageController.addListener(_handleLocalTyping);
     // Akışlar her yeniden çizimde yeniden abone olmasın diye bir kez oluşturulur.
     _userStream = FirestoreService.getUserStream(widget.otherUser['uid'] ?? '');
     _messagesStream =
@@ -91,14 +113,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     });
   }
 
+  void _onChatPrefs() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    AppDataService.instance.removeListener(_onChatPrefs);
     WidgetsBinding.instance.removeObserver(this);
     // Screenshot protection'ı devre dışı bırak
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.disableScreenshotProtection();
     }
     _typingTimer?.cancel();
+    _partnerTypingSub?.cancel();
+    if (_sentTypingTrue && _otherUid.isNotEmpty) {
+      FirestoreService.setTypingStatus(_otherUid, false);
+    }
+    if (_isRecordingVoice) {
+      VoiceNoteService.instance.cancelRecording();
+    }
+    _messageController.removeListener(_handleLocalTyping);
     _messageController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
@@ -132,21 +167,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _lastViewInsetBottom = bottomInset;
   }
 
-  // Yazıyor göstergesi — mesaj kutusu değişince çağrılır
-  void _onMessageChanged(String val) {
-    if (!mounted) return;
-    if (val.trim().isNotEmpty && !_isTyping) {
-      setState(() => _isTyping = true);
-    }
-    _typingTimer?.cancel();
-    _typingTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _isTyping = false);
-    });
-    if (val.trim().isEmpty && _isTyping) {
-      setState(() => _isTyping = false);
-    }
-  }
-
   Future<void> _pickImage() async {
     final file = await MediaService.pickImage();
     if (file != null && mounted) {
@@ -158,8 +178,92 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     setState(() => _selectedImage = null);
   }
 
+  void _handleLocalTyping() {
+    final other = _otherUid;
+    if (other.isEmpty) return;
+    final hasText = _messageController.text.trim().isNotEmpty;
+    if (hasText && !_sentTypingTrue) {
+      _sentTypingTrue = true;
+      FirestoreService.setTypingStatus(other, true);
+    }
+    _typingTimer?.cancel();
+    if (hasText) {
+      _typingTimer = Timer(const Duration(seconds: 3), () {
+        _sentTypingTrue = false;
+        FirestoreService.setTypingStatus(other, false);
+      });
+    } else if (_sentTypingTrue) {
+      _sentTypingTrue = false;
+      FirestoreService.setTypingStatus(other, false);
+    }
+  }
+
+  Future<void> _toggleVoiceRecording() async {
+    if (_isRecordingVoice) {
+      setState(() => _isRecordingVoice = false);
+      final recorded = await VoiceNoteService.instance.stopRecording();
+      if (recorded == null) {
+        if (mounted) {
+          showGhostToast(
+            context,
+            AppL10n.instance.tr(
+              'Sesli mesaj kaydedilemedi.',
+              'Could not record voice note.',
+            ),
+            type: GhostToastType.warning,
+          );
+        }
+        return;
+      }
+      AppDataService.instance.sendDirectMessage(
+        _otherUid,
+        '',
+        audioDataUri: recorded.dataUri,
+        audioDurationSec: recorded.durationSec,
+        replyToId: _replyingTo?.id,
+        replyToText: _replyingTo?.text,
+        replyToSender: _replyingTo != null
+            ? (_replyingTo!.isMe ? 'Sen' : _displayName)
+            : null,
+        ghostLife: _ghostLife,
+      );
+      if (mounted) setState(() => _replyingTo = null);
+    } else {
+      final ok = await VoiceNoteService.instance.startRecording();
+      if (ok && mounted) {
+        setState(() => _isRecordingVoice = true);
+        showGhostToast(
+          context,
+          AppL10n.instance.tr(
+            '🎤 Kaydediliyor... Göndermek için tekrar mikrofon simgesine dokun.',
+            '🎤 Recording... Tap mic again to send.',
+          ),
+          duration: const Duration(seconds: 2),
+        );
+      } else if (mounted) {
+        showGhostToast(
+          context,
+          AppL10n.instance.tr(
+            'Mikrofona erişilemedi.',
+            'Microphone unavailable.',
+          ),
+          type: GhostToastType.error,
+        );
+      }
+    }
+  }
+
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
+    if (_editingItem != null) {
+      final editing = _editingItem!;
+      if (text.isEmpty) return;
+      _messageController.clear();
+      setState(() => _editingItem = null);
+      await AppDataService.instance
+          .editDirectMessage(_otherUid, editing.id, text);
+      return;
+    }
     if (text.isEmpty && _selectedImage == null) return;
 
     String? imageUrl;
@@ -201,20 +305,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
 
     try {
-      if (FirestoreService.isAvailable) {
-        await FirestoreService.sendMessage(
-          receiverUid: widget.otherUser['uid'],
-          messageText: text,
-          mediaUrl: imageUrl,
-        );
-      }
+      final replyTarget = _replyingTo;
+      final replySenderLabel =
+          replyTarget != null ? (replyTarget.isMe ? 'Sen' : _displayName) : null;
+
+      // AppDataService.sendDirectMessage E2EE şifreleyip Firestore'a yazar ve Push tetikler
       AppDataService.instance.sendDirectMessage(
         widget.otherUser['uid'],
         text,
         imageUrl: imageUrl,
+        replyToId: replyTarget?.id,
+        replyToText: replyTarget?.text,
+        replyToSender: replySenderLabel,
+        ghostLife: _ghostLife,
       );
       _messageController.clear();
-      if (mounted) setState(() => _selectedImage = null);
+      if (_sentTypingTrue) {
+        _sentTypingTrue = false;
+        FirestoreService.setTypingStatus(_otherUid, false);
+      }
+      if (mounted) {
+        setState(() {
+          _selectedImage = null;
+          _replyingTo = null;
+        });
+      }
 
       final currentUid = AppDataService.instance.currentUser.uid.isNotEmpty
           ? AppDataService.instance.currentUser.uid
@@ -231,9 +346,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           userUid: widget.otherUser['uid'],
           type: 'message',
           title: 'Yeni Mesaj',
-          body: text.isNotEmpty
-              ? '$currentUsername: $text'
-              : '$currentUsername sana bir fotoğraf gönderdi',
+          body: _ghostLife.isNotEmpty
+              ? '$currentUsername tek bakışlık bir gönderi yolladı'
+              : (text.isNotEmpty
+                  ? '$currentUsername: $text'
+                  : '$currentUsername sana bir fotoğraf gönderdi'),
           relatedUserUid: currentUid,
         );
       }
@@ -255,6 +372,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         widget.otherUser['uid'],
         text,
         imageUrl: imageUrl,
+        ghostLife: _ghostLife,
       );
       _messageController.clear();
       if (mounted) setState(() => _selectedImage = null);
@@ -288,11 +406,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  bool _presenceFresh(Map<String, dynamic> data) {
+    if (data['isOnline'] != true) return false;
+    final raw = data['lastSeen'];
+    DateTime? seen;
+    if (raw is Timestamp) seen = raw.toDate();
+    if (raw is String) seen = DateTime.tryParse(raw);
+    if (seen == null) return false;
+    return DateTime.now().difference(seen) <= const Duration(seconds: 90);
+  }
+
   /// Firestore akışı yoksa yerel veriden çevrimiçi bilgisini çıkarır.
   bool _fallbackOnline() {
     final uid = _otherUid;
     for (final u in AppDataService.instance.allUsers) {
-      if (u.uid == uid) return u.isOnline;
+      if (u.uid == uid) return u.isRecentlyActive;
     }
     return widget.otherUser['isOnline'] == true;
   }
@@ -355,15 +483,34 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             (doc.data() as Map<String, dynamic>?) ?? const {};
                         final ts = message['createdAt'];
                         final sender = message['senderUid']?.toString() ?? '';
+                        if (sender == _otherUid && message['isRead'] != true) {
+                          FirestoreService.markMessageAsRead(doc.id);
+                        }
+                        final rawReacts = message['reactions'];
+                        final reacts = rawReacts is Map
+                            ? rawReacts.map((k, v) => MapEntry('$k', '$v'))
+                            : const <String, String>{};
                         return ChatMessageItem(
                           id: doc.id,
                           senderUid: sender,
                           text: (message['messageText'] ?? '').toString(),
                           imageUrl: message['imageUrl'] as String? ??
                               message['mediaUrl'] as String?,
+                          audioDataUri: message['audioDataUri'] as String?,
+                          audioDurationSec:
+                              (message['audioDurationSec'] as num?)?.toInt(),
+                          replyToText: message['replyToText'] as String?,
+                          replyToSender: message['replyToSender'] as String?,
+                          isEdited: message['isEdited'] == true,
+                          reactions: reacts,
                           isMe: sender == myUid,
                           time: ts is Timestamp ? ts.toDate() : null,
                           isRead: message['isRead'] == true,
+                          ghostLife: '${message['ghostLife'] ?? ''}',
+                          ghostExpiresAt: DateTime.tryParse(
+                              '${message['ghostExpiresAt'] ?? ''}'),
+                          ghostOpenedAt: DateTime.tryParse(
+                              '${message['ghostOpenedAt'] ?? ''}'),
                         );
                       }).toList();
                     } else {
@@ -380,6 +527,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                       onMessageLongPress: (item, _) =>
                           _showMobileMessageActions(item),
+                      onToggleReaction: (item, emoji) => AppDataService.instance
+                          .toggleDirectMessageReaction(_otherUid, item.id, emoji),
                     );
                   },
                 );
@@ -388,13 +537,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
 
           // Yazıyor göstergesi
-          if (_isTyping)
+          if (_isPartnerTyping)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
               child: Row(
                 children: [
                   Text(
-                    '${widget.otherUser['username']} yazıyor',
+                    '$_displayName ${AppL10n.instance.tr('yazıyor', 'is typing')}',
                     style: TextStyle(
                       fontSize: 12,
                       color: AppColors.hintText,
@@ -403,6 +552,53 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                   const SizedBox(width: 8),
                   const _TypingIndicator(),
+                ],
+              ),
+            ),
+
+          if (_replyingTo != null || _editingItem != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceColor,
+                border: Border(top: BorderSide(color: AppColors.borderColor)),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _editingItem != null
+                        ? Icons.edit_outlined
+                        : Icons.reply_rounded,
+                    size: 18,
+                    color: AppColors.accent,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _editingItem != null
+                          ? '${AppL10n.instance.tr('Mesaj düzenleniyor', 'Editing message')}: ${_editingItem!.text}'
+                          : '${AppL10n.instance.tr('Yanıtlanıyor', 'Replying')}: ${_replyingTo!.text.isNotEmpty ? _replyingTo!.text : 'Medya'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: AppColors.secondaryText,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                  GhostIconButton(
+                    icon: Icons.close_rounded,
+                    size: 28,
+                    onPressed: () {
+                      setState(() {
+                        if (_editingItem != null) {
+                          _messageController.clear();
+                        }
+                        _replyingTo = null;
+                        _editingItem = null;
+                      });
+                    },
+                  ),
                 ],
               ),
             ),
@@ -434,11 +630,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     sending: _isUploading,
                     hasAttachment: _selectedImage != null,
                     hint: isMutual
-                        ? 'Mesaj yaz...'
-                        : 'Mesajlaşmak için karşılıklı takipleşin (GT)',
+                        ? AppL10n.instance.tr('Mesaj yaz...', 'Write a message...')
+                        : AppL10n.instance.tr(
+                            'Mesajlaşmak için karşılıklı takipleşin (GT)',
+                            'Follow each other to message',
+                          ),
                     onAttach: isMutual ? _pickImage : null,
                     onSend: _sendMessage,
                     submitOnEnter: chatIsDesktopPlatform,
+                      extraActions: [
+                      GhostIconButton(
+                        icon: Icons.timer_outlined,
+                        active: _ghostLife.isNotEmpty,
+                        tooltip: _ghostLife.isEmpty
+                            ? 'Tek bakışlık gönder'
+                            : 'Tek bakış: ${GhostView.label(_ghostLife)}',
+                        onPressed: isMutual
+                            ? () => setState(() {
+                                  const order = ['', 'once', 'hour', 'tonight'];
+                                  final i = order.indexOf(_ghostLife);
+                                  _ghostLife = order[(i + 1) % order.length];
+                                })
+                            : null,
+                      ),
+                      GhostIconButton(
+                        icon: _isRecordingVoice
+                            ? Icons.stop_circle_rounded
+                            : Icons.mic_none_rounded,
+                        active: _isRecordingVoice,
+                        color: _isRecordingVoice ? AppColors.errorColor : null,
+                        tooltip: _isRecordingVoice
+                            ? AppL10n.instance
+                                .tr('Kaydı Gönder', 'Send Voice Note')
+                            : AppL10n.instance
+                                .tr('Sesli Mesaj', 'Voice Note'),
+                        onPressed: isMutual ? _toggleVoiceRecording : null,
+                      ),
+                    ],
                   ),
                 ],
               );
@@ -466,7 +694,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           bool isOnline;
           if (snapshot.hasData) {
             final userData = snapshot.data!.data() as Map<String, dynamic>?;
-            isOnline = userData?['isOnline'] ?? false;
+            isOnline = userData == null
+                ? false
+                : _presenceFresh(userData);
           } else {
             isOnline = _fallbackOnline();
           }
@@ -496,7 +726,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      isOnline ? 'Çevrimiçi' : 'Çevrimdışı',
+                      isOnline
+                          ? 'Çevrimiçi'
+                          : (AppDataService.instance
+                                  .findUserByUid(
+                                      widget.otherUser['uid']?.toString() ?? '')
+                                  ?.onlineStatusText ??
+                              'Çevrimdışı'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -532,12 +768,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           tooltip: '256-Bit Şifreleme & Kalkan',
           onPressed: () => _showEncryptionSecurityModal(context),
         ),
+        GhostIconButton(
+          icon: Icons.flag_outlined,
+          tooltip: 'Kullanıcıyı Bildir',
+          onPressed: () => GhostReportDialog.show(
+            context,
+            targetId: _otherUid,
+            targetType: 'user',
+            targetLabel: _displayName,
+          ),
+        ),
         const SizedBox(width: 8),
       ],
     );
   }
 
   void _showMobileMessageActions(ChatMessageItem item) {
+    const quickEmojis = ['❤️', '👍', '😂', '🔥', '😮', '👏'];
+    final l10n = AppL10n.instance;
+
     showModalBottomSheet(
       context: context,
       backgroundColor: AppColors.surfaceColor,
@@ -551,25 +800,93 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             children: [
               const _SheetHandle(),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final emoji in quickEmojis)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          AppDataService.instance.toggleDirectMessageReaction(
+                            _otherUid,
+                            item.id,
+                            emoji,
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Text(emoji, style: const TextStyle(fontSize: 24)),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Divider(color: AppColors.borderColor, height: 8),
+              GhostListTile(
+                icon: Icons.reply_rounded,
+                title: l10n.tr('Yanıtla', 'Reply'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _editingItem = null;
+                    _replyingTo = item;
+                  });
+                  _inputFocusNode.requestFocus();
+                },
+              ),
+              if (item.isMe && item.text.isNotEmpty)
+                GhostListTile(
+                  icon: Icons.edit_outlined,
+                  title: l10n.tr('Mesajı düzenle', 'Edit message'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    setState(() {
+                      _replyingTo = null;
+                      _editingItem = item;
+                      _messageController.text = item.text;
+                      _messageController.selection = TextSelection.fromPosition(
+                        TextPosition(offset: item.text.length),
+                      );
+                    });
+                    _inputFocusNode.requestFocus();
+                  },
+                ),
               if (item.text.isNotEmpty)
                 GhostListTile(
                   icon: Icons.copy_rounded,
-                  title: 'Metni kopyala',
+                  title: l10n.tr('Metni kopyala', 'Copy text'),
                   onTap: () {
                     Navigator.pop(ctx);
                     Clipboard.setData(ClipboardData(text: item.text));
-                    showGhostToast(context, 'Mesaj panoya kopyalandı',
-                        type: GhostToastType.success);
+                    showGhostToast(
+                      context,
+                      l10n.tr('Mesaj panoya kopyalandı', 'Copied to clipboard'),
+                      type: GhostToastType.success,
+                    );
                   },
                 ),
               if (item.imageUrl != null && item.imageUrl!.isNotEmpty)
                 GhostListTile(
                   icon: Icons.image_outlined,
-                  title: 'Görseli aç',
+                  title: l10n.tr('Görseli aç', 'Open image'),
                   onTap: () {
                     Navigator.pop(ctx);
                     GhostMediaGalleryDialog.show(context,
                         imageUrl: item.imageUrl!, title: 'Paylaşılan Medya');
+                  },
+                ),
+              if (item.isMe)
+                GhostListTile(
+                  icon: Icons.delete_outline_rounded,
+                  title: l10n.tr('Mesajı sil', 'Delete message'),
+                  variant: GhostButtonVariant.danger,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    AppDataService.instance
+                        .deleteDirectMessage(_otherUid, item.id);
                   },
                 ),
             ],
@@ -580,13 +897,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showEncryptionSecurityModal(BuildContext context) {
-    final myUid = AppDataService.instance.currentUser.uid;
     final otherUid = widget.otherUser['uid']?.toString() ?? '';
     final otherName = widget.otherUser['fullName'] ??
         widget.otherUser['username'] ??
         'Kullanıcı';
-    final safetyCode =
-        GhostGuardService.instance.generateSafetyFingerprint(myUid, otherUid);
+    final safetyFuture =
+        GhostGuardService.instance.getCryptographicSafetyNumber(otherUid);
+    final keyChanged = E2EEService.instance.hasUnverifiedKeyChange(otherUid);
 
     showModalBottomSheet(
       context: context,
@@ -608,14 +925,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   height: 56,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(AppRadius.lg),
-                    color: AppColors.successColor.withOpacity(0.14),
+                    color: (keyChanged
+                            ? AppColors.warningColor
+                            : AppColors.successColor)
+                        .withOpacity(0.14),
                   ),
-                  child: const Icon(Icons.lock_rounded,
-                      color: AppColors.successColor, size: 28),
+                  child: Icon(
+                    keyChanged
+                        ? Icons.warning_amber_rounded
+                        : Icons.lock_rounded,
+                    color: keyChanged
+                        ? AppColors.warningColor
+                        : AppColors.successColor,
+                    size: 28,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  '256-Bit Uçtan Uca Şifreleme (Beta)',
+                  keyChanged
+                      ? 'Güvenlik Anahtarı Değişti!'
+                      : 'X25519 + AES-256-GCM Uçtan Uca Şifreleme',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.primaryText,
                     fontWeight: FontWeight.w700,
@@ -624,7 +954,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Bu sohbetteki mesajlar, aramalar ve paylaşımlar cihazınızda şifrelenir. Ghost sunucuları dahil 3. şahıslar verileri okuyamaz veya dinleyemez. Bu özellik entegrasyon sürecindedir.',
+                  keyChanged
+                      ? '$otherName cihazını değiştirmiş olabilir. Güvenlik numarasını karşı tarafla doğruladıktan sonra yeni anahtarı onaylayın.'
+                      : 'Bu sohbetteki mesajlar ve WebRTC aramaları X25519 ECDH + AES-256-GCM ile cihazınızda şifrelenir. Aşağıdaki 60 haneli güvenlik numarasını karşı tarafla doğrulayabilirsiniz.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       color: AppColors.secondaryText,
@@ -643,26 +975,59 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: Column(
                     children: [
                       Text(
-                        'Güvenlik Kodu ($otherName ile)',
+                        'Kriptografik Güvenlik Numarası ($otherName)',
                         style: TextStyle(
                             color: AppColors.secondaryText, fontSize: 12),
                       ),
                       const SizedBox(height: 6),
-                      SelectableText(
-                        safetyCode,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: AppColors.successColor,
-                          fontFamily: 'monospace',
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                          letterSpacing: 2,
-                        ),
+                      FutureBuilder<String?>(
+                        future: safetyFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            );
+                          }
+                          final code = snapshot.data ??
+                              'Karşı taraf henüz E2EE anahtarı yayımlamadı';
+                          return SelectableText(
+                            code,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: snapshot.data != null
+                                  ? AppColors.successColor
+                                  : AppColors.textMuted,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              letterSpacing: 1.5,
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 18),
+                if (keyChanged) ...[
+                  GhostButton(
+                    label: 'Yeni Anahtarı Onayla',
+                    icon: Icons.verified_user_rounded,
+                    expand: true,
+                    onPressed: () async {
+                      await E2EEService.instance.acceptKeyChange(otherUid);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 GhostButton(
                   label: 'Anladım',
                   expand: true,
@@ -745,22 +1110,35 @@ String chatDateLabel(DateTime dt) {
 String chatPreviewText(GhostChatMessage msg, String myUid) {
   final body = msg.text.trim().isNotEmpty
       ? msg.text.trim().replaceAll(RegExp(r'\s+'), ' ')
-      : ((msg.imageUrl != null && msg.imageUrl!.isNotEmpty) ? 'Fotoğraf' : '');
+      : ((msg.audioDataUri != null && msg.audioDataUri!.isNotEmpty)
+          ? '🎤 Sesli mesaj'
+          : ((msg.imageUrl != null && msg.imageUrl!.isNotEmpty)
+              ? '📷 Fotoğraf'
+              : ''));
   return msg.senderUid == myUid ? 'Sen: $body' : body;
 }
 
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
-/// Görünüm katmanının kullandığı sade mesaj modeli.
+/// Görünüm katmanının kullandığı zengin mesaj modeli.
 class ChatMessageItem {
   final String id;
   final String senderUid;
   final String text;
   final String? imageUrl;
+  final String? audioDataUri;
+  final int? audioDurationSec;
+  final String? replyToText;
+  final String? replyToSender;
+  final bool isEdited;
+  final Map<String, String> reactions;
   final bool isMe;
   final DateTime? time;
   final bool isRead;
+  final String ghostLife;
+  final DateTime? ghostExpiresAt;
+  final DateTime? ghostOpenedAt;
 
   /// Orijinal mesaj nesnesi (ör. [GhostChatMessage]).
   final Object? source;
@@ -770,9 +1148,18 @@ class ChatMessageItem {
     required this.senderUid,
     required this.text,
     this.imageUrl,
+    this.audioDataUri,
+    this.audioDurationSec,
+    this.replyToText,
+    this.replyToSender,
+    this.isEdited = false,
+    this.reactions = const {},
     required this.isMe,
     this.time,
     required this.isRead,
+    this.ghostLife = '',
+    this.ghostExpiresAt,
+    this.ghostOpenedAt,
     this.source,
   });
 
@@ -782,18 +1169,39 @@ class ChatMessageItem {
         senderUid: msg.senderUid,
         text: msg.text,
         imageUrl: msg.imageUrl,
+        audioDataUri: msg.audioDataUri,
+        audioDurationSec: msg.audioDurationSec,
+        replyToText: msg.replyToText,
+        replyToSender: msg.replyToSender,
+        isEdited: msg.isEdited,
+        reactions: msg.reactions,
         isMe: msg.senderUid == myUid,
         time: msg.timestamp,
         isRead: msg.isRead,
+        ghostLife: msg.ghostLife,
+        ghostExpiresAt: msg.ghostExpiresAt,
+        ghostOpenedAt: msg.ghostOpenedAt,
         source: msg,
       );
 
+  bool get isGhost => GhostView.isLife(ghostLife);
+
+  bool get ghostSpent => GhostView.spent(
+        life: ghostLife,
+        text: text,
+        openedAt: ghostOpenedAt,
+        expiresAt: ghostExpiresAt,
+      );
+
   bool get hasImage => imageUrl != null && imageUrl!.isNotEmpty;
+  bool get hasAudio => audioDataUri != null && audioDataUri!.isNotEmpty;
+  bool get hasReply =>
+      (replyToText != null && replyToText!.isNotEmpty) ||
+      (replyToSender != null && replyToSender!.isNotEmpty);
 }
 
 /// Kronolojik mesaj listesini en yeni altta olacak şekilde, gruplanmış
-/// balonlar ve tarih ayırıcılarıyla çizer. Liste ters (reverse) çalışır;
-/// yani kaydırma ofseti 0 = en alt.
+/// balonlar ve tarih ayırıcılarıyla çizer.
 class ChatMessageList extends StatelessWidget {
   final List<ChatMessageItem> messages;
   final ScrollController? controller;
@@ -802,6 +1210,7 @@ class ChatMessageList extends StatelessWidget {
       onMessageContextMenu;
   final void Function(ChatMessageItem item, Offset globalPosition)?
       onMessageLongPress;
+  final void Function(ChatMessageItem item, String emoji)? onToggleReaction;
   final Widget? header;
 
   const ChatMessageList({
@@ -811,6 +1220,7 @@ class ChatMessageList extends StatelessWidget {
     this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     this.onMessageContextMenu,
     this.onMessageLongPress,
+    this.onToggleReaction,
     this.header,
   });
 
@@ -864,6 +1274,7 @@ class ChatMessageList extends StatelessWidget {
                 groupedWithNext: groupedNext,
                 onContextMenu: onMessageContextMenu,
                 onLongPress: onMessageLongPress ?? onMessageContextMenu,
+                onToggleReaction: onToggleReaction,
               ),
             ),
           ],
@@ -904,6 +1315,92 @@ class ChatDateSeparator extends StatelessWidget {
   }
 }
 
+/// Tek bakışlık özel mesaj: açılmadan mühürlü, açılınca kaybolur.
+class _GhostSeal extends StatelessWidget {
+  final ChatMessageItem item;
+  final Color color;
+  const _GhostSeal({required this.item, required this.color});
+
+  Future<void> _open(BuildContext context) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Bu bir kez görünecek'),
+        content: Text(
+          '${GhostView.label(item.ghostLife)} içinde açılmazsa kaybolur. Açtıktan sonra iki taraftan da silinir.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Aç'),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(GhostView.label(item.ghostLife)),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (item.hasImage)
+                GhostMediaView(
+                  imageSource: item.imageUrl!,
+                  width: 260,
+                  height: 180,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              if (item.hasAudio)
+                TextButton(
+                  onPressed: () => VoiceNoteService.instance
+                      .playVoiceNote(item.audioDataUri!),
+                  child: Text(
+                    'Ses kaydı · ${item.audioDurationSec ?? 0} sn',
+                  ),
+                ),
+              if (item.text.isNotEmpty && item.text != GhostView.tombstone)
+                Text(item.text),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Kapat'),
+          ),
+        ],
+      ),
+    );
+    await AppDataService.instance.consumeGhostMessage(item.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (item.ghostSpent) {
+      final expired = item.ghostOpenedAt == null && item.text != GhostView.tombstone;
+      return Text(
+        expired ? 'Süresi doldu' : 'Açıldı',
+        style: TextStyle(color: color, fontWeight: FontWeight.w600),
+      );
+    }
+    return TextButton(
+      onPressed: () => _open(context),
+      child: Text(
+        'Tek bakış · ${GhostView.label(item.ghostLife)} · aç',
+        style: TextStyle(color: color),
+      ),
+    );
+  }
+}
+
 /// Tek bir mesaj balonu.
 class ChatMessageBubble extends StatelessWidget {
   final ChatMessageItem item;
@@ -912,6 +1409,7 @@ class ChatMessageBubble extends StatelessWidget {
   final void Function(ChatMessageItem item, Offset globalPosition)?
       onContextMenu;
   final void Function(ChatMessageItem item, Offset globalPosition)? onLongPress;
+  final void Function(ChatMessageItem item, String emoji)? onToggleReaction;
 
   const ChatMessageBubble({
     super.key,
@@ -920,6 +1418,7 @@ class ChatMessageBubble extends StatelessWidget {
     this.groupedWithNext = false,
     this.onContextMenu,
     this.onLongPress,
+    this.onToggleReaction,
   });
 
   void _onLink(BuildContext context, String? href) async {
@@ -943,6 +1442,7 @@ class ChatMessageBubble extends StatelessWidget {
 
     // URL güvenlik kontrolü
     final safetyResult = await UrlSecurityService.checkUrlSafety(url);
+    if (!context.mounted) return;
 
     if (safetyResult.requiresWarning) {
       // Uyarı dialog'u göster
@@ -951,6 +1451,7 @@ class ChatMessageBubble extends StatelessWidget {
         url: url,
         safetyResult: safetyResult,
       );
+      if (!context.mounted) return;
 
       if (shouldOpen == true) {
         // Kullanıcı "Yine de Aç" dedi, oturum whitelist'ine ekle
@@ -1016,6 +1517,22 @@ class ChatMessageBubble extends StatelessWidget {
         final metaRow = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (item.isGhost && isMe && !item.ghostSpent)
+              Text(
+                'Tek bakış',
+                style: TextStyle(fontSize: 10.5, color: meta, height: 1),
+              ),
+            if (item.isEdited) ...[
+              Text(
+                AppL10n.instance.tr('(düzenlendi) ', '(edited) '),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: meta,
+                  fontStyle: FontStyle.italic,
+                  height: 1,
+                ),
+              ),
+            ],
             if (item.time != null)
               Text(
                 chatClockTime(item.time!),
@@ -1026,11 +1543,109 @@ class ChatMessageBubble extends StatelessWidget {
               Icon(
                 item.isRead ? Icons.done_all_rounded : Icons.done_rounded,
                 size: 14,
-                color: item.isRead ? const Color(0xFFBAE6FD) : meta,
+                color: item.isRead ? const Color(0xFF38BDF8) : meta,
               ),
             ],
           ],
         );
+
+        Widget? replyHeader;
+        if (item.hasReply) {
+          replyHeader = Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(isMe ? 0.18 : 0.14),
+              borderRadius: BorderRadius.circular(8),
+              border: Border(
+                left: BorderSide(
+                  color: isMe ? Colors.white70 : AppColors.accent,
+                  width: 3,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.replyToSender != null &&
+                    item.replyToSender!.isNotEmpty)
+                  Text(
+                    item.replyToSender!,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isMe ? Colors.white : AppColors.accent,
+                    ),
+                  ),
+                Text(
+                  item.replyToText ?? '',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: fg.withOpacity(0.82),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        Widget? voiceBlock;
+        if (item.hasAudio) {
+          final dur = item.audioDurationSec ?? 1;
+          voiceBlock = InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () =>
+                VoiceNoteService.instance.playVoiceNote(item.audioDataUri!),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isMe
+                          ? Colors.white.withOpacity(0.22)
+                          : AppColors.accentSoft,
+                    ),
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      color: isMe ? Colors.white : AppColors.accent,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        AppL10n.instance
+                            .tr('Sesli Mesaj', 'Voice Note'),
+                        style: TextStyle(
+                          color: fg,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Text(
+                        '0:${dur.toString().padLeft(2, '0')}',
+                        style: TextStyle(color: meta, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 12),
+                  metaRow,
+                ],
+              ),
+            ),
+          );
+        }
 
         Widget? textBlock;
         if (hasText) {
@@ -1053,7 +1668,9 @@ class ChatMessageBubble extends StatelessWidget {
         }
 
         Widget content;
-        if (item.hasImage) {
+        if (item.isGhost && (item.ghostSpent || !isMe)) {
+          content = _GhostSeal(item: item, color: fg);
+        } else if (item.hasImage) {
           final image = MouseRegion(
             cursor: SystemMouseCursors.click,
             child: GestureDetector(
@@ -1133,8 +1750,24 @@ class ChatMessageBubble extends StatelessWidget {
                 ),
             ],
           );
+        } else if (voiceBlock != null) {
+          content = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (replyHeader != null) replyHeader,
+              voiceBlock,
+            ],
+          );
         } else {
-          content = textBlock ?? metaRow;
+          final inner = textBlock ?? metaRow;
+          content = replyHeader != null
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [replyHeader, inner],
+                )
+              : inner;
         }
 
         final bubble = Container(
@@ -1152,16 +1785,65 @@ class ChatMessageBubble extends StatelessWidget {
           child: content,
         );
 
+        // Emoji tepkilerini grupla (emoji -> sayı)
+        final groupedReactions = <String, int>{};
+        for (final emoji in item.reactions.values) {
+          if (emoji.isNotEmpty) {
+            groupedReactions[emoji] = (groupedReactions[emoji] ?? 0) + 1;
+          }
+        }
+
         return Align(
           alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-          child: GestureDetector(
-            onSecondaryTapDown: onContextMenu == null
-                ? null
-                : (d) => onContextMenu!(item, d.globalPosition),
-            onLongPressStart: onLongPress == null
-                ? null
-                : (d) => onLongPress!(item, d.globalPosition),
-            child: bubble,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                onSecondaryTapDown: onContextMenu == null
+                    ? null
+                    : (d) => onContextMenu!(item, d.globalPosition),
+                onLongPressStart: onLongPress == null
+                    ? null
+                    : (d) => onLongPress!(item, d.globalPosition),
+                child: bubble,
+              ),
+              if (groupedReactions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      for (final entry in groupedReactions.entries)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: onToggleReaction == null
+                              ? null
+                              : () => onToggleReaction!(item, entry.key),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.cardColor,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: AppColors.borderColor),
+                            ),
+                            child: Text(
+                              '${entry.key} ${entry.value}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: AppColors.primaryText,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -1172,7 +1854,10 @@ class ChatMessageBubble extends StatelessWidget {
     final codeBg =
         isMe ? Colors.black.withOpacity(0.22) : AppColors.veryLightGray;
     return MarkdownStyleSheet(
-      p: TextStyle(color: fg, fontSize: 14.5, height: 1.38),
+      p: TextStyle(
+          color: fg,
+          fontSize: AppDataService.instance.chatFontSize,
+          height: 1.38),
       a: TextStyle(
         color: isMe ? Colors.white : AppColors.lightNeonPurple,
         decoration: TextDecoration.underline,
@@ -1271,11 +1956,13 @@ class _ChatComposerState extends State<ChatComposer> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
-    if (!isEnter || HardwareKeyboard.instance.isShiftPressed)
+    if (!isEnter || HardwareKeyboard.instance.isShiftPressed) {
       return KeyEventResult.ignored;
+    }
     // IME kompozisyonu sürerken Enter'ı yutma.
-    if (widget.controller.value.composing.isValid)
+    if (widget.controller.value.composing.isValid) {
       return KeyEventResult.ignored;
+    }
     if (widget.enabled && !widget.sending) widget.onSend();
     return KeyEventResult.handled;
   }
@@ -1340,7 +2027,7 @@ class _ChatComposerState extends State<ChatComposer> {
                               cursorColor: AppColors.primaryNeonPurple,
                               style: TextStyle(
                                   color: AppColors.primaryText,
-                                  fontSize: 14.5,
+                                  fontSize: AppDataService.instance.chatFontSize,
                                   height: 1.35),
                               onTap: () {
                                 if (_showEmoji && !chatIsDesktopPlatform) {
@@ -1677,7 +2364,7 @@ class ChatConversationTile extends StatelessWidget {
                 imageUrl: user.profileImageUrl,
                 name: name,
                 size: avatarSize,
-                isOnline: user.isOnline ? true : null,
+                isOnline: user.isRecentlyActive ? true : null,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1700,6 +2387,17 @@ class ChatConversationTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (user.isRecentlyActive) ...[
+                          const SizedBox(width: 5),
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(0xFF10B981),
+                            ),
+                          ),
+                        ],
                         if (user.isVerified) ...[
                           const SizedBox(width: 4),
                           Icon(Icons.verified_rounded,
@@ -1907,7 +2605,7 @@ class _ChatUserPickerState extends State<ChatUserPicker> {
                 imageUrl: u.profileImageUrl,
                 name: name,
                 size: 38,
-                isOnline: u.isOnline ? true : null,
+                isOnline: u.isRecentlyActive ? true : null,
               ),
               title: name,
               subtitle: '@${u.username}',

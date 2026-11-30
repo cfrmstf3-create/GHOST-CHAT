@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 import 'package:mime/mime.dart';
+import '../security/auth_token_manager.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
 import '../security/watermark_service.dart';
@@ -11,6 +13,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 class MediaService {
   static const String _storageBucket = 'ghost-chat-ae9f9.appspot.com';
+  // Blaze olmadan ücretsiz Cloudinary unsigned upload desteği (opsiyonel)
+  static const String _cloudinaryCloud =
+      String.fromEnvironment('GHOST_CLOUDINARY_CLOUD', defaultValue: '');
+  static const String _cloudinaryPreset =
+      String.fromEnvironment('GHOST_CLOUDINARY_PRESET', defaultValue: '');
+  // Firestore doküman sınırı (1 MB) aşılmaması için Base64 fallback tavanı.
+  static const int _maxBase64FallbackBytes = 350 * 1024;
 
   /// Masaüstü ve tüm platformlarda dosya/resim seçici açar.
   static Future<File?> pickImage() async {
@@ -40,7 +49,7 @@ class MediaService {
     return null;
   }
 
-  /// Video seçici açar (.mp4, .mkv, .mov, .webm, .avi)
+  /// Video seçici açar (.mp4, .mkv, .mov, .webm, .avi) ve güvenlik kontrolü uygular.
   static Future<File?> pickVideo() async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -52,7 +61,13 @@ class MediaService {
       if (result != null && result.files.isNotEmpty) {
         final path = result.files.single.path;
         if (path != null && path.isNotEmpty) {
-          return File(path);
+          final file = File(path);
+          final err = await FileSecurity.validateFileUpload(file);
+          if (err != null) {
+            debugPrint('Güvenlik uyarısı (video): $err');
+            return null;
+          }
+          return file;
         }
       }
     } catch (e) {
@@ -61,7 +76,7 @@ class MediaService {
     return null;
   }
 
-  /// Genel dosya seçici.
+  /// Genel dosya seçici (çalıştırılabilir / tehlikeli dosyaları engeller).
   static Future<File?> pickAnyFile() async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -71,7 +86,13 @@ class MediaService {
       if (result != null && result.files.isNotEmpty) {
         final path = result.files.single.path;
         if (path != null && path.isNotEmpty) {
-          return File(path);
+          final file = File(path);
+          final err = await FileSecurity.validateFileUpload(file);
+          if (err != null) {
+            debugPrint('Güvenlik uyarısı (dosya): $err');
+            return null;
+          }
+          return file;
         }
       }
     } catch (e) {
@@ -109,8 +130,10 @@ class MediaService {
       if (AppDataService.instance.watermarkingEnabled) {
         final currentUser = FirebaseAuth.instance.currentUser;
         if (currentUser != null) {
-          final watermarkData = '${currentUser.uid}|${DateTime.now().millisecondsSinceEpoch}';
-          final watermarkedFile = await WatermarkService.instance.embedWatermark(file, watermarkData);
+          final watermarkData =
+              '${currentUser.uid}|${DateTime.now().millisecondsSinceEpoch}';
+          final watermarkedFile = await WatermarkService.instance
+              .embedWatermark(file, watermarkData);
           if (watermarkedFile != null) {
             fileToUpload = watermarkedFile;
             debugPrint('✅ Watermark embedded before upload');
@@ -129,54 +152,278 @@ class MediaService {
       try {
         // MIME type'ı magic bytes ile tespit edilenden al
         final detectedMime = FileSecurity.detectImageMime(bytes);
-        final contentType = detectedMime ?? lookupMimeType(fileToUpload.path) ?? 'application/octet-stream';
+        final contentType = detectedMime ??
+            lookupMimeType(fileToUpload.path) ??
+            'application/octet-stream';
+
+        final uid = FirebaseAuth.instance.currentUser?.uid ??
+            AuthTokenManager.instance.uid ??
+            AppDataService.instance.currentUser.uid;
+        final safeFileName =
+            fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final objectPath = uid.isNotEmpty
+            ? 'uploads/$uid/$safeFileName'
+            : 'uploads/$safeFileName';
+        final encodedObjectPath = Uri.encodeComponent(objectPath);
+
+        final idToken = await AuthTokenManager.instance.getValidIdToken();
+        final headers = <String, String>{
+          'Content-Type': contentType,
+          if (idToken != null && idToken.isNotEmpty)
+            'Authorization': 'Bearer $idToken',
+        };
 
         final uri = Uri.parse(
-          'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=uploads/$fileName',
+          'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedObjectPath',
         );
 
         final response = await SecureHttp.client
             .post(
               uri,
-              headers: {'Content-Type': contentType},
+              headers: headers,
               body: bytes,
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 15));
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           final data = jsonDecode(response.body);
           final downloadToken = data['downloadTokens'] ?? '';
           final publicUrl =
-              'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/uploads%2F$fileName?alt=media&token=$downloadToken';
-          
+              'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedObjectPath?alt=media&token=$downloadToken';
+
           // Watermarked geçici dosyayı temizle
           if (fileToUpload != file) {
             try {
               await fileToUpload.delete();
             } catch (_) {}
           }
-          
+
           return publicUrl;
         }
       } catch (uploadErr) {
         debugPrint(
-            'Firebase Storage upload yapılamadı, Base64 fallback kullanılıyor: $uploadErr');
+            'Firebase Storage upload yapılamadı, boyut uygunsa Base64 fallback deneniyor: $uploadErr');
       }
 
-      // 2. Fallback: Base64 Data URI
-      final result = await fileToBase64DataUri(fileToUpload);
-      
+      // 1b. Opsiyonel ücretsiz Cloudinary yükleme (Blaze gerektirmez)
+      if (_cloudinaryCloud.isNotEmpty && _cloudinaryPreset.isNotEmpty) {
+        try {
+          final cloudUri = Uri.parse(
+            'https://api.cloudinary.com/v1_1/$_cloudinaryCloud/image/upload',
+          );
+          final b64 = base64Encode(bytes);
+          final detected = FileSecurity.detectImageMime(bytes) ?? 'image/jpeg';
+          final cloudRes = await SecureHttp.client
+              .post(
+                cloudUri,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'file': 'data:$detected;base64,$b64',
+                  'upload_preset': _cloudinaryPreset,
+                }),
+              )
+              .timeout(const Duration(seconds: 15));
+          if (cloudRes.statusCode == 200) {
+            final cloudData = jsonDecode(cloudRes.body);
+            final secureUrl = cloudData['secure_url'] as String?;
+            if (secureUrl != null && secureUrl.isNotEmpty) {
+              if (fileToUpload != file) {
+                try {
+                  await fileToUpload.delete();
+                } catch (_) {}
+              }
+              return secureUrl;
+            }
+          }
+        } catch (cloudErr) {
+          debugPrint('Cloudinary yükleme hatası: $cloudErr');
+        }
+      }
+
+      // 2. Fallback: Akıllı sıkıştırma + Base64 Data URI (Blaze/Storage kapalıyken bile
+      // yüksek çözünürlüklü 8 MB fotoğrafları arka plan Isolate'te ~120-250 KB'a indirir)
+      Uint8List finalBytes = bytes;
+      String finalMime =
+          FileSecurity.detectImageMime(bytes) ?? 'image/jpeg';
+      if (finalBytes.length > _maxBase64FallbackBytes) {
+        final compressed = await compute(_compressForInlineInIsolate, finalBytes);
+        if (compressed != null && compressed.length <= _maxBase64FallbackBytes) {
+          finalBytes = compressed;
+          finalMime = 'image/jpeg';
+        } else {
+          debugPrint(
+              '⚠️ Görsel sıkıştırıldıktan sonra bile sınırın üzerinde (${compressed?.length ?? finalBytes.length} byte)');
+          if (fileToUpload != file) {
+            try {
+              await fileToUpload.delete();
+            } catch (_) {}
+          }
+          return null;
+        }
+      }
+
+      final result = 'data:$finalMime;base64,${base64Encode(finalBytes)}';
+
       // Watermarked geçici dosyayı temizle
       if (fileToUpload != file) {
         try {
           await fileToUpload.delete();
         } catch (_) {}
       }
-      
+
       return result;
     } catch (e) {
       debugPrint('MediaService.processAndUploadImage hatası: $e');
       return null;
     }
+  }
+
+  /// Videoyu doğrular ve önce Firebase Storage / Cloudinary'ye yükler;
+  /// bulut kapalıysa kısa klipler için (<= 650 KB) satır içi veri URI döner.
+  static Future<String?> processAndUploadVideo(File file) async {
+    try {
+      final err = await FileSecurity.validateFileUpload(file);
+      if (err != null) {
+        throw Exception(err);
+      }
+
+      final bytes = await file.readAsBytes();
+      final ext = FileSecurity.extensionOf(file.path);
+      final contentType = lookupMimeType(file.path) ?? 'video/mp4';
+      final uid = FirebaseAuth.instance.currentUser?.uid ??
+          AuthTokenManager.instance.uid ??
+          AppDataService.instance.currentUser.uid;
+      final safeName =
+          'video_${DateTime.now().millisecondsSinceEpoch}.$ext'
+              .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final objectPath =
+          uid.isNotEmpty ? 'uploads/$uid/$safeName' : 'uploads/$safeName';
+      final encodedPath = Uri.encodeComponent(objectPath);
+
+      // 1. Firebase Storage REST dene
+      try {
+        final idToken = await AuthTokenManager.instance.getValidIdToken();
+        final uri = Uri.parse(
+          'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedPath',
+        );
+        final res = await SecureHttp.client
+            .post(
+              uri,
+              headers: {
+                'Content-Type': contentType,
+                if (idToken != null && idToken.isNotEmpty)
+                  'Authorization': 'Bearer $idToken',
+              },
+              body: bytes,
+            )
+            .timeout(const Duration(seconds: 30));
+        if (res.statusCode == 200 || res.statusCode == 201) {
+          final data = jsonDecode(res.body);
+          final token = data['downloadTokens'] ?? '';
+          return 'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedPath?alt=media&token=$token';
+        }
+      } catch (_) {}
+
+      // 2. Ücretsiz Cloudinary video upload (yapılandırılmışsa)
+      if (_cloudinaryCloud.isNotEmpty && _cloudinaryPreset.isNotEmpty) {
+        try {
+          final cloudUri = Uri.parse(
+            'https://api.cloudinary.com/v1_1/$_cloudinaryCloud/video/upload',
+          );
+          final b64 = base64Encode(bytes);
+          final cloudRes = await SecureHttp.client
+              .post(
+                cloudUri,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'file': 'data:$contentType;base64,$b64',
+                  'upload_preset': _cloudinaryPreset,
+                }),
+              )
+              .timeout(const Duration(seconds: 40));
+          if (cloudRes.statusCode == 200) {
+            final data = jsonDecode(cloudRes.body);
+            final url = data['secure_url'] as String?;
+            if (url != null && url.isNotEmpty) return url;
+          }
+        } catch (_) {}
+      }
+
+      // 3. Kısa klip fallback (<= 650 KB)
+      if (bytes.length <= 650 * 1024) {
+        return 'data:$contentType;base64,${base64Encode(bytes)}';
+      }
+      return null;
+    } catch (e) {
+      debugPrint('MediaService.processAndUploadVideo hatası: $e');
+      return null;
+    }
+  }
+
+  /// PDF, ofis ve arşiv dosyasını Storage'a koyar. Satır içi kopya tutulmaz.
+  static Future<String?> processAndUploadDocument(File file) async {
+    try {
+      final err = await FileSecurity.validateFileUpload(file);
+      if (err != null) throw Exception(err);
+      final bytes = await file.readAsBytes();
+      final contentType = lookupMimeType(file.path) ?? 'application/octet-stream';
+      final uid = FirebaseAuth.instance.currentUser?.uid ??
+          AuthTokenManager.instance.uid ??
+          AppDataService.instance.currentUser.uid;
+      final base = file.path.split(RegExp(r'[\\/]')).last;
+      final safeName =
+          '${DateTime.now().millisecondsSinceEpoch}_$base'.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final objectPath = uid.isNotEmpty ? 'uploads/$uid/$safeName' : 'uploads/$safeName';
+      final encodedPath = Uri.encodeComponent(objectPath);
+      final idToken = await AuthTokenManager.instance.getValidIdToken();
+      final uri = Uri.parse(
+        'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedPath',
+      );
+      final res = await SecureHttp.client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': contentType,
+              if (idToken != null && idToken.isNotEmpty) 'Authorization': 'Bearer $idToken',
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final data = jsonDecode(res.body);
+        final token = data['downloadTokens'] ?? '';
+        return 'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedPath?alt=media&token=$token';
+      }
+      debugPrint('Doküman yüklenemedi: ${res.statusCode}');
+      return null;
+    } catch (e) {
+      debugPrint('MediaService.processAndUploadDocument hatası: $e');
+      return null;
+    }
+  }
+}
+
+/// Arka plan Isolate'inde görseli 1280px tavanına ve JPEG %74 kalitesine sıkıştırır.
+Uint8List? _compressForInlineInIsolate(Uint8List input) {
+  try {
+    final decoded = img.decodeImage(input);
+    if (decoded == null) return null;
+    img.Image resized = decoded;
+    const maxDim = 1280;
+    if (decoded.width > maxDim || decoded.height > maxDim) {
+      resized = decoded.width >= decoded.height
+          ? img.copyResize(decoded, width: maxDim)
+          : img.copyResize(decoded, height: maxDim);
+    }
+    var encoded = Uint8List.fromList(img.encodeJpg(resized, quality: 74));
+    if (encoded.length > 340 * 1024) {
+      final smaller = resized.width >= resized.height
+          ? img.copyResize(resized, width: 900)
+          : img.copyResize(resized, height: 900);
+      encoded = Uint8List.fromList(img.encodeJpg(smaller, quality: 65));
+    }
+    return encoded;
+  } catch (_) {
+    return null;
   }
 }

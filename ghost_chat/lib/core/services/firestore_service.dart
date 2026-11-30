@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'firestore_rest.dart';
+import 'push_notification_service.dart';
 
 class FirestoreService {
   /// Linux gibi FirebaseAuth SDK'sı olmayan platformlarda aktif kullanıcı UID'si.
@@ -71,6 +75,9 @@ class FirestoreService {
   static const String _channelMessagesCollection = 'channel_messages';
   static const String _serverMembersCollection = 'server_members';
   static const String _callsCollection = 'calls';
+  static const String _reportsCollection = 'reports';
+  static const String _announcementsCollection = 'announcements';
+  static const String _auditLogsCollection = 'admin_audit_logs';
 
   static String getChatId(String uid1, String uid2) {
     return uid1.compareTo(uid2) < 0 ? '${uid1}_$uid2' : '${uid2}_$uid1';
@@ -88,19 +95,23 @@ class FirestoreService {
     String? badge,
   }) async {
     if (_rest) {
-      await FirestoreRest.setDoc(_usersCollection, uid, {
-        'uid': uid,
-        'username': username,
-        'username_lower': username.toLowerCase(),
-        'fullName': fullName ?? username,
-        'fullName_lower': (fullName ?? username).toLowerCase(),
-        'email': email,
-        if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
-        'bio': bio ?? '',
-        'badge': badge ?? '',
-        'isOnline': true,
-        'lastSeen': DateTime.now(),
-      }, merge: true);
+      await FirestoreRest.setDoc(
+          _usersCollection,
+          uid,
+          {
+            'uid': uid,
+            'username': username,
+            'username_lower': username.toLowerCase(),
+            'fullName': fullName ?? username,
+            'fullName_lower': (fullName ?? username).toLowerCase(),
+            'email': email,
+            if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
+            'bio': bio ?? '',
+            'badge': badge ?? '',
+            'isOnline': true,
+            'lastSeen': DateTime.now(),
+          },
+          merge: true);
       return;
     }
     final db = _db;
@@ -180,7 +191,8 @@ class FirestoreService {
 
   /// E2EE: Kullanıcının X25519 açık anahtarını profil dokümanına yazar.
   /// (Gizli anahtar asla cihazdan çıkmaz.)
-  static Future<void> publishE2EEPublicKey(String uid, String publicKeyB64) async {
+  static Future<void> publishE2EEPublicKey(
+      String uid, String publicKeyB64) async {
     final data = {'e2eePublicKey': publicKeyB64, 'e2eeVersion': 1};
     if (_rest) {
       await FirestoreRest.setDoc(_usersCollection, uid, data, merge: true);
@@ -213,12 +225,456 @@ class FirestoreService {
     return (k is String && k.isNotEmpty) ? k : null;
   }
 
+  static Future<void> setPresence(String mode) async {
+    final uid = _myUid ?? _auth?.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final data = {'presence': mode};
+    if (_rest) {
+      await FirestoreRest.setDoc(_usersCollection, uid, data, merge: true);
+      return;
+    }
+    final db = _db;
+    if (db == null) return;
+    try {
+      await db.collection(_usersCollection).doc(uid).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> setProfileExtras({
+    required String customStatus,
+    required String activity,
+  }) async {
+    final uid = _myUid ?? _auth?.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final data = {
+      'customStatus': customStatus.length > 80 ? customStatus.substring(0, 80) : customStatus,
+      'activity': activity.length > 80 ? activity.substring(0, 80) : activity,
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc(_usersCollection, uid, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection(_usersCollection).doc(uid).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> patchServer(String serverId, Map<String, dynamic> fields) async {
+    if (fields.isEmpty) return;
+    if (_rest) {
+      await FirestoreRest.setDoc(_serversCollection, serverId, fields, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection(_serversCollection).doc(serverId).set(fields, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> saveServerDesk(String serverId, Map<String, dynamic> blob) async {
+    final data = {'blob': jsonEncode(blob), 'serverId': serverId};
+    if (_rest) {
+      await FirestoreRest.setDoc('server_desk', serverId, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('server_desk').doc(serverId).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> fetchServerDesk(String serverId) async {
+    Map<String, dynamic>? doc;
+    if (_rest) {
+      doc = await FirestoreRest.getDoc('server_desk', serverId);
+    } else {
+      try {
+        final snap = await _db?.collection('server_desk').doc(serverId).get();
+        if (snap != null && snap.exists) {
+          doc = Map<String, dynamic>.from(snap.data() ?? {});
+        }
+      } catch (_) {}
+    }
+    final raw = doc?['blob'];
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<void> createChannelWebhook({
+    required String id,
+    required String serverId,
+    required String channelId,
+    required String name,
+    required String ownerUid,
+    required String tokenHash,
+  }) async {
+    final data = {
+      'id': id,
+      'serverId': serverId,
+      'channelId': channelId,
+      'name': name,
+      'ownerUid': ownerUid,
+      'tokenHash': tokenHash,
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('channel_webhooks', id, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('channel_webhooks').doc(id).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> publishServerAnnouncement({
+    required String serverId,
+    required String serverName,
+    required String text,
+    required String authorUid,
+  }) async {
+    final id = 'ann_${DateTime.now().microsecondsSinceEpoch}';
+    final data = {
+      'id': id,
+      'serverId': serverId,
+      'serverName': serverName,
+      'text': text.length > 2000 ? text.substring(0, 2000) : text,
+      'authorUid': authorUid,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('server_announcements', id, data);
+      return;
+    }
+    try {
+      await _db?.collection('server_announcements').doc(id).set(data);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchServerAnnouncements(
+      List<String> serverIds) async {
+    final ids = serverIds.where((e) => e.isNotEmpty).toSet().toList();
+    final out = <Map<String, dynamic>>[];
+    for (var i = 0; i < ids.length; i += 10) {
+      final end = i + 10 > ids.length ? ids.length : i + 10;
+      final chunk = ids.sublist(i, end);
+      if (_rest) {
+        final rows = await FirestoreRest.query('server_announcements', where: [
+          ['serverId', 'in', chunk],
+        ]);
+        out.addAll(rows);
+      } else {
+        try {
+          final snap = await _db
+              ?.collection('server_announcements')
+              .where('serverId', whereIn: chunk)
+              .get();
+          for (final doc in snap?.docs ?? []) {
+            out.add(Map<String, dynamic>.from(doc.data()));
+          }
+        } catch (_) {}
+      }
+    }
+    return out;
+  }
+
+  static Future<void> logClientError(String message) async {
+    final uid = _myUid ?? _auth?.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final data = {
+      'uid': uid,
+      'message': message.length > 500 ? message.substring(0, 500) : message,
+      'at': DateTime.now().toIso8601String(),
+    };
+    final id = 'err_${DateTime.now().microsecondsSinceEpoch}';
+    if (_rest) {
+      await FirestoreRest.setDoc('client_logs', id, data);
+      return;
+    }
+    try {
+      await _db?.collection('client_logs').doc(id).set(data);
+    } catch (_) {}
+  }
+
+  static Future<void> noteChannelSend(String channelId, String uid) async {
+    final id = '${channelId}_$uid';
+    final data = {
+      'channelId': channelId,
+      'uid': uid,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('channel_sends', id, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('channel_sends').doc(id).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> patchChannel(String channelId, Map<String, dynamic> fields) async {
+    if (fields.isEmpty) return;
+    if (_rest) {
+      await FirestoreRest.setDoc(_channelsCollection, channelId, fields, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection(_channelsCollection).doc(channelId).set(fields, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> patchMemberRoles(
+      String serverId, String userId, List<String> roleIds) async {
+    final id = '${serverId}_$userId';
+    final data = {'roleIds': roleIds};
+    if (_rest) {
+      final ok = await FirestoreRest.setDoc(_serverMembersCollection, id, data, merge: true);
+      if (!ok) throw Exception('üye rolleri buluta yazılamadı');
+      return;
+    }
+    final db = _db;
+    if (db == null) throw Exception('bulut kapalı');
+    await db.collection(_serverMembersCollection).doc(id).set(data, SetOptions(merge: true));
+  }
+
+  static Future<void> saveUserDesk(String uid, Map<String, dynamic> blob) async {
+    final data = {'blob': jsonEncode(blob), 'uid': uid};
+    if (_rest) {
+      await FirestoreRest.setDoc('user_desk', uid, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('user_desk').doc(uid).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> fetchUserDesk(String uid) async {
+    Map<String, dynamic>? doc;
+    if (_rest) {
+      doc = await FirestoreRest.getDoc('user_desk', uid);
+    } else {
+      try {
+        final snap = await _db?.collection('user_desk').doc(uid).get();
+        if (snap != null && snap.exists) doc = Map<String, dynamic>.from(snap.data() ?? {});
+      } catch (_) {}
+    }
+    final raw = doc?['blob'];
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static Future<void> savePollVote({
+    required String serverId,
+    required String messageId,
+    required String uid,
+    required int option,
+  }) async {
+    final id = '${serverId}_${messageId}_$uid';
+    final data = {
+      'serverId': serverId,
+      'messageId': messageId,
+      'uid': uid,
+      'option': option,
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('poll_votes', id, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('poll_votes').doc(id).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchPollVotes(String serverId) async {
+    if (_rest) {
+      return FirestoreRest.query('poll_votes', where: [
+        ['serverId', '==', serverId],
+      ]);
+    }
+    try {
+      final snap = await _db?.collection('poll_votes').where('serverId', isEqualTo: serverId).get();
+      return [for (final doc in snap?.docs ?? []) Map<String, dynamic>.from(doc.data())];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> createGroupThread({
+    required String id,
+    required String name,
+    required List<String> members,
+  }) async {
+    final data = {'id': id, 'name': name, 'members': members};
+    if (_rest) {
+      await FirestoreRest.setDoc('group_threads', id, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('group_threads').doc(id).set(data, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> sendGroupLine({
+    required String groupId,
+    required String senderUid,
+    required String sender,
+    required String text,
+  }) async {
+    final id = 'ln_${DateTime.now().microsecondsSinceEpoch}';
+    final data = {
+      'senderUid': senderUid,
+      'sender': sender,
+      'text': text,
+      'at': DateTime.now().toIso8601String(),
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('group_threads/$groupId/lines', id, data);
+      return;
+    }
+    try {
+      await _db?.collection('group_threads').doc(groupId).collection('lines').doc(id).set(data);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchMyGroups(String uid) async {
+    if (_rest) {
+      return FirestoreRest.query('group_threads', where: [
+        ['members', 'array-contains', uid],
+      ]);
+    }
+    try {
+      final snap = await _db
+          ?.collection('group_threads')
+          .where('members', arrayContains: uid)
+          .get();
+      return [for (final doc in snap?.docs ?? []) Map<String, dynamic>.from(doc.data())];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchGroupLines(String groupId) async {
+    if (_rest) {
+      return FirestoreRest.queryUnder('group_threads/$groupId', 'lines', limit: 80);
+    }
+    try {
+      final snap = await _db
+          ?.collection('group_threads')
+          .doc(groupId)
+          .collection('lines')
+          .limit(80)
+          .get();
+      return [for (final doc in snap?.docs ?? []) Map<String, dynamic>.from(doc.data())];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> setServerFollow({
+    required String serverId,
+    required bool follow,
+  }) async {
+    final uid = _myUid ?? _auth?.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final docId = '${uid}_$serverId';
+    if (!follow) {
+      if (_rest) {
+        await FirestoreRest.deleteDoc('server_follows', docId);
+      } else {
+        try {
+          await _db?.collection('server_follows').doc(docId).delete();
+        } catch (_) {}
+      }
+      return;
+    }
+    final data = {
+      'uid': uid,
+      'serverId': serverId,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('server_follows', docId, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('server_follows').doc(docId).set(data);
+    } catch (_) {}
+  }
+
+  static Future<void> updateChannelMessage(
+      String messageId, Map<String, dynamic> fields) async {
+    if (_rest) {
+      await FirestoreRest.setDoc(
+          _channelMessagesCollection, messageId, fields,
+          merge: true);
+      return;
+    }
+    final db = _db;
+    if (db == null) return;
+    try {
+      await db
+          .collection(_channelMessagesCollection)
+          .doc(messageId)
+          .set(fields, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  static Future<void> setChannelTyping({
+    required String channelId,
+    required String uid,
+    required String name,
+    required bool active,
+  }) async {
+    final docId = '${channelId}_$uid';
+    if (!active) {
+      if (_rest) {
+        await FirestoreRest.deleteDoc('channel_typing', docId);
+      } else {
+        try {
+          await _db?.collection('channel_typing').doc(docId).delete();
+        } catch (_) {}
+      }
+      return;
+    }
+    final data = {
+      'uid': uid,
+      'channelId': channelId,
+      'name': name,
+      'at': DateTime.now().toIso8601String(),
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc('channel_typing', docId, data, merge: true);
+      return;
+    }
+    try {
+      await _db?.collection('channel_typing').doc(docId).set(data);
+    } catch (_) {}
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchChannelTyping(
+      String channelId) {
+    return FirestoreRest.query(
+      'channel_typing',
+      where: [
+        ['channelId', '==', channelId],
+      ],
+      limit: 20,
+    );
+  }
+
   static Future<void> updateOnlineStatus(bool isOnline) async {
     if (_rest) {
       final uid = _myUid;
       if (uid == null) return;
       await FirestoreRest.setDoc(_usersCollection, uid,
-          {'isOnline': isOnline, 'lastSeen': DateTime.now()}, merge: true);
+          {'isOnline': isOnline, 'lastSeen': DateTime.now()},
+          merge: true);
       return;
     }
     final db = _db;
@@ -303,14 +759,16 @@ class FirestoreService {
       // 2. Geniş tarama (Tüm kullanıcılarda kelime içi/alt dize eşleşmesi)
       if (results.length < 25) {
         try {
-          final broadSnap = await db.collection(_usersCollection).limit(100).get();
+          final broadSnap =
+              await db.collection(_usersCollection).limit(100).get();
           for (final doc in broadSnap.docs) {
             final data = doc.data();
             final uid = data['uid'] as String? ?? doc.id;
             if (seenUids.contains(uid)) continue;
 
             final un = '${data['username'] ?? ''}'.toLowerCase();
-            final fn = '${data['fullName'] ?? data['displayName'] ?? ''}'.toLowerCase();
+            final fn = '${data['fullName'] ?? data['displayName'] ?? ''}'
+                .toLowerCase();
             final em = '${data['email'] ?? ''}'.toLowerCase();
 
             if (un.contains(q) || fn.contains(q) || em.contains(q)) {
@@ -329,7 +787,8 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> getAllUsers({int limit = 50}) async {
+  static Future<List<Map<String, dynamic>>> getAllUsers(
+      {int limit = 50}) async {
     if (_rest) return FirestoreRest.query(_usersCollection, limit: limit);
     final db = _db;
     if (db == null) return [];
@@ -342,7 +801,8 @@ class FirestoreService {
       return snapshot.docs.map((doc) => doc.data()).toList();
     } catch (_) {
       try {
-        final fallback = await db.collection(_usersCollection).limit(limit).get();
+        final fallback =
+            await db.collection(_usersCollection).limit(limit).get();
         return fallback.docs.map((doc) => doc.data()).toList();
       } catch (_) {
         return [];
@@ -424,7 +884,8 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> getFeedPosts({int limit = 20}) async {
+  static Future<List<Map<String, dynamic>>> getFeedPosts(
+      {int limit = 20}) async {
     if (_rest) {
       return FirestoreRest.query(_postsCollection,
           orderBy: 'createdAt', descending: true, limit: limit);
@@ -450,7 +911,8 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> getUserPosts(String uid, {int limit = 20}) async {
+  static Future<List<Map<String, dynamic>>> getUserPosts(String uid,
+      {int limit = 20}) async {
     final db = _db;
     if (db == null) return [];
     try {
@@ -568,7 +1030,8 @@ class FirestoreService {
         'text': text,
         'createdAt': DateTime.now(),
       });
-      await FirestoreRest.increment(_postsCollection, postId, 'commentsCount', 1);
+      await FirestoreRest.increment(
+          _postsCollection, postId, 'commentsCount', 1);
       return id ?? '';
     }
     final db = _db;
@@ -596,7 +1059,8 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> getPostComments(String postId) async {
+  static Future<List<Map<String, dynamic>>> getPostComments(
+      String postId) async {
     final db = _db;
     if (db == null) return [];
     try {
@@ -634,7 +1098,8 @@ class FirestoreService {
 
   // ========== FOLLOW OPERATIONS ==========
 
-  static Future<void> followUser(String followedUid, {String? currentUid}) async {
+  static Future<void> followUser(String followedUid,
+      {String? currentUid}) async {
     final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
     if (uid == null || uid.isEmpty || followedUid.isEmpty) return;
 
@@ -647,13 +1112,25 @@ class FirestoreService {
       });
       // Karşı tarafa bildirim gönder
       try {
+        final mutual = await areMutualFollowers(followedUid, currentUid: uid);
         await createNotification(
           userUid: followedUid,
-          type: 'follow',
-          title: 'Yeni Takipçi 👥',
-          body: 'Seni takip etmeye başladı. Karşılıklı mesajlaşabilmek için sen de geri takip et (GT)!',
+          type: mutual ? 'gt' : 'follow',
+          title: mutual ? 'Karşılıklı takip' : 'Yeni takipçi',
+          body: mutual
+              ? 'Karşılıklı takipleştiniz. Artık mesajlaşabilirsiniz.'
+              : 'Seni takip etti. Mesajlaşmak için sen de geri takip et.',
           relatedUserUid: uid,
         );
+        if (mutual) {
+          await createNotification(
+            userUid: uid,
+            type: 'gt',
+            title: 'Karşılıklı takip',
+            body: 'Karşılıklı takipleştiniz. Artık mesajlaşabilirsiniz.',
+            relatedUserUid: followedUid,
+          );
+        }
       } catch (_) {}
       return;
     }
@@ -667,18 +1144,31 @@ class FirestoreService {
         'createdAt': FieldValue.serverTimestamp(),
       });
       try {
+        final mutual = await areMutualFollowers(followedUid, currentUid: uid);
         await createNotification(
           userUid: followedUid,
-          type: 'follow',
-          title: 'Yeni Takipçi 👥',
-          body: 'Seni takip etmeye başladı. Karşılıklı mesajlaşabilmek için sen de geri takip et (GT)!',
+          type: mutual ? 'gt' : 'follow',
+          title: mutual ? 'Karşılıklı takip' : 'Yeni takipçi',
+          body: mutual
+              ? 'Karşılıklı takipleştiniz. Artık mesajlaşabilirsiniz.'
+              : 'Seni takip etti. Mesajlaşmak için sen de geri takip et.',
           relatedUserUid: uid,
         );
+        if (mutual) {
+          await createNotification(
+            userUid: uid,
+            type: 'gt',
+            title: 'Karşılıklı takip',
+            body: 'Karşılıklı takipleştiniz. Artık mesajlaşabilirsiniz.',
+            relatedUserUid: followedUid,
+          );
+        }
       } catch (_) {}
     } catch (_) {}
   }
 
-  static Future<void> unfollowUser(String followedUid, {String? currentUid}) async {
+  static Future<void> unfollowUser(String followedUid,
+      {String? currentUid}) async {
     final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
     if (uid == null || uid.isEmpty || followedUid.isEmpty) return;
 
@@ -715,7 +1205,8 @@ class FirestoreService {
     }
   }
 
-  static Future<bool> areMutualFollowers(String otherUid, {String? currentUid}) async {
+  static Future<bool> areMutualFollowers(String otherUid,
+      {String? currentUid}) async {
     final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
     if (uid == null || uid.isEmpty || otherUid.isEmpty) return false;
     if (uid == otherUid) return true; // Kendi kendisiyle konuşabilir
@@ -745,8 +1236,11 @@ class FirestoreService {
       final res = await FirestoreRest.query(_followsCollection, where: [
         ['followedUid', '==', uid]
       ]);
-      final uids = res.map((d) => '${d['followerUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
-      return fetchUsersByIds(uids);
+      final uids = res
+          .map((d) => '${d['followerUid'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toList();
+      return await fetchUsersByIds(uids);
     }
     final db = _db;
     if (db == null) return [];
@@ -759,7 +1253,10 @@ class FirestoreService {
       final followers = <Map<String, dynamic>>[];
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        final userDoc = await db.collection(_usersCollection).doc(data['followerUid']).get();
+        final userDoc = await db
+            .collection(_usersCollection)
+            .doc(data['followerUid'])
+            .get();
         if (userDoc.exists && userDoc.data() != null) {
           followers.add(userDoc.data()!);
         }
@@ -775,8 +1272,11 @@ class FirestoreService {
       final res = await FirestoreRest.query(_followsCollection, where: [
         ['followerUid', '==', uid]
       ]);
-      final uids = res.map((d) => '${d['followedUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
-      return fetchUsersByIds(uids);
+      final uids = res
+          .map((d) => '${d['followedUid'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toList();
+      return await fetchUsersByIds(uids);
     }
     final db = _db;
     if (db == null) return [];
@@ -789,7 +1289,10 @@ class FirestoreService {
       final following = <Map<String, dynamic>>[];
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        final userDoc = await db.collection(_usersCollection).doc(data['followedUid']).get();
+        final userDoc = await db
+            .collection(_usersCollection)
+            .doc(data['followedUid'])
+            .get();
         if (userDoc.exists && userDoc.data() != null) {
           following.add(userDoc.data()!);
         }
@@ -802,9 +1305,12 @@ class FirestoreService {
 
   // ========== CONTACTS SYNC OPERATIONS ==========
 
-  static Future<void> saveUserContact(String contactUid, {String? currentUid}) async {
+  static Future<void> saveUserContact(String contactUid,
+      {String? currentUid}) async {
     final uid = currentUid ?? _auth?.currentUser?.uid ?? restUid;
-    if (uid == null || uid.isEmpty || contactUid.isEmpty || uid == contactUid) return;
+    if (uid == null || uid.isEmpty || contactUid.isEmpty || uid == contactUid) {
+      return;
+    }
 
     final contactDocId = '${uid}_$contactUid';
     final data = {
@@ -823,14 +1329,18 @@ class FirestoreService {
     } catch (_) {}
   }
 
-  static Future<List<Map<String, dynamic>>> fetchUserContacts(String uid) async {
+  static Future<List<Map<String, dynamic>>> fetchUserContacts(
+      String uid) async {
     if (uid.isEmpty) return [];
     if (_rest) {
       final res = await FirestoreRest.query(_contactsCollection, where: [
         ['ownerUid', '==', uid]
       ]);
-      final uids = res.map((c) => '${c['contactUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
-      return fetchUsersByIds(uids);
+      final uids = res
+          .map((c) => '${c['contactUid'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toList();
+      return await fetchUsersByIds(uids);
     }
     final db = _db;
     if (db == null) return [];
@@ -839,8 +1349,11 @@ class FirestoreService {
           .collection(_contactsCollection)
           .where('ownerUid', isEqualTo: uid)
           .get();
-      final uids = snapshot.docs.map((d) => '${d.data()['contactUid'] ?? ''}').where((id) => id.isNotEmpty).toList();
-      return fetchUsersByIds(uids);
+      final uids = snapshot.docs
+          .map((d) => '${d.data()['contactUid'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toList();
+      return await fetchUsersByIds(uids);
     } catch (_) {
       return [];
     }
@@ -910,7 +1423,8 @@ class FirestoreService {
       final blocked = <Map<String, dynamic>>[];
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        final userDoc = await db.collection(_usersCollection).doc(data['blockedUid']).get();
+        final userDoc =
+            await db.collection(_usersCollection).doc(data['blockedUid']).get();
         if (userDoc.exists && userDoc.data() != null) {
           blocked.add(userDoc.data()!);
         }
@@ -927,9 +1441,16 @@ class FirestoreService {
     required String receiverUid,
     required String messageText,
     String? mediaUrl,
+    String? audioDataUri,
+    int? audioDurationSec,
+    String? replyToId,
+    String? replyToText,
+    String? replyToSender,
     String? senderUid,
     String? senderUsername,
     String? id,
+    String ghostLife = '',
+    DateTime? ghostExpiresAt,
   }) async {
     final defaultId = id ?? 'msg_${DateTime.now().millisecondsSinceEpoch}';
     final currentUidAny = senderUid ?? _myUid;
@@ -942,9 +1463,19 @@ class FirestoreService {
       'messageText': messageText,
       if (mediaUrl != null) 'mediaUrl': mediaUrl,
       if (mediaUrl != null) 'imageUrl': mediaUrl,
+      if (audioDataUri != null) 'audioDataUri': audioDataUri,
+      if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+      if (replyToId != null) 'replyToId': replyToId,
+      if (replyToText != null) 'replyToText': replyToText,
+      if (replyToSender != null) 'replyToSender': replyToSender,
+      'isEdited': false,
+      'reactions': <String, String>{},
       'chatId': getChatId(currentUidAny, receiverUid),
       'participants': [currentUidAny, receiverUid],
       'isRead': false,
+      if (ghostLife.isNotEmpty) 'ghostLife': ghostLife,
+      if (ghostExpiresAt != null)
+        'ghostExpiresAt': ghostExpiresAt.toIso8601String(),
     };
     if (_rest) {
       await FirestoreRest.setDoc(_messagesCollection, defaultId,
@@ -965,7 +1496,215 @@ class FirestoreService {
     }
   }
 
-  static Stream<QuerySnapshot> getChatMessagesStream(String otherUid, {String? currentUid}) {
+  static Future<void> consumeGhostMessage(String messageId) async {
+    if (messageId.isEmpty) return;
+    final fields = {
+      'messageText': '·',
+      'ghostOpenedAt': DateTime.now().toIso8601String(),
+      'mediaUrl': '',
+      'imageUrl': '',
+      'audioDataUri': '',
+      'isRead': true,
+    };
+    if (_rest) {
+      await FirestoreRest.setDoc(_messagesCollection, messageId, fields,
+          merge: true);
+      return;
+    }
+    final db = _db;
+    if (db == null) return;
+    try {
+      await db
+          .collection(_messagesCollection)
+          .doc(messageId)
+          .set(fields, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  /// Mesajı düzenler ve `isEdited: true` işaretler.
+  static Future<void> editMessage(
+      String messageId, String newMessageText) async {
+    if (messageId.isEmpty) return;
+    if (_rest) {
+      await FirestoreRest.setDoc(
+        _messagesCollection,
+        messageId,
+        {
+          'messageText': newMessageText,
+          'isEdited': true,
+          'editedAt': DateTime.now().toIso8601String(),
+        },
+        merge: true,
+      );
+      return;
+    }
+    try {
+      await _db?.collection(_messagesCollection).doc(messageId).update({
+        'messageText': newMessageText,
+        'isEdited': true,
+        'editedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
+  /// Mesajı siler.
+  static Future<void> deleteMessage(String messageId) async {
+    if (messageId.isEmpty) return;
+    if (_rest) {
+      await FirestoreRest.deleteDoc(_messagesCollection, messageId);
+      return;
+    }
+    try {
+      await _db?.collection(_messagesCollection).doc(messageId).delete();
+    } catch (_) {}
+  }
+
+  /// Mesaja emoji tepkisi ekler veya aynı emoji ise kaldırır.
+  static Future<void> toggleMessageReaction(
+      String messageId, String uid, String emoji) async {
+    if (messageId.isEmpty || uid.isEmpty) return;
+    if (_rest) {
+      final doc = await FirestoreRest.getDoc(_messagesCollection, messageId);
+      final current = Map<String, dynamic>.from(
+          (doc?['reactions'] as Map?) ?? <String, dynamic>{});
+      if (current[uid] == emoji) {
+        current.remove(uid);
+      } else {
+        current[uid] = emoji;
+      }
+      await FirestoreRest.setDoc(
+        _messagesCollection,
+        messageId,
+        {'reactions': current},
+        merge: true,
+      );
+      return;
+    }
+    final db = _db;
+    if (db == null) return;
+    try {
+      final ref = db.collection(_messagesCollection).doc(messageId);
+      final snap = await ref.get();
+      final reactions = Map<String, dynamic>.from(
+          (snap.data()?['reactions'] as Map?) ?? <String, dynamic>{});
+      if (reactions[uid] == emoji) {
+        reactions.remove(uid);
+      } else {
+        reactions[uid] = emoji;
+      }
+      await ref.update({'reactions': reactions});
+    } catch (_) {}
+  }
+
+  /// Karşı taraftan gelen okunmamış tüm mesajları okundu (`isRead: true`) işaretler.
+  static Future<void> markConversationRead(String otherUid) async {
+    final myUid = _myUid;
+    if (myUid == null || myUid.isEmpty || otherUid.isEmpty) return;
+    final chatId = getChatId(myUid, otherUid);
+
+    if (_rest) {
+      try {
+        final docs = await FirestoreRest.query(
+          _messagesCollection,
+          where: [
+            ['chatId', '==', chatId]
+          ],
+        );
+        for (final d in docs) {
+          if (d['senderUid'] == otherUid && d['isRead'] != true) {
+            final id = '${d['id'] ?? d['_id'] ?? ''}';
+            if (id.isNotEmpty) {
+              unawaited(FirestoreRest.setDoc(
+                  _messagesCollection, id, {'isRead': true},
+                  merge: true));
+            }
+          }
+        }
+      } catch (_) {}
+      return;
+    }
+
+    final db = _db;
+    if (db == null) return;
+    try {
+      final snap = await db
+          .collection(_messagesCollection)
+          .where('chatId', isEqualTo: chatId)
+          .where('isRead', isEqualTo: false)
+          .get();
+      for (final doc in snap.docs) {
+        if (doc.data()['senderUid'] == otherUid) {
+          unawaited(doc.reference.update({'isRead': true}));
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Sohbette gerçek zamanlı "yazıyor..." durumunu günceller.
+  static Future<void> setTypingStatus(String otherUid, bool isTyping) async {
+    final myUid = _myUid;
+    if (myUid == null || myUid.isEmpty || otherUid.isEmpty) return;
+    final chatId = getChatId(myUid, otherUid);
+    final ts = isTyping
+        ? DateTime.now().toIso8601String()
+        : DateTime.fromMillisecondsSinceEpoch(0).toIso8601String();
+    final payload = <String, dynamic>{
+      'participants': [myUid, otherUid],
+      'typing_$myUid': ts,
+    };
+
+    if (_rest) {
+      await FirestoreRest.setDoc('chats', chatId, payload, merge: true);
+      return;
+    }
+    try {
+      await _db
+          ?.collection('chats')
+          .doc(chatId)
+          .set(payload, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  /// Karşı tarafın yazıyor durumunu canlı izler (son 5 sn içinde güncellendiyse `true`).
+  static Stream<bool> watchPartnerTyping(String otherUid) {
+    final myUid = _myUid;
+    if (myUid == null || myUid.isEmpty || otherUid.isEmpty) {
+      return Stream.value(false);
+    }
+    final chatId = getChatId(myUid, otherUid);
+    final field = 'typing_$otherUid';
+
+    bool parseActive(Map<String, dynamic>? data) {
+      final raw = data?[field];
+      if (raw is! String) return false;
+      final dt = DateTime.tryParse(raw);
+      if (dt == null) return false;
+      return DateTime.now().difference(dt).inSeconds.abs() < 6;
+    }
+
+    final db = _db;
+    if (!_rest && db != null) {
+      return db
+          .collection('chats')
+          .doc(chatId)
+          .snapshots()
+          .map((snap) => parseActive(snap.data()));
+    }
+
+    final controller = StreamController<bool>.broadcast();
+    final timer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (controller.isClosed) return;
+      final doc = await FirestoreRest.getDoc('chats', chatId);
+      if (!controller.isClosed) {
+        controller.add(parseActive(doc));
+      }
+    });
+    controller.onCancel = timer.cancel;
+    return controller.stream;
+  }
+
+  static Stream<QuerySnapshot> getChatMessagesStream(String otherUid,
+      {String? currentUid}) {
     final db = _db;
     final auth = _auth;
     if (db == null) return const Stream.empty();
@@ -1040,33 +1779,54 @@ class FirestoreService {
     String? relatedUserUid,
     String? relatedEntityId,
   }) async {
+    final fromUid = _auth?.currentUser?.uid ?? restUid ?? '';
+    final payload = <String, dynamic>{
+      'userUid': userUid,
+      'type': type,
+      'title': title,
+      'body': body,
+      'relatedUserUid': relatedUserUid,
+      if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
+      if (fromUid.isNotEmpty) 'fromUid': fromUid,
+      'isRead': false,
+    };
     if (_rest) {
       await FirestoreRest.addDoc(_notificationsCollection, {
-        'userUid': userUid,
-        'type': type,
-        'title': title,
-        'body': body,
-        'relatedUserUid': relatedUserUid,
-        if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
-        'isRead': false,
+        ...payload,
         'createdAt': DateTime.now(),
       });
-      return;
-    }
-    final db = _db;
-    if (db == null) return;
-    try {
+    } else {
+      final db = _db;
+      if (db == null) return;
       await db.collection(_notificationsCollection).add({
-        'userUid': userUid,
-        'type': type,
-        'title': title,
-        'body': body,
-        'relatedUserUid': relatedUserUid,
-        if (relatedEntityId != null) 'relatedEntityId': relatedEntityId,
-        'isRead': false,
+        ...payload,
         'createdAt': FieldValue.serverTimestamp(),
       });
-    } catch (_) {}
+    }
+    if (fromUid.isNotEmpty && fromUid != userUid) {
+      unawaited(PushNotificationService.instance.sendPushToUser(
+        targetUid: userUid,
+        title: title,
+        body: body ?? '',
+        fromUid: fromUid,
+      ));
+    }
+  }
+
+  /// Oturum açmış kullanıcının bildirimleri. Sıralama istemcide; ek index gerekmez.
+  static Stream<List<Map<String, dynamic>>> watchNotifications(String uid) {
+    final db = _db;
+    if (_rest || db == null || uid.isEmpty) return const Stream.empty();
+    return db
+        .collection(_notificationsCollection)
+        .where('userUid', isEqualTo: uid)
+        .limit(40)
+        .snapshots()
+        .map((snap) => snap.docs.map((d) {
+              final m = Map<String, dynamic>.from(d.data());
+              m['_docId'] = d.id;
+              return m;
+            }).toList());
   }
 
   static Stream<QuerySnapshot> getNotificationsStream() {
@@ -1152,36 +1912,46 @@ class FirestoreService {
     String? imageUrl,
     String? bannerUrl,
     String? category,
+    String? code,
+    List<Map<String, String>>? channels,
   }) async {
+    final specs = (channels != null && channels.isNotEmpty)
+        ? channels
+        : [
+            {'id': '${id}_0_genel', 'name': 'genel', 'type': 'text'},
+            {'id': '${id}_1_ses-odası', 'name': 'ses-odası', 'type': 'voice'},
+          ];
     if (_rest) {
       final now = DateTime.now();
-      await FirestoreRest.setDoc(_serversCollection, id, {
+      final serverOk = await FirestoreRest.setDoc(_serversCollection, id, {
         'id': id,
         'name': name,
         'iconEmoji': iconEmoji,
         'description': description,
         'ownerId': ownerId,
-        'imageUrl': imageUrl,
-        'bannerUrl': bannerUrl,
+        if (imageUrl != null && imageUrl.isNotEmpty) 'imageUrl': imageUrl,
+        if (bannerUrl != null && bannerUrl.isNotEmpty) 'bannerUrl': bannerUrl,
+        if (code != null && code.isNotEmpty) 'code': code,
+        'memberCount': 1,
         'category': category ?? 'Topluluk',
         'createdAt': now,
       });
-      await FirestoreRest.setDoc(_channelsCollection, '${id}_genel', {
-        'id': '${id}_genel',
-        'serverId': id,
-        'name': 'genel',
-        'type': 'text',
-        'position': 0,
-        'createdAt': now,
-      });
-      await FirestoreRest.setDoc(_channelsCollection, '${id}_ses', {
-        'id': '${id}_ses',
-        'serverId': id,
-        'name': 'ses-odası',
-        'type': 'voice',
-        'position': 1,
-        'createdAt': now,
-      });
+      if (!serverOk) {
+        throw StateError('Sunucu buluta yazılamadı');
+      }
+      var pos = 0;
+      for (final ch in specs) {
+        final chId = ch['id'] ?? '${id}_$pos';
+        await FirestoreRest.setDoc(_channelsCollection, chId, {
+          'id': chId,
+          'serverId': id,
+          'name': ch['name'] ?? 'kanal',
+          'type': ch['type'] ?? 'text',
+          'position': pos,
+          'createdAt': now,
+        });
+        pos++;
+      }
       await FirestoreRest.setDoc(_serverMembersCollection, '${id}_$ownerId', {
         'id': '${id}_$ownerId',
         'serverId': id,
@@ -1193,54 +1963,43 @@ class FirestoreService {
       return;
     }
     final db = _db;
-    if (db == null) return;
-    try {
-      final now = FieldValue.serverTimestamp();
-      await db.collection(_serversCollection).doc(id).set({
-        'id': id,
-        'name': name,
-        'iconEmoji': iconEmoji,
-        'description': description,
-        'ownerId': ownerId,
-        'imageUrl': imageUrl,
-        'bannerUrl': bannerUrl,
-        'category': category ?? 'Topluluk',
+    if (db == null) throw StateError('bulut kapalı');
+    final now = FieldValue.serverTimestamp();
+    await db.collection(_serversCollection).doc(id).set({
+      'id': id,
+      'name': name,
+      'iconEmoji': iconEmoji,
+      'description': description,
+      'ownerId': ownerId,
+      if (imageUrl != null && imageUrl.isNotEmpty) 'imageUrl': imageUrl,
+      if (bannerUrl != null && bannerUrl.isNotEmpty) 'bannerUrl': bannerUrl,
+      if (code != null && code.isNotEmpty) 'code': code,
+      'memberCount': 1,
+      'category': category ?? 'Topluluk',
+      'createdAt': now,
+    });
+    var pos = 0;
+    for (final ch in specs) {
+      final chId = ch['id'] ?? '${id}_$pos';
+      await db.collection(_channelsCollection).doc(chId).set({
+        'id': chId,
+        'serverId': id,
+        'name': ch['name'] ?? 'kanal',
+        'type': ch['type'] ?? 'text',
+        'position': pos,
         'createdAt': now,
       });
-
-      // Default text channel #genel
-      final genChannelId = '${id}_genel';
-      await db.collection(_channelsCollection).doc(genChannelId).set({
-        'id': genChannelId,
-        'serverId': id,
-        'name': 'genel',
-        'type': 'text',
-        'position': 0,
-        'createdAt': now,
-      });
-
-      // Default voice channel #ses-odası
-      final voiceChannelId = '${id}_ses';
-      await db.collection(_channelsCollection).doc(voiceChannelId).set({
-        'id': voiceChannelId,
-        'serverId': id,
-        'name': 'ses-odası',
-        'type': 'voice',
-        'position': 1,
-        'createdAt': now,
-      });
-
-      // Add owner as member
-      final memberId = '${id}_$ownerId';
-      await db.collection(_serverMembersCollection).doc(memberId).set({
-        'id': memberId,
-        'serverId': id,
-        'userId': ownerId,
-        'nickname': '',
-        'roleIds': ['owner'],
-        'joinedAt': now,
-      });
-    } catch (_) {}
+      pos++;
+    }
+    final memberId = '${id}_$ownerId';
+    await db.collection(_serverMembersCollection).doc(memberId).set({
+      'id': memberId,
+      'serverId': id,
+      'userId': ownerId,
+      'nickname': '',
+      'roleIds': ['owner'],
+      'joinedAt': now,
+    });
   }
 
   static Stream<QuerySnapshot> getServersStream() {
@@ -1259,14 +2018,18 @@ class FirestoreService {
     String? nickname,
   }) async {
     if (_rest) {
-      await FirestoreRest.setDoc(_serverMembersCollection, '${serverId}_$userId', {
-        'id': '${serverId}_$userId',
-        'serverId': serverId,
-        'userId': userId,
-        'nickname': nickname ?? '',
-        'roleIds': <String>[],
-        'joinedAt': DateTime.now(),
-      }, merge: true);
+      await FirestoreRest.setDoc(
+          _serverMembersCollection,
+          '${serverId}_$userId',
+          {
+            'id': '${serverId}_$userId',
+            'serverId': serverId,
+            'userId': userId,
+            'nickname': nickname ?? '',
+            'roleIds': <String>[],
+            'joinedAt': DateTime.now(),
+          },
+          merge: true);
       return;
     }
     final db = _db;
@@ -1289,7 +2052,8 @@ class FirestoreService {
     required String userId,
   }) async {
     if (_rest) {
-      return FirestoreRest.deleteDoc(_serverMembersCollection, '${serverId}_$userId');
+      return FirestoreRest.deleteDoc(
+          _serverMembersCollection, '${serverId}_$userId');
     }
     final db = _db;
     if (db == null) return;
@@ -1299,12 +2063,89 @@ class FirestoreService {
     } catch (_) {}
   }
 
+  /// Upload server banner image to Firebase Storage.
+  /// Returns the download URL on success, null on failure.
+  static Future<String?> uploadServerBanner(
+      String serverId, File imageFile) async {
+    try {
+      final storage = FirebaseStorage.instance;
+      final path = 'servers/$serverId/banner.jpg';
+      final ref = storage.ref().child(path);
+
+      final uploadTask = await ref.putFile(
+        imageFile,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
+
+      final downloadUrl = await uploadTask.ref.getDownloadURL();
+      return downloadUrl;
+    } catch (e) {
+      debugPrint('FirestoreService.uploadServerBanner error: $e');
+      return null;
+    }
+  }
+
+  /// Upload server logo image to Firebase Storage.
+  /// Returns the download URL on success, null on failure.
+  static Future<String?> uploadServerLogo(
+      String serverId, File imageFile) async {
+    try {
+      final storage = FirebaseStorage.instance;
+      final path = 'servers/$serverId/logo.png';
+      final ref = storage.ref().child(path);
+
+      final uploadTask = await ref.putFile(
+        imageFile,
+        SettableMetadata(contentType: 'image/png'),
+      );
+
+      final downloadUrl = await uploadTask.ref.getDownloadURL();
+      return downloadUrl;
+    } catch (e) {
+      debugPrint('FirestoreService.uploadServerLogo error: $e');
+      return null;
+    }
+  }
+
+  /// Update server banner and/or logo URLs in Firestore.
+  static Future<void> updateServerImages(
+    String serverId, {
+    String? bannerUrl,
+    String? logoUrl,
+  }) async {
+    if (_rest) {
+      final updates = <String, dynamic>{};
+      if (bannerUrl != null) updates['bannerUrl'] = bannerUrl;
+      if (logoUrl != null) updates['logoUrl'] = logoUrl;
+      if (updates.isEmpty) return;
+
+      await FirestoreRest.setDoc(_serversCollection, serverId, updates,
+          merge: true);
+      return;
+    }
+
+    final db = _db;
+    if (db == null) return;
+
+    try {
+      final updates = <String, dynamic>{};
+      if (bannerUrl != null) updates['bannerUrl'] = bannerUrl;
+      if (logoUrl != null) updates['logoUrl'] = logoUrl;
+      if (updates.isEmpty) return;
+
+      await db.collection(_serversCollection).doc(serverId).update(updates);
+    } catch (e) {
+      debugPrint('FirestoreService.updateServerImages error: $e');
+    }
+  }
+
   static Future<void> createChannel({
     required String channelId,
     required String serverId,
     required String name,
     required String type,
     required int position,
+    String world = '',
   }) async {
     if (_rest) {
       await FirestoreRest.setDoc(_channelsCollection, channelId, {
@@ -1313,6 +2154,7 @@ class FirestoreService {
         'name': name,
         'type': type,
         'position': position,
+        'world': world,
         'createdAt': DateTime.now(),
       });
       return;
@@ -1326,6 +2168,7 @@ class FirestoreService {
         'name': name,
         'type': type,
         'position': position,
+        'world': world,
         'createdAt': FieldValue.serverTimestamp(),
       });
     } catch (_) {}
@@ -1334,7 +2177,8 @@ class FirestoreService {
   static Future<void> deleteChannel(String channelId) async {
     if (_rest) {
       await FirestoreRest.deleteDoc(_channelsCollection, channelId);
-      final msgs = await FirestoreRest.query(_channelMessagesCollection, where: [
+      final msgs =
+          await FirestoreRest.query(_channelMessagesCollection, where: [
         ['channelId', '==', channelId]
       ]);
       for (final m in msgs) {
@@ -1377,31 +2221,30 @@ class FirestoreService {
     required String senderUid,
     required String senderUsername,
     String? id,
+    String? replyToText,
+    String? replyToSender,
   }) async {
     final msgId = id ?? 'cmsg_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'id': msgId,
+      'channelId': channelId,
+      'text': text,
+      'senderUid': senderUid,
+      'senderUsername': senderUsername,
+      'createdAt': DateTime.now(),
+      if (replyToText != null && replyToText.isNotEmpty) 'replyToText': replyToText,
+      if (replyToSender != null && replyToSender.isNotEmpty)
+        'replyToSender': replyToSender,
+    };
     if (_rest) {
-      await FirestoreRest.setDoc(_channelMessagesCollection, msgId, {
-        'id': msgId,
-        'channelId': channelId,
-        'text': text,
-        'senderUid': senderUid,
-        'senderUsername': senderUsername,
-        'createdAt': DateTime.now(),
-      });
+      final ok = await FirestoreRest.setDoc(_channelMessagesCollection, msgId, payload);
+      if (!ok) throw Exception('bulut yazması reddedildi');
       return;
     }
     final db = _db;
-    if (db == null) return;
-    try {
-      await db.collection(_channelMessagesCollection).doc(msgId).set({
-        'id': msgId,
-        'channelId': channelId,
-        'text': text,
-        'senderUid': senderUid,
-        'senderUsername': senderUsername,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-    } catch (_) {}
+    if (db == null) throw Exception('bulut kapalı');
+    payload['createdAt'] = FieldValue.serverTimestamp();
+    await db.collection(_channelMessagesCollection).doc(msgId).set(payload);
   }
 
   static Stream<QuerySnapshot> getChannelMessagesStream(String channelId) {
@@ -1447,7 +2290,8 @@ class FirestoreService {
             .where('status', isEqualTo: 'ringing')
             .get();
         for (final doc in snap1.docs) {
-          await doc.reference.set({'status': 'cancelled'}, SetOptions(merge: true));
+          await doc.reference
+              .set({'status': 'cancelled'}, SetOptions(merge: true));
         }
       } catch (_) {}
       try {
@@ -1457,7 +2301,8 @@ class FirestoreService {
             .where('status', isEqualTo: 'ringing')
             .get();
         for (final doc in snap2.docs) {
-          await doc.reference.set({'status': 'cancelled'}, SetOptions(merge: true));
+          await doc.reference
+              .set({'status': 'cancelled'}, SetOptions(merge: true));
         }
       } catch (_) {}
     }
@@ -1499,7 +2344,8 @@ class FirestoreService {
       }
     }
     try {
-      await FirestoreRest.setDoc(_callsCollection, callId, callData, merge: true);
+      await FirestoreRest.setDoc(_callsCollection, callId, callData,
+          merge: true);
     } catch (_) {}
 
     return callId;
@@ -1515,7 +2361,11 @@ class FirestoreService {
     if (!_rest && db != null) {
       try {
         bool hadExisted = false;
-        nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
+        nativeSub = db
+            .collection(_callsCollection)
+            .doc(callId)
+            .snapshots()
+            .listen((snap) {
           if (controller.isClosed) return;
           if (snap.exists && snap.data() != null) {
             hadExisted = true;
@@ -1539,7 +2389,9 @@ class FirestoreService {
           if (controller.isClosed) return;
           if (doc != null) {
             final status = doc['status']?.toString() ?? '';
-            if (status != lastStatus || doc.containsKey('answer') || doc.containsKey('acceptedAt')) {
+            if (status != lastStatus ||
+                doc.containsKey('answer') ||
+                doc.containsKey('acceptedAt')) {
               lastStatus = status;
               controller.add(doc);
             }
@@ -1557,7 +2409,8 @@ class FirestoreService {
   }
 
   /// Evrensel Gelen Arama Dinleyicisi (Tüm platformlar, REST + Native)
-  static Stream<Map<String, dynamic>?> listenToIncomingCallsStream(String receiverUid) {
+  static Stream<Map<String, dynamic>?> listenToIncomingCallsStream(
+      String receiverUid) {
     final controller = StreamController<Map<String, dynamic>?>.broadcast();
     Timer? pollTimer;
     StreamSubscription? nativeSub;
@@ -1629,7 +2482,9 @@ class FirestoreService {
                 return tb.compareTo(ta);
               });
               final first = Map<String, dynamic>.from(validDocs.first);
-              final cid = first['callId']?.toString() ?? first['_docId']?.toString() ?? '';
+              final cid = first['callId']?.toString() ??
+                  first['_docId']?.toString() ??
+                  '';
               first['callId'] = cid;
               if (cid != lastRingingCallId) {
                 lastRingingCallId = cid;
@@ -1685,7 +2540,9 @@ class FirestoreService {
     };
     if (status == 'inCall' || status == 'accepted') {
       updateData['acceptedAt'] = nowMs;
-    } else if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
+    } else if (status == 'ended' ||
+        status == 'rejected' ||
+        status == 'cancelled') {
       updateData['endedAt'] = nowMs;
     }
 
@@ -1695,16 +2552,22 @@ class FirestoreService {
         final nativeData = Map<String, dynamic>.from(updateData);
         if (status == 'inCall' || status == 'accepted') {
           nativeData['acceptedAt'] = FieldValue.serverTimestamp();
-        } else if (status == 'ended' || status == 'rejected' || status == 'cancelled') {
+        } else if (status == 'ended' ||
+            status == 'rejected' ||
+            status == 'cancelled') {
           nativeData['endedAt'] = FieldValue.serverTimestamp();
         }
-        await db.collection(_callsCollection).doc(callId).set(nativeData, SetOptions(merge: true));
+        await db
+            .collection(_callsCollection)
+            .doc(callId)
+            .set(nativeData, SetOptions(merge: true));
       } catch (e) {
         debugPrint('setCallStatus db error: $e');
       }
     }
     try {
-      await FirestoreRest.setDoc(_callsCollection, callId, updateData, merge: true);
+      await FirestoreRest.setDoc(_callsCollection, callId, updateData,
+          merge: true);
     } catch (_) {}
   }
 
@@ -1751,7 +2614,8 @@ class FirestoreService {
     }
   }
 
-  static Future<List<Map<String, dynamic>>> fetchNotifications(String uid) async {
+  static Future<List<Map<String, dynamic>>> fetchNotifications(
+      String uid) async {
     final db = _db;
     if (!_rest && db != null) {
       try {
@@ -1774,7 +2638,8 @@ class FirestoreService {
     ]);
   }
 
-  static Future<List<Map<String, dynamic>>> fetchRecentUsers({int limit = 50}) async {
+  static Future<List<Map<String, dynamic>>> fetchRecentUsers(
+      {int limit = 50}) async {
     final db = _db;
     if (!_rest && db != null) {
       try {
@@ -1794,20 +2659,87 @@ class FirestoreService {
     }).toList();
   }
 
-  static Future<List<Map<String, dynamic>>> fetchServers() =>
-      FirestoreRest.query(_serversCollection, limit: 200);
+  /// Aktif olarak çevrim içi olan kullanıcıları getirir.
+  static Future<List<Map<String, dynamic>>> fetchOnlineUsers(
+      {int limit = 100}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db
+            .collection(_usersCollection)
+            .where('isOnline', isEqualTo: true)
+            .limit(limit)
+            .get();
+        return snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['uid'] ??= d.id;
+          m['_docId'] = d.id;
+          return m;
+        }).toList();
+      } catch (_) {}
+    }
+    final all = await FirestoreRest.query(_usersCollection, limit: limit);
+    return all.where((u) => u['isOnline'] == true).map((u) {
+      u['uid'] ??= u['_docId'];
+      return u;
+    }).toList();
+  }
 
-  static Future<List<Map<String, dynamic>>> fetchChannels(List<String> serverIds) =>
+  static Future<List<Map<String, dynamic>>> fetchServers() async {
+    final merged = <String, Map<String, dynamic>>{};
+    void take(List<Map<String, dynamic>> rows) {
+      for (final row in rows) {
+        final id = '${row['id'] ?? row['_docId'] ?? ''}';
+        if (id.isEmpty) continue;
+        merged[id] = row;
+      }
+    }
+
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db
+            .collection(_serversCollection)
+            .orderBy('createdAt', descending: true)
+            .limit(80)
+            .get();
+        take(snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['_docId'] = d.id;
+          m['id'] ??= d.id;
+          return m;
+        }).toList());
+      } catch (e) {
+        debugPrint('fetchServers native: $e');
+      }
+    }
+    if (merged.isEmpty) {
+      take(await FirestoreRest.query(
+        _serversCollection,
+        orderBy: 'createdAt',
+        descending: true,
+        limit: 80,
+      ));
+    }
+    take(await FirestoreRest.query(_serversCollection, limit: 80));
+    return merged.values.toList();
+  }
+
+  static Future<List<Map<String, dynamic>>> fetchChannels(
+          List<String> serverIds) =>
       FirestoreRest.queryIn(_channelsCollection, 'serverId', serverIds);
 
-  static Future<List<Map<String, dynamic>>> fetchMembers(List<String> serverIds) =>
+  static Future<List<Map<String, dynamic>>> fetchMembers(
+          List<String> serverIds) =>
       FirestoreRest.queryIn(_serverMembersCollection, 'serverId', serverIds);
 
   static Future<List<Map<String, dynamic>>> fetchChannelMessages(
           List<String> channelIds) =>
-      FirestoreRest.queryIn(_channelMessagesCollection, 'channelId', channelIds);
+      FirestoreRest.queryIn(
+          _channelMessagesCollection, 'channelId', channelIds);
 
-  static Future<List<Map<String, dynamic>>> fetchUsersByIds(List<String> uids) async {
+  static Future<List<Map<String, dynamic>>> fetchUsersByIds(
+      List<String> uids) async {
     final out = <Map<String, dynamic>>[];
     for (final uid in uids) {
       final u = await FirestoreRest.getDoc(_usersCollection, uid);
@@ -1858,7 +2790,8 @@ class FirestoreService {
           final key = '$callId/$path';
           final prev = _restIceChains[key] ?? Future<void>.value();
           final next = prev.then((_) async {
-            final currentDoc = await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
+            final currentDoc =
+                await FirestoreRest.getDoc(_callsCollection, callId) ?? {};
             final List existing = List.from(currentDoc[path] ?? []);
             existing.add(data);
             await FirestoreRest.setDoc(
@@ -1897,7 +2830,8 @@ class FirestoreService {
   }
 
   /// Listen to call signaling data (offer/answer)
-  static Stream<Map<String, dynamic>> listenToCallSignal(String callId, String path) {
+  static Stream<Map<String, dynamic>> listenToCallSignal(
+      String callId, String path) {
     final controller = StreamController<Map<String, dynamic>>.broadcast();
     StreamSubscription? nativeSub;
     Timer? pollTimer;
@@ -1906,7 +2840,11 @@ class FirestoreService {
     final db = _db;
     if (!_rest && db != null) {
       try {
-        nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
+        nativeSub = db
+            .collection(_callsCollection)
+            .doc(callId)
+            .snapshots()
+            .listen((snap) {
           if (controller.isClosed) return;
           if (snap.exists && snap.data() != null) {
             final data = snap.data()!;
@@ -1947,7 +2885,8 @@ class FirestoreService {
       try {
         rtdb.ref('calls/$callId/$path').onValue.listen((event) {
           if (event.snapshot.value != null && !controller.isClosed) {
-            controller.add(Map<String, dynamic>.from(event.snapshot.value as Map));
+            controller
+                .add(Map<String, dynamic>.from(event.snapshot.value as Map));
           }
         });
       } catch (_) {}
@@ -1962,7 +2901,8 @@ class FirestoreService {
   }
 
   /// Listen to ICE candidates (callerIceCandidates / answererIceCandidates)
-  static Stream<Map<String, dynamic>> listenToIceCandidates(String callId, String path) {
+  static Stream<Map<String, dynamic>> listenToIceCandidates(
+      String callId, String path) {
     final controller = StreamController<Map<String, dynamic>>.broadcast();
     StreamSubscription? nativeSub;
     Timer? pollTimer;
@@ -1972,7 +2912,11 @@ class FirestoreService {
     final db = _db;
     if (!_rest && db != null) {
       try {
-        nativeSub = db.collection(_callsCollection).doc(callId).snapshots().listen((snap) {
+        nativeSub = db
+            .collection(_callsCollection)
+            .doc(callId)
+            .snapshots()
+            .listen((snap) {
           if (controller.isClosed) return;
           if (snap.exists && snap.data() != null) {
             final data = snap.data()!;
@@ -2064,5 +3008,430 @@ class FirestoreService {
     try {
       await FirestoreRest.deleteDoc(_callsCollection, callId);
     } catch (_) {}
+  }
+
+  // ========== PAGINATION, REPORTS & ACCOUNT DELETION ==========
+
+  /// Büyük veri setleri için imleç (cursor) tabanlı gönderi sayfalama.
+  static Future<({List<Map<String, dynamic>> posts, DocumentSnapshot? lastDoc})>
+      getPostsPaginated({
+    int limit = 20,
+    DocumentSnapshot? startAfter,
+  }) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        var q = db
+            .collection(_postsCollection)
+            .orderBy('createdAt', descending: true)
+            .limit(limit);
+        if (startAfter != null) {
+          q = q.startAfterDocument(startAfter);
+        }
+        final snap = await q.get();
+        final items = snap.docs.map((d) {
+          final map = Map<String, dynamic>.from(d.data());
+          map['id'] ??= d.id;
+          return map;
+        }).toList();
+        return (
+          posts: items,
+          lastDoc: snap.docs.isNotEmpty ? snap.docs.last : null,
+        );
+      } catch (e) {
+        debugPrint('getPostsPaginated error: $e');
+      }
+    }
+
+    final restDocs = await FirestoreRest.query(
+      _postsCollection,
+      limit: limit,
+    );
+    return (posts: restDocs, lastDoc: null);
+  }
+
+  /// İçerik veya kullanıcı şikayeti gönder (Google Play / App Store UGC zorunluluğu).
+  static Future<bool> submitReport({
+    required String targetId,
+    required String targetType,
+    required String reason,
+    String? details,
+    String? targetLabel,
+  }) async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty) return false;
+
+    final reportId = 'rep_${uid}_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'id': reportId,
+      'reporterUid': uid,
+      'targetId': targetId,
+      'targetType': targetType,
+      'targetLabel': targetLabel ?? '',
+      'reason': reason.length > 500 ? reason.substring(0, 500) : reason,
+      'details': (details ?? '').length > 1000
+          ? details!.substring(0, 1000)
+          : (details ?? ''),
+      'status': 'open',
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+
+    if (_rest) {
+      return FirestoreRest.setDoc(_reportsCollection, reportId, payload);
+    }
+    final db = _db;
+    if (db == null) {
+      return FirestoreRest.setDoc(_reportsCollection, reportId, payload);
+    }
+    try {
+      await db.collection(_reportsCollection).doc(reportId).set({
+        ...payload,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (e) {
+      debugPrint('submitReport error: $e');
+      return FirestoreRest.setDoc(_reportsCollection, reportId, payload);
+    }
+  }
+
+  /// Admin Paneli için şikayet kayıtlarını getirir.
+  static Future<List<Map<String, dynamic>>> fetchReports({int limit = 50}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db
+            .collection(_reportsCollection)
+            .limit(limit)
+            .get();
+        return snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['id'] ??= d.id;
+          return m;
+        }).toList();
+      } catch (e) {
+        debugPrint('fetchReports error: $e');
+      }
+    }
+    try {
+      return await FirestoreRest.query(_reportsCollection, limit: limit);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Admin Paneli için şikayet durumunu günceller ('resolved' | 'dismissed').
+  static Future<bool> resolveReport(String reportId, String status) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection(_reportsCollection).doc(reportId).update({
+          'status': status,
+          'resolvedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
+      } catch (_) {}
+    }
+    return FirestoreRest.setDoc(
+      _reportsCollection,
+      reportId,
+      {
+        'status': status,
+        'resolvedAt': DateTime.now().toIso8601String(),
+      },
+      merge: true,
+    );
+  }
+
+  /// Kullanıcının Firestore üzerindeki profil ve özel alt dokümanlarını kalıcı siler.
+  static Future<void> deleteUserData(String uid) async {
+    if (uid.isEmpty) return;
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection('users/$uid/private').doc('mfa').delete();
+      } catch (_) {}
+      try {
+        await db.collection('users/$uid/private').doc('e2ee_backup').delete();
+      } catch (_) {}
+      try {
+        final posts = await db
+            .collection(_postsCollection)
+            .where('authorUid', isEqualTo: uid)
+            .limit(50)
+            .get();
+        for (final doc in posts.docs) {
+          await doc.reference.delete();
+        }
+      } catch (_) {}
+      try {
+        await db.collection(_usersCollection).doc(uid).delete();
+        return;
+      } catch (_) {}
+    }
+
+    try {
+      await FirestoreRest.deleteDoc('users/$uid/private', 'mfa');
+    } catch (_) {}
+    try {
+      await FirestoreRest.deleteDoc('users/$uid/private', 'e2ee_backup');
+    } catch (_) {}
+    try {
+      await FirestoreRest.deleteDoc(_usersCollection, uid);
+    } catch (_) {}
+  }
+
+  // ========== ENTERPRISE ADMIN & ANNOUNCEMENT OPERATIONS ==========
+
+  /// Yönetici (Admin Custom Claim): hedef kullanıcının ayrıcalıklı alanlarını günceller.
+  static Future<bool> adminUpdateUserFields(
+      String targetUid, Map<String, dynamic> fields) async {
+    if (targetUid.isEmpty || fields.isEmpty) return false;
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db
+            .collection(_usersCollection)
+            .doc(targetUid)
+            .set(fields, SetOptions(merge: true));
+        return true;
+      } catch (e) {
+        debugPrint('adminUpdateUserFields db error: $e');
+      }
+    }
+    return FirestoreRest.setDoc(
+      _usersCollection,
+      targetUid,
+      fields,
+      merge: true,
+    );
+  }
+
+  /// Yönetici paneli için tüm kullanıcı profillerini getirir.
+  static Future<List<Map<String, dynamic>>> fetchAllUsersForAdmin(
+      {int limit = 150}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap = await db.collection(_usersCollection).limit(limit).get();
+        return snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['uid'] ??= d.id;
+          return m;
+        }).toList();
+      } catch (e) {
+        debugPrint('fetchAllUsersForAdmin error: $e');
+      }
+    }
+    try {
+      final list = await FirestoreRest.query(_usersCollection, limit: limit);
+      return list.map((m) {
+        final copy = Map<String, dynamic>.from(m);
+        copy['uid'] ??= copy['_docId'];
+        return copy;
+      }).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Yönetici: sunucu doğrulama (onaylı topluluk) durumunu günceller.
+  static Future<bool> adminSetServerVerified(
+      String serverId, bool isVerified) async {
+    if (serverId.isEmpty) return false;
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db
+            .collection(_serversCollection)
+            .doc(serverId)
+            .set({'isVerified': isVerified}, SetOptions(merge: true));
+        return true;
+      } catch (_) {}
+    }
+    return FirestoreRest.setDoc(
+      _serversCollection,
+      serverId,
+      {'isVerified': isVerified},
+      merge: true,
+    );
+  }
+
+  /// Yönetici veya sunucu sahibi: sunucuyu ve alt kanallarını siler.
+  static Future<bool> deleteServer(String serverId) async {
+    if (serverId.isEmpty) return false;
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final channels = await db
+            .collection(_channelsCollection)
+            .where('serverId', isEqualTo: serverId)
+            .get();
+        for (final ch in channels.docs) {
+          await ch.reference.delete();
+        }
+        await db.collection(_serversCollection).doc(serverId).delete();
+        return true;
+      } catch (e) {
+        debugPrint('deleteServer db error: $e');
+      }
+    }
+    try {
+      await FirestoreRest.deleteDoc(_serversCollection, serverId);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Küresel sistem duyurusu yayınlar (yalnızca admin).
+  static Future<String?> publishAnnouncement({
+    required String title,
+    required String body,
+    String priority = 'info',
+    String? authorName,
+    String? id,
+  }) async {
+    final uid = _myUid ?? 'admin';
+    final docId = id ?? 'ann_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'id': docId,
+      'title': title.trim(),
+      'body': body.trim(),
+      'priority': priority,
+      'authorUid': uid,
+      'authorName': authorName ?? 'GHOST Yönetim',
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection(_announcementsCollection).doc(docId).set(payload);
+        return docId;
+      } catch (e) {
+        debugPrint('publishAnnouncement db error: $e');
+      }
+    }
+    final ok =
+        await FirestoreRest.setDoc(_announcementsCollection, docId, payload);
+    return ok ? docId : null;
+  }
+
+  /// Aktif küresel sistem duyurularını getirir.
+  static Future<List<Map<String, dynamic>>> fetchAnnouncements(
+      {int limit = 15}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap =
+            await db.collection(_announcementsCollection).limit(limit).get();
+        final list = snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['id'] ??= d.id;
+          return m;
+        }).toList();
+        list.sort((a, b) =>
+            '${b['createdAt'] ?? ''}'.compareTo('${a['createdAt'] ?? ''}'));
+        return list;
+      } catch (_) {}
+    }
+    try {
+      final list =
+          await FirestoreRest.query(_announcementsCollection, limit: limit);
+      final mapped = list.map((m) {
+        final copy = Map<String, dynamic>.from(m);
+        copy['id'] ??= copy['_docId'];
+        return copy;
+      }).toList();
+      mapped.sort((a, b) =>
+          '${b['createdAt'] ?? ''}'.compareTo('${a['createdAt'] ?? ''}'));
+      return mapped;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Küresel duyuruyu kaldırır (yalnızca admin).
+  static Future<bool> deleteAnnouncement(String id) async {
+    if (id.isEmpty) return false;
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection(_announcementsCollection).doc(id).delete();
+        return true;
+      } catch (_) {}
+    }
+    try {
+      await FirestoreRest.deleteDoc(_announcementsCollection, id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Değiştirilemez yönetici denetim kaydı (Audit Trail) yazar.
+  static Future<void> logAdminAudit({
+    required String action,
+    required String targetLabel,
+    String details = '',
+    String severity = 'info',
+    String? adminUsername,
+  }) async {
+    final uid = _myUid ?? 'admin';
+    final logId = 'aud_${DateTime.now().millisecondsSinceEpoch}';
+    final payload = <String, dynamic>{
+      'id': logId,
+      'adminUid': uid,
+      'adminUsername': adminUsername ?? 'admin',
+      'action': action,
+      'targetLabel': targetLabel,
+      'details': details,
+      'severity': severity,
+      'createdAt': DateTime.now().toIso8601String(),
+    };
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        await db.collection(_auditLogsCollection).doc(logId).set(payload);
+        return;
+      } catch (_) {}
+    }
+    try {
+      await FirestoreRest.setDoc(_auditLogsCollection, logId, payload);
+    } catch (_) {}
+  }
+
+  /// Yönetici denetim kayıtlarını getirir.
+  static Future<List<Map<String, dynamic>>> fetchAdminAuditLogs(
+      {int limit = 60}) async {
+    final db = _db;
+    if (!_rest && db != null) {
+      try {
+        final snap =
+            await db.collection(_auditLogsCollection).limit(limit).get();
+        final list = snap.docs.map((d) {
+          final m = Map<String, dynamic>.from(d.data());
+          m['id'] ??= d.id;
+          return m;
+        }).toList();
+        list.sort((a, b) =>
+            '${b['createdAt'] ?? ''}'.compareTo('${a['createdAt'] ?? ''}'));
+        return list;
+      } catch (_) {}
+    }
+    try {
+      final list =
+          await FirestoreRest.query(_auditLogsCollection, limit: limit);
+      final mapped = list.map((m) {
+        final copy = Map<String, dynamic>.from(m);
+        copy['id'] ??= copy['_docId'];
+        return copy;
+      }).toList();
+      mapped.sort((a, b) =>
+          '${b['createdAt'] ?? ''}'.compareTo('${a['createdAt'] ?? ''}'));
+      return mapped;
+    } catch (_) {
+      return [];
+    }
   }
 }

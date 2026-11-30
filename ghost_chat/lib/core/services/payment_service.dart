@@ -1,16 +1,27 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:http/http.dart' as http;
 
-/// İyzico Ödeme Servisi (Render.com Backend)
-/// 
-/// Ghost Chat için İyzico entegrasyonu.
-/// Supporter badge alımı için ödeme işlemlerini yönetir.
+import '../security/auth_token_manager.dart';
+import '../security/pinned_http_client.dart';
+
+/// İyzico Ödeme Servisi (Render.com / Özel Backend)
+///
+/// Tüm istekler [SecureHttp.client] (HTTPS + sertifika sabitleme) ve
+/// Firebase `Authorization: Bearer <idToken>` başlığı ile gönderilir.
 class PaymentService {
-  // Render.com backend URL (LIVE!)
-  static const String _baseUrl = 'https://ghost-chat-backend-voae.onrender.com';
-  
+  /// Derleme zamanında `--dart-define=GHOST_PAYMENTS_ENABLED=true` ile açılır.
+  static const bool _paymentEnabled =
+      bool.fromEnvironment('GHOST_PAYMENTS_ENABLED', defaultValue: false);
+
+  /// Backend adresi `--dart-define=GHOST_BACKEND_URL=https://...` ile ezilebilir.
+  static const String _baseUrl = String.fromEnvironment(
+    'GHOST_BACKEND_URL',
+    defaultValue: 'https://ghost-chat-backend-voae.onrender.com',
+  );
+
+  static bool get isEnabled => _paymentEnabled;
+
   /// Ödeme planları
   static const Map<String, Map<String, dynamic>> plans = {
     'monthly': {
@@ -33,40 +44,47 @@ class PaymentService {
     },
   };
 
+  static Future<String> _requireIdToken() async {
+    final token = await AuthTokenManager.instance.getValidIdToken();
+    if (token == null || token.isEmpty) {
+      throw Exception('Kullanıcı oturumu bulunamadı. Lütfen tekrar giriş yapın.');
+    }
+    return token;
+  }
+
   /// İyzico ödeme sayfası oluştur ve aç
-  /// 
-  /// [planId]: 'monthly', 'yearly', veya 'onetime'
-  /// [userId]: Kullanıcının Firebase UID'si
-  /// [userEmail]: Kullanıcının e-posta adresi
-  /// [userName]: Kullanıcının adı
-  /// 
-  /// Returns: Ödeme başarıyla başlatıldıysa true
   static Future<bool> initiatePayment({
     required String planId,
     required String userId,
     required String userEmail,
     required String userName,
   }) async {
+    if (!_paymentEnabled) {
+      throw Exception('Ödeme sistemi yakında aktif olacak! 🚀');
+    }
+
     try {
       debugPrint('💳 İyzico ödeme başlatılıyor: $planId');
-      
-      // Plan bilgilerini al
+
       final plan = plans[planId];
       if (plan == null) {
         throw Exception('Geçersiz plan ID: $planId');
       }
 
-      // Render backend'e POST isteği (60 saniye timeout - cold start için)
-      final response = await http.post(
+      final token = await _requireIdToken();
+
+      final response = await SecureHttp.client
+          .post(
         Uri.parse('$_baseUrl/create-payment'),
-        headers: {'Content-Type': 'application/json'},
+        headers: SecureHttp.jsonHeaders(token),
         body: json.encode({
           'planId': planId,
           'userId': userId,
           'userEmail': userEmail,
           'userName': userName,
         }),
-      ).timeout(
+      )
+          .timeout(
         const Duration(seconds: 60),
         onTimeout: () {
           throw Exception('Backend yanıt vermiyor. Lütfen tekrar deneyin.');
@@ -77,10 +95,8 @@ class PaymentService {
         final data = json.decode(response.body) as Map<String, dynamic>;
 
         if (data['success'] == true && data['checkoutFormUrl'] != null) {
-          // İyzico checkout sayfasını aç
           final url = data['checkoutFormUrl'] as String;
-          debugPrint('✅ İyzico checkout URL alındı: $url');
-          
+          debugPrint('✅ İyzico checkout URL alındı');
           return await _openPaymentPage(url);
         } else {
           final error = data['error'] ?? 'Bilinmeyen hata';
@@ -90,18 +106,20 @@ class PaymentService {
       } else {
         throw Exception('HTTP ${response.statusCode}: ${response.body}');
       }
-      
     } catch (e) {
       debugPrint('❌ Ödeme başlatma hatası: $e');
       rethrow;
     }
   }
 
-  /// İyzico checkout sayfasını tarayıcıda aç
+  /// İyzico checkout sayfasını tarayıcıda aç (yalnızca https izinli)
   static Future<bool> _openPaymentPage(String url) async {
     try {
-      final uri = Uri.parse(url);
-      
+      final uri = Uri.tryParse(url);
+      if (uri == null || uri.scheme != 'https') {
+        throw Exception('Geçersiz veya güvensiz ödeme bağlantısı');
+      }
+
       if (await canLaunchUrl(uri)) {
         await launchUrl(
           uri,
@@ -117,16 +135,19 @@ class PaymentService {
     }
   }
 
-  /// Kullanıcının supporter durumunu kontrol et
-  /// 
-  /// Render backend'den kullanıcının badge durumunu sorgular.
+  /// Kullanıcının supporter durumunu kontrol et (kimlik doğrulamalı)
   static Future<bool> checkSupporterStatus(String userId) async {
     try {
-      final response = await http.post(
-        Uri.parse('$_baseUrl/check-supporter'),
-        headers: {'Content-Type': 'application/json'},
-        body: json.encode({'userId': userId}),
-      );
+      final token = await AuthTokenManager.instance.getValidIdToken();
+      if (token == null || token.isEmpty) return false;
+
+      final response = await SecureHttp.client
+          .post(
+            Uri.parse('$_baseUrl/check-supporter'),
+            headers: SecureHttp.jsonHeaders(token),
+            body: json.encode({'userId': userId}),
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body) as Map<String, dynamic>;
@@ -139,16 +160,69 @@ class PaymentService {
     }
   }
 
-  /// Test modu - Sandbox kartları
-  /// 
-  /// İyzico test kartları:
-  /// - Başarılı: 5528790000000008 (Master), 4766620000000001 (Visa)
-  /// - Başarısız: 4111111111111129
-  /// - 3D Secure: 5890040000000016 (Master), 4603450000000000 (Visa)
-  /// 
-  /// CVV: 123
-  /// Son Kullanma: 12/30
-  static const String testInfo = '''
+  /// Market ürünü satın al
+  static Future<bool> purchaseMarketItem({
+    required String userId,
+    required String userEmail,
+    required String userName,
+    required String itemId,
+    required String itemName,
+    required double price,
+  }) async {
+    if (!_paymentEnabled) {
+      throw Exception('Ödeme sistemi yakında aktif olacak! 🚀');
+    }
+
+    try {
+      debugPrint('💳 Market ürünü ödeme başlatılıyor: $itemName ($price TRY)');
+
+      final token = await _requireIdToken();
+
+      final response = await SecureHttp.client
+          .post(
+        Uri.parse('$_baseUrl/api/payment/market-purchase'),
+        headers: SecureHttp.jsonHeaders(token),
+        body: json.encode({
+          'itemId': itemId,
+          'price': price.toStringAsFixed(2),
+          'itemName': itemName,
+          'userId': userId,
+          'userEmail': userEmail,
+          'userName': userName,
+        }),
+      )
+          .timeout(
+        const Duration(seconds: 60),
+        onTimeout: () {
+          throw Exception('Backend yanıt vermiyor. Lütfen tekrar deneyin.');
+        },
+      );
+
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body) as Map<String, dynamic>;
+
+        if (data['success'] == true && data['checkoutFormUrl'] != null) {
+          final url = data['checkoutFormUrl'] as String;
+          debugPrint('✅ İyzico market checkout URL alındı');
+          return await _openPaymentPage(url);
+        } else {
+          final error = data['error'] ?? 'Bilinmeyen hata';
+          debugPrint('❌ Market ödeme hatası: $error');
+          throw Exception(error);
+        }
+      } else {
+        throw Exception('HTTP ${response.statusCode}: ${response.body}');
+      }
+    } catch (e) {
+      debugPrint('❌ Market ödeme başlatma hatası: $e');
+      rethrow;
+    }
+  }
+
+  /// Test modu - Sandbox kartları (yalnızca debug modda kullanılır)
+  static String get testInfo {
+    if (!kDebugMode) return '';
+    return '''
 İyzico Test Kartları:
 
 ✅ Başarılı Ödeme:
@@ -165,4 +239,5 @@ class PaymentService {
 CVV: 123
 Son Kullanma: 12/30
 ''';
+  }
 }

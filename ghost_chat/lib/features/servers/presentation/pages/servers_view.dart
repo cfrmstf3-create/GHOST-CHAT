@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/media_service.dart';
+import '../../../../core/services/screen_share_capture.dart';
+import '../../../../core/services/voice_mesh_service.dart';
+import '../../../../core/services/voice_room_policy.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../widgets/channel_sidebar.dart';
@@ -12,6 +19,7 @@ import '../widgets/server_discovery_view.dart';
 import '../widgets/server_members_panel.dart';
 import '../widgets/server_rail.dart';
 import '../widgets/server_text_channel.dart';
+import '../../../chat/presentation/widgets/screen_source_picker.dart';
 import '../widgets/server_voice_room.dart';
 
 class ServersView extends StatefulWidget {
@@ -25,6 +33,7 @@ class _ServersViewState extends State<ServersView>
     with SingleTickerProviderStateMixin {
   String? _selectedServerId;
   String? _selectedChannelId;
+  int _voiceEpoch = 0;
   bool _isDiscoveryActive = true;
 
   // Toplantı kodu & arama kontrolleri
@@ -77,10 +86,13 @@ class _ServersViewState extends State<ServersView>
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
+    HardwareKeyboard.instance.addHandler(_voiceShortcut);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_voiceShortcut);
+    VoiceMeshService.instance.leaveRoom();
     _meetingCodeCtrl.dispose();
     _searchCtrl.dispose();
     _msgController.dispose();
@@ -102,6 +114,7 @@ class _ServersViewState extends State<ServersView>
   }
 
   void _selectServer(String serverId, {String? channelId}) {
+    CommunityDesk.instance.pull(serverId);
     setState(() {
       _selectedServerId = serverId;
       _isDiscoveryActive = false;
@@ -132,9 +145,47 @@ class _ServersViewState extends State<ServersView>
   }
 
   void _selectChannel(String channelId) {
+    final previous = _selectedChannelId;
+    if (previous != null && previous != channelId) {
+      AppDataService.instance.setChannelDraft(previous, _msgController.text);
+    }
+    _msgController.value = TextEditingValue(
+      text: AppDataService.instance.channelDraft(channelId),
+    );
     setState(() => _selectedChannelId = channelId);
     if (_selectedServerId != null) {
       _lastVisitedChannelPerServer[_selectedServerId!] = channelId;
+      final channels = AppDataService.instance.getChannels(_selectedServerId!);
+      final ch = _findSelectedChannel(channels);
+      if (ch != null && ch.type == 'voice') {
+        final u = AppDataService.instance.currentUser;
+        VoiceMeshService.instance
+            .joinRoom(
+          channelId: ch.id,
+          uid: u.uid,
+          name: u.fullName.isNotEmpty ? u.fullName : u.username,
+          avatar: u.profileImageUrl,
+          audioStream: _voiceLocalStream,
+          videoStream:
+              _isScreenSharing ? _voiceScreenStream : _voiceLocalStream,
+          muted: _isMuted,
+          cameraOn: _isCameraOn,
+          screenOn: _isScreenSharing,
+        )
+            .catchError((Object e) {
+          if (!mounted || e is! VoiceRoomFullException) return;
+          showGhostToast(
+            context,
+            AppL10n.of(context).tr(
+              e.toString(),
+              'Voice room is full. Up to ${e.maxParticipants} people can join.',
+            ),
+            type: GhostToastType.warning,
+          );
+        });
+      } else if (VoiceMeshService.instance.activeChannelId != null) {
+        VoiceMeshService.instance.leaveRoom();
+      }
     }
     // Mark channel as read when user views it
     AppDataService.instance.markChannelAsRead(channelId);
@@ -149,10 +200,31 @@ class _ServersViewState extends State<ServersView>
     });
   }
 
-  void _sendMessage() {
+  Future<void> _sendMessage() async {
     final text = _msgController.text.trim();
     if (text.isEmpty || _selectedChannelId == null) return;
-    AppDataService.instance.sendChannelMessage(_selectedChannelId!, text);
+    final desk = CommunityDesk.instance;
+    var threadId = desk.focusThreadId ?? '';
+    final serverId = _selectedServerId;
+    if (serverId != null &&
+        desk.kindOf(serverId, _selectedChannelId!) == 'forum' &&
+        threadId.isEmpty) {
+      threadId = await desk.addThread(
+        serverId: serverId,
+        channelId: _selectedChannelId!,
+        title: text,
+        author: AppDataService.instance.currentUser.username,
+      );
+    }
+    final err = await AppDataService.instance.sendChannelMessage(
+      _selectedChannelId!,
+      text,
+      threadId: threadId,
+    );
+    if (err != null) {
+      if (mounted) showGhostToast(context, err, type: GhostToastType.error);
+      return;
+    }
     _msgController.clear();
     Future.delayed(const Duration(milliseconds: 80), _scrollToBottom);
 
@@ -281,14 +353,24 @@ class _ServersViewState extends State<ServersView>
 
   Future<void> _showCreateChannelDialog(
       BuildContext context, String serverId) async {
-    final result = await showDialog<(String, String)>(
+    final result = await showDialog<(String, String, String, String)>(
       context: context,
       builder: (ctx) => const CreateChannelDialog(),
     );
     if (result == null) return;
-    final (name, channelType) = result;
+    final (name, channelType, world, kind) = result;
     if (name.isEmpty) return;
-    AppDataService.instance.createChannel(serverId, name, channelType);
+    final id = AppDataService.instance
+        .createChannel(serverId, name, channelType, world: world);
+    if (kind != 'text' && kind != 'voice') {
+      await CommunityDesk.instance.setChannelRule(
+        serverId: serverId,
+        channelId: id,
+        kind: kind,
+        actor: AppDataService.instance.currentUser.uid,
+        asOwner: true,
+      );
+    }
   }
 
   void _showServerPreview(BuildContext context, GhostServer server) {
@@ -332,7 +414,7 @@ class _ServersViewState extends State<ServersView>
       title: 'Sunucudan ayrıl',
       message: '"${server.name}" sunucusundan ayrılmak istediğine emin misin?',
       confirmLabel: 'Ayrıl',
-      destructive: true,
+      variant: GhostButtonVariant.danger,
     );
     if (!ok || !mounted) return;
     AppDataService.instance.leaveServer(server.id);
@@ -368,10 +450,66 @@ class _ServersViewState extends State<ServersView>
 
   // ─────────────────────────────── BUILD METODU ─────────────────────────────
 
+  void _toggleDeafen() {
+    setState(() => _isDeafened = !_isDeafened);
+    VoiceMeshService.instance.updateLocalMedia(deafened: _isDeafened);
+  }
+
+  List<GhostServer> _keptServers(
+      List<GhostServer> servers, GhostUserModel user) {
+    final data = AppDataService.instance;
+    return servers
+        .where((s) =>
+            _isMemberOf(s, user) ||
+            s.ownerId == user.uid ||
+            data.isFollowingServer(s.id))
+        .toList();
+  }
+
+  bool _typingInField() {
+    final focus = FocusManager.instance.primaryFocus;
+    final context = focus?.context;
+    if (context == null) return false;
+    return context.widget is EditableText ||
+        context.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _voiceShortcut(KeyEvent event) {
+    final data = AppDataService.instance;
+    final altSpace = HardwareKeyboard.instance.isAltPressed &&
+        event.logicalKey == LogicalKeyboardKey.space;
+    if (data.pushToTalk && altSpace && !_typingInField()) {
+      if (event is KeyDownEvent && _isMuted) {
+        _setVoiceMuted(false);
+      } else if (event is KeyUpEvent && !_isMuted) {
+        _setVoiceMuted(true);
+      }
+      return event is KeyDownEvent || event is KeyUpEvent;
+    }
+    if (event is! KeyDownEvent) return false;
+    if (!HardwareKeyboard.instance.isControlPressed ||
+        !HardwareKeyboard.instance.isShiftPressed) {
+      return false;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyM) {
+      _toggleVoiceMic();
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyD) {
+      _toggleDeafen();
+      return true;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: AppDataService.instance,
+      animation: Listenable.merge([
+        AppDataService.instance,
+        VoiceMeshService.instance,
+        AppL10n.instance,
+      ]),
       builder: (context, _) {
         final data = AppDataService.instance;
         final servers = data.getServers();
@@ -432,7 +570,7 @@ class _ServersViewState extends State<ServersView>
       body: Row(
         children: [
           // SOL RAY: Sunucu İkonları & Keşfet Butonu
-          _buildServerRail(servers),
+          _buildServerRail(_keptServers(servers, user)),
 
           // ORTA / SAĞ ALAN: Ya Keşfet Sayfası, ya da Seçili Sunucu
           Expanded(
@@ -510,8 +648,8 @@ class _ServersViewState extends State<ServersView>
       ),
       onOpenSettings: () => _showServerSettingsDialog(context, server),
       onLeave: () => _leaveServer(server),
-      onToggleMute: () => setState(() => _isMuted = !_isMuted),
-      onToggleDeafen: () => setState(() => _isDeafened = !_isDeafened),
+      onToggleMute: _toggleVoiceMic,
+      onToggleDeafen: _toggleDeafen,
     );
   }
 
@@ -551,7 +689,8 @@ class _ServersViewState extends State<ServersView>
             child: SafeArea(
               child: Row(
                 children: [
-                  _buildServerRail(servers, afterSelect: closeDrawer),
+                  _buildServerRail(_keptServers(servers, user),
+                      afterSelect: closeDrawer),
                   Expanded(
                     child: _buildChannelSidebar(
                       selectedServer,
@@ -668,7 +807,7 @@ class _ServersViewState extends State<ServersView>
 
   Widget _buildMobileJoinedServersList(
       List<GhostServer> servers, GhostUserModel user) {
-    final joined = servers.where((s) => _isMemberOf(s, user)).toList();
+    final joined = _keptServers(servers, user);
 
     if (joined.isEmpty) {
       return GhostEmptyState(
@@ -721,6 +860,8 @@ class _ServersViewState extends State<ServersView>
       onQuickMeeting: _showQuickMeetingDialog,
       onCreateServer: () => _showCreateServerDialog(context),
       onOpenServer: (s) => _showServerPreview(context, s),
+      mine: servers.where((s) => _isMemberOf(s, user)).toList(),
+      onOpenMine: (s) => _selectServer(s.id),
       compact: compact,
     );
   }
@@ -793,11 +934,61 @@ class _ServersViewState extends State<ServersView>
         scrollController: _scrollController,
         messageController: _msgController,
         onSend: _sendMessage,
-        onAttach: () => showGhostToast(
-          context,
-          'Dosya yükleme yakında eklenecek.',
-          duration: const Duration(seconds: 1),
-        ),
+        onAttach: () async {
+          final choice = await showDialog<String>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: const Text('Ekle'),
+              children: [
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, 'image'),
+                  child: const Text('Görsel'),
+                ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, 'file'),
+                  child: const Text('Dosya (pdf, ofis, zip)'),
+                ),
+              ],
+            ),
+          );
+          if (choice == null || _selectedChannelId == null) return;
+          if (choice == 'image') {
+            final file = await MediaService.pickImage();
+            if (file == null) return;
+            final uploaded = await MediaService.processAndUploadImage(file);
+            if (uploaded != null && mounted) {
+              final err = await AppDataService.instance.sendChannelMessage(
+                _selectedChannelId!,
+                '![görsel]($uploaded)',
+              );
+              if (err != null && mounted) {
+                showGhostToast(context, err, type: GhostToastType.error);
+              }
+              _scrollToBottom();
+            } else if (mounted) {
+              showGhostToast(context, 'Görsel yüklenemedi.', type: GhostToastType.error);
+            }
+            return;
+          }
+          final file = await MediaService.pickAnyFile();
+          if (file == null || !mounted) return;
+          final uploaded = await MediaService.processAndUploadDocument(file);
+          if (uploaded == null) {
+            if (mounted) {
+              showGhostToast(context, 'Dosya buluta yazılamadı.', type: GhostToastType.error);
+            }
+            return;
+          }
+          final name = file.path.split(RegExp(r'[\\/]')).last;
+          final err = await AppDataService.instance.sendChannelMessage(
+            _selectedChannelId!,
+            '[dosya:$name]($uploaded)',
+          );
+          if (err != null && mounted) {
+            showGhostToast(context, err, type: GhostToastType.error);
+          }
+          _scrollToBottom();
+        },
         onCopyCode: () => copyServerCode(context, server.code),
         onToggleMembers: onToggleMembers,
         membersVisible: _showMembersList,
@@ -808,24 +999,56 @@ class _ServersViewState extends State<ServersView>
 
   // ──────────────────────────── SES & TOPLANTI ODASI (LIVE) ─────────────────
 
-  Future<void> _toggleVoiceMic() async {
-    setState(() => _isMuted = !_isMuted);
+  Future<void> _setVoiceMuted(bool muted) async {
+    final serverId = _selectedServerId;
+    final channelId = _selectedChannelId;
+    if (!muted && serverId != null && channelId != null) {
+      final me = AppDataService.instance.currentUser.uid;
+      final owner = AppDataService.instance.getServerById(serverId)?.ownerId == me;
+      if (!CommunityDesk.instance.canSpeakOnStage(serverId, channelId, me, owner)) {
+        if (mounted) {
+          showGhostToast(context, 'Sahnede söz alınca mikrofon açılır.');
+        }
+        muted = true;
+      }
+    }
+    if (_isMuted == muted) return;
+    setState(() => _isMuted = muted);
     if (_voiceLocalStream != null) {
       for (final t in _voiceLocalStream!.getAudioTracks()) {
         t.enabled = !_isMuted;
       }
     } else if (!_isMuted) {
       try {
-        final stream = await navigator.mediaDevices
-            .getUserMedia({'audio': true, 'video': false});
+        final stream = await navigator.mediaDevices.getUserMedia({
+          'audio': AppDataService.instance.microphoneConstraints,
+          'video': false,
+        });
         _voiceLocalStream = stream;
       } catch (e) {
         debugPrint('Mikrofon erişim hatası: $e');
       }
     }
+    VoiceMeshService.instance.updateLocalMedia(
+      audioStream: _voiceLocalStream,
+      muted: _isMuted,
+    );
   }
 
+  Future<void> _toggleVoiceMic() => _setVoiceMuted(!_isMuted);
+
   Future<void> _toggleVoiceCamera() async {
+    if (!VoiceMeshService.instance.videoAllowed) {
+      showGhostToast(
+        context,
+        AppL10n.of(context).tr(
+          'Bu odada video kapalı. En fazla ${VoiceRoomPolicy.videoParticipantLimit} kişi kamerayı açabilir.',
+          'Video is off in this room. At most ${VoiceRoomPolicy.videoParticipantLimit} people can use a camera.',
+        ),
+        type: GhostToastType.warning,
+      );
+      return;
+    }
     if (_isCameraOn) {
       for (final t in (_voiceLocalStream?.getVideoTracks() ?? [])) {
         await t.stop();
@@ -836,6 +1059,10 @@ class _ServersViewState extends State<ServersView>
           _voiceLocalRenderer.srcObject = null;
         }
       });
+      await VoiceMeshService.instance.updateLocalMedia(
+        videoStream: _isScreenSharing ? _voiceScreenStream : null,
+        cameraOn: false,
+      );
     } else {
       try {
         final camStream = await navigator.mediaDevices.getUserMedia({
@@ -853,6 +1080,10 @@ class _ServersViewState extends State<ServersView>
           _voiceLocalRenderer.srcObject = camStream;
         }
         setState(() => _isCameraOn = true);
+        await VoiceMeshService.instance.updateLocalMedia(
+          videoStream: _isScreenSharing ? _voiceScreenStream : camStream,
+          cameraOn: true,
+        );
       } catch (e) {
         debugPrint('Kamera erişim hatası: $e');
         if (mounted) {
@@ -864,6 +1095,17 @@ class _ServersViewState extends State<ServersView>
   }
 
   Future<void> _toggleVoiceScreenShare() async {
+    if (!VoiceMeshService.instance.videoAllowed) {
+      showGhostToast(
+        context,
+        AppL10n.of(context).tr(
+          'Bu odada ekran paylaşımı kapalı. Video en fazla ${VoiceRoomPolicy.videoParticipantLimit} kişide açık kalır.',
+          'Screen share is off in this room. Video stays on for at most ${VoiceRoomPolicy.videoParticipantLimit} people.',
+        ),
+        type: GhostToastType.warning,
+      );
+      return;
+    }
     if (_isScreenSharing) {
       for (final t in (_voiceScreenStream?.getTracks() ?? [])) {
         await t.stop();
@@ -878,31 +1120,30 @@ class _ServersViewState extends State<ServersView>
           _voiceLocalRenderer.srcObject = null;
         }
       });
+      await VoiceMeshService.instance.updateLocalMedia(
+        videoStream: _isCameraOn ? _voiceLocalStream : null,
+        screenOn: false,
+      );
     } else {
       try {
-        final Map<String, dynamic> mediaConstraints = <String, dynamic>{
-          'audio': false,
-          'video': true,
-        };
-        if (WebRTC.platformIsDesktop) {
-          try {
-            final sources =
-                await desktopCapturer.getSources(types: [SourceType.Screen]);
-            if (sources.isNotEmpty) {
-              mediaConstraints['video'] = <String, dynamic>{
-                'deviceId': {'exact': sources.first.id},
-                'mandatory': {'frameRate': 30},
-              };
-            }
-          } catch (e) {
-            debugPrint('desktopCapturer sources error: $e');
+        DesktopCapturerSource? source;
+        if (ScreenShareCapture.isDesktop) {
+          final sources = await ScreenShareCapture.desktopSources();
+          if (!mounted) return;
+          if (sources.isNotEmpty) {
+            source = await showScreenSourcePicker(context, sources);
+            if (source == null || !mounted) return;
           }
         }
-        final screen =
-            await navigator.mediaDevices.getDisplayMedia(mediaConstraints);
+        final screen = await ScreenShareCapture.open(source: source);
+        if (screen == null || !mounted) return;
         _voiceScreenStream = screen;
         _voiceLocalRenderer.srcObject = screen;
         setState(() => _isScreenSharing = true);
+        await VoiceMeshService.instance.updateLocalMedia(
+          videoStream: screen,
+          screenOn: true,
+        );
         if (screen.getVideoTracks().isNotEmpty) {
           screen.getVideoTracks().first.onEnded = () {
             if (mounted && _isScreenSharing) {
@@ -913,29 +1154,42 @@ class _ServersViewState extends State<ServersView>
       } catch (e) {
         debugPrint('Ekran paylaşımı hatası: $e');
         if (mounted) {
-          showGhostToast(context, 'Ekran paylaşımı başlatılamadı',
-              type: GhostToastType.error);
+          final msg = e is StateError
+              ? e.message
+              : 'Ekran paylaşımı başlatılamadı';
+          showGhostToast(context, msg, type: GhostToastType.error);
         }
       }
     }
   }
 
   void _leaveVoiceChannel(GhostServer server) {
+    _voiceEpoch++;
+    final channels = AppDataService.instance.getChannels(server.id);
+    String? textId;
+    for (final channel in channels) {
+      if (channel.type == 'text') {
+        textId = channel.id;
+        break;
+      }
+    }
+    setState(() {
+      _isCameraOn = false;
+      _isScreenSharing = false;
+      _selectedChannelId = textId;
+      if (textId != null && _selectedServerId != null) {
+        _lastVisitedChannelPerServer[_selectedServerId!] = textId;
+      }
+    });
     _voiceLocalStream?.dispose();
     _voiceLocalStream = null;
     _voiceScreenStream?.dispose();
     _voiceScreenStream = null;
     _voiceLocalRenderer.srcObject = null;
-    setState(() {
-      _isCameraOn = false;
-      _isScreenSharing = false;
-    });
-    final channels = AppDataService.instance.getChannels(server.id);
-    final firstText = channels.firstWhere(
-      (c) => c.type == 'text',
-      orElse: () => channels.first,
-    );
-    _selectChannel(firstText.id);
+    VoiceMeshService.instance.leaveRoom();
+    if (textId != null) {
+      AppDataService.instance.markChannelAsRead(textId);
+    }
   }
 
   Widget _buildVoiceMeetingRoom(
@@ -945,11 +1199,47 @@ class _ServersViewState extends State<ServersView>
     Widget? leading,
     required VoidCallback onToggleMembers,
   }) {
+    final mesh = VoiceMeshService.instance;
+    final epoch = _voiceEpoch;
+    if (mesh.activeChannelId != channel.id && mesh.joiningId != channel.id) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || epoch != _voiceEpoch || _selectedChannelId != channel.id) {
+          return;
+        }
+        try {
+          await VoiceMeshService.instance.joinRoom(
+            channelId: channel.id,
+            uid: user.uid,
+            name: user.fullName.isNotEmpty ? user.fullName : user.username,
+            avatar: user.profileImageUrl,
+            audioStream: _voiceLocalStream,
+            videoStream:
+                _isScreenSharing ? _voiceScreenStream : _voiceLocalStream,
+            muted: _isMuted,
+            cameraOn: _isCameraOn,
+            screenOn: _isScreenSharing,
+          );
+        } on VoiceRoomFullException catch (e) {
+          if (!mounted) return;
+          showGhostToast(
+            context,
+            AppL10n.of(context).tr(
+              e.toString(),
+              'Voice room is full. Up to ${e.maxParticipants} people can join.',
+            ),
+            type: GhostToastType.warning,
+          );
+          _leaveVoiceChannel(server);
+        }
+      });
+    }
+
     return ServerVoiceRoom(
       server: server,
       channel: channel,
       user: user,
       localRenderer: _voiceLocalRenderer,
+      remotePeers: VoiceMeshService.instance.peers,
       pulse: _voicePulseController,
       isMuted: _isMuted,
       isDeafened: _isDeafened,
@@ -957,7 +1247,7 @@ class _ServersViewState extends State<ServersView>
       isScreenSharing: _isScreenSharing,
       membersVisible: _showMembersList,
       onToggleMic: _toggleVoiceMic,
-      onToggleDeafen: () => setState(() => _isDeafened = !_isDeafened),
+      onToggleDeafen: _toggleDeafen,
       onToggleCamera: _toggleVoiceCamera,
       onToggleScreenShare: _toggleVoiceScreenShare,
       onLeave: () => _leaveVoiceChannel(server),

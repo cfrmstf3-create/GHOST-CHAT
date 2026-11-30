@@ -9,7 +9,7 @@ class GlobalShortcutService extends ChangeNotifier {
   bool _isPushToTalkEnabled = false;
   bool _isTalking = false;
   bool _isMuted = false;
-  LogicalKeyboardKey _pushToTalkKey = LogicalKeyboardKey.altLeft;
+  final LogicalKeyboardKey _pushToTalkKey = LogicalKeyboardKey.altLeft;
 
   bool get isPushToTalkEnabled => _isPushToTalkEnabled;
   bool get isTalking => _isTalking;
