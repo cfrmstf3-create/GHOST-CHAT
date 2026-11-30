@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
+import '../../../../core/services/update_check_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
@@ -40,7 +42,30 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startIncomingCallListener();
     _refreshAdminAccess();
+    _checkForAppUpdate();
     AppDataService.instance.addListener(_onAppDataChanged);
+  }
+
+  Future<void> _checkForAppUpdate() async {
+    final update = await UpdateCheckService.instance.checkForUpdate();
+    if (update == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(
+          'Ghost Chat v${update.version} hazır${update.notes.isNotEmpty ? ' — ${update.notes}' : ''}',
+        ),
+        action: SnackBarAction(
+          label: 'Güncelle',
+          onPressed: () {
+            final uri = Uri.tryParse(update.downloadUrl);
+            if (uri != null) {
+              launchUrl(uri, mode: LaunchMode.externalApplication);
+            }
+          },
+        ),
+      ),
+    );
   }
 
   @override

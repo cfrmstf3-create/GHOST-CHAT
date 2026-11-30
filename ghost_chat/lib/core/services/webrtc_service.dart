@@ -94,24 +94,49 @@ class WebRTCService {
   static const String _turnCredential =
       String.fromEnvironment('GHOST_TURN_CREDENTIAL', defaultValue: '');
 
-  static List<Map<String, dynamic>> get iceServers => [
+  static String _runtimeTurnUrl = '';
+  static String _runtimeTurnUsername = '';
+  static String _runtimeTurnCredential = '';
+
+  /// Çalışma zamanında (ör. uzak yapılandırmadan) TURN sunucusu tanımlamak için.
+  static void configureRuntimeTurn({
+    required String url,
+    String username = '',
+    String credential = '',
+  }) {
+    _runtimeTurnUrl = url.trim();
+    _runtimeTurnUsername = username.trim();
+    _runtimeTurnCredential = credential.trim();
+  }
+
+  static List<Map<String, dynamic>> get iceServers {
+    final activeTurnUrl =
+        _runtimeTurnUrl.isNotEmpty ? _runtimeTurnUrl : _turnUrl;
+    final activeTurnUser =
+        _runtimeTurnUrl.isNotEmpty ? _runtimeTurnUsername : _turnUsername;
+    final activeTurnCred =
+        _runtimeTurnUrl.isNotEmpty ? _runtimeTurnCredential : _turnCredential;
+    return [
+      {
+        'urls': [
+          'stun:stun.l.google.com:19302',
+          'stun:stun1.l.google.com:19302',
+          'stun:stun2.l.google.com:19302',
+          'stun:stun.cloudflare.com:3478',
+        ],
+      },
+      if (activeTurnUrl.isNotEmpty)
         {
           'urls': [
-            'stun:stun.l.google.com:19302',
-            'stun:stun1.l.google.com:19302',
-            'stun:stun.cloudflare.com:3478',
+            activeTurnUrl,
+            if (!activeTurnUrl.contains('transport='))
+              '$activeTurnUrl?transport=tcp',
           ],
+          if (activeTurnUser.isNotEmpty) 'username': activeTurnUser,
+          if (activeTurnCred.isNotEmpty) 'credential': activeTurnCred,
         },
-        if (_turnUrl.isNotEmpty)
-          {
-            'urls': [
-              _turnUrl,
-              if (!_turnUrl.contains('transport=')) '$_turnUrl?transport=tcp',
-            ],
-            if (_turnUsername.isNotEmpty) 'username': _turnUsername,
-            if (_turnCredential.isNotEmpty) 'credential': _turnCredential,
-          },
-      ];
+    ];
+  }
 
   RTCPeerConnection? _pc;
   RTCDataChannel? _dc;
@@ -240,14 +265,21 @@ class WebRTCService {
   // PEER CONNECTION
   // =====================================================================
 
-  Future<void> createPeer({required String callId, required String peerUid, required bool isCaller}) async {
+  Future<void> createPeer({
+    required String callId,
+    required String peerUid,
+    required bool isCaller,
+    bool enableFrameCryptor = false,
+  }) async {
     if (_closed) throw StateError('Arama kapatıldı');
     _callId = callId;
     _isCaller = isCaller;
 
-    // Telefonda FrameCryptor yerelde çökertiyor. Medya zaten DTLS-SRTP ile gider.
+    // WebRTC P2P medya akışı her platformda zorunlu DTLS-SRTP ile şifrelenir.
+    // Ek FrameCryptor katmanı yalnızca iki taraf da desteklediğinde açılır;
+    // aksi halde Masaüstü ↔ Telefon aramalarında tek taraflı şifreleme sesi bozar.
     final phone = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    if (!phone) {
+    if (enableFrameCryptor && !phone) {
       await WebRTCE2EEService.instance.initCall(callId, peerUid);
     }
 

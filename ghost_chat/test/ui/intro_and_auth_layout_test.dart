@@ -24,14 +24,15 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('giriş tanıtımı dar ekranda taşmaz', (tester) async {
+  testWidgets('giriş tanıtımı dar ekranda taşmaz ve Başla çalışır', (tester) async {
     await pumpAt(
       tester,
       const Size(360, 640),
       const IntroView(),
     );
     expect(tester.takeException(), isNull);
-    expect(find.text('İleri'), findsOneWidget);
+    expect(find.text('Başla'), findsOneWidget);
+    expect(find.text('Atla'), findsOneWidget);
     expect(find.text('Güvenli iletişim'), findsOneWidget);
   });
 

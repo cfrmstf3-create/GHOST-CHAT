@@ -52,13 +52,7 @@ class _SplashPageState extends State<SplashPage>
     if (AppDataService.instance.isAuthenticated) {
       openAuthenticatedHome(context);
     } else if (!AppDataService.instance.hasSeenIntro) {
-      _replace(IntroView(
-        onComplete: () {
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (context) => const LoginPage()),
-          );
-        },
-      ));
+      _replace(const IntroView());
     } else {
       _replace(const LoginPage());
     }

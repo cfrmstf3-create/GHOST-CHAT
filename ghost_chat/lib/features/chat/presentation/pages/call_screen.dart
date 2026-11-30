@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/security/webrtc_e2ee_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
@@ -769,14 +770,106 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Widget _buildE2EEIndicator() {
-    final isActive = WebRTCE2EEService.instance.isE2EEActive(_callId);
-    final label = isActive ? 'Şifreli Arama' : 'Şifrelenmemiş';
-    final icon = isActive ? Icons.lock_rounded : Icons.lock_open_rounded;
-    final color = isActive
-        ? Colors.white.withOpacity(0.85)
-        : Colors.orange.withOpacity(0.85);
+    final isFrameE2EE = WebRTCE2EEService.instance.isE2EEActive(_callId);
+    final isConnected = _state == CallState.inCall;
+    final label = isFrameE2EE ? 'Uçtan Uca Şifreli' : 'Şifreli Arama';
+    final color = isConnected
+        ? const Color(0xFF4ADE80)
+        : Colors.white.withOpacity(0.88);
 
-    return _pill(icon: icon, label: label, color: color);
+    return GestureDetector(
+      onTap: _showCallSecuritySheet,
+      child: _pill(icon: Icons.lock_rounded, label: label, color: color),
+    );
+  }
+
+  Future<void> _showCallSecuritySheet() async {
+    final isFrameE2EE = WebRTCE2EEService.instance.isE2EEActive(_callId);
+    String? safetyCode;
+    if (E2EEService.instance.isReady && widget.remoteUser.uid.isNotEmpty) {
+      try {
+        final keyBytes = await E2EEService.instance.deriveCallKey(
+          callId: _callId,
+          peerUid: widget.remoteUser.uid,
+        );
+        if (keyBytes.length >= 6) {
+          final hex = keyBytes
+              .take(6)
+              .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
+              .join();
+          safetyCode =
+              '${hex.substring(0, 4)} · ${hex.substring(4, 8)} · ${hex.substring(8, 12)}';
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF14161D),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.verified_user_rounded,
+                color: Color(0xFF4ADE80), size: 22),
+            SizedBox(width: 10),
+            Text('Şifreli Arama',
+                style: TextStyle(color: Colors.white, fontSize: 17)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isFrameE2EE
+                  ? 'Ses ve görüntü akışı DTLS-SRTP + AES-256-GCM FrameCryptor ile uçtan uca şifrelenmektedir.'
+                  : 'Ses ve görüntü akışı iki cihaz arasında zorunlu DTLS-SRTP (P2P) protokolü ile şifrelenmektedir.',
+              style: TextStyle(
+                  color: Colors.white.withOpacity(0.8), fontSize: 13.5),
+            ),
+            if (safetyCode != null) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Doğrulama Kodu (X25519)',
+                style: TextStyle(
+                    color: Colors.white.withOpacity(0.55),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.06),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: const Color(0xFF4ADE80).withOpacity(0.35)),
+                ),
+                child: Text(
+                  safetyCode,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFF4ADE80),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Tamam'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildCallerInfo() {

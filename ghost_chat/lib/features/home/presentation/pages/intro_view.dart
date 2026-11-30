@@ -5,6 +5,7 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../auth/presentation/pages/login_page.dart';
+import 'home_page.dart';
 
 class IntroView extends StatefulWidget {
   final VoidCallback? onComplete;
@@ -36,29 +37,8 @@ class _IntroViewState extends State<IntroView> {
       title: 'Güvenli iletişim',
       subtitle: 'Mesaj, ses ve topluluk',
       description:
-          'Uçtan uca şifreli mesajlaşma, sesli aramalar ve topluluk sunucuları tek uygulamada.',
+          'Uçtan uca şifreli mesajlaşma, şifreli sesli/görüntülü aramalar ve 3D topluluk ses odaları tek uygulamada.',
       icon: Icons.shield_outlined,
-    ),
-    _IntroSlide(
-      title: 'Uçtan uca şifreleme',
-      subtitle: 'Anahtarlar cihazda kalır',
-      description:
-          'Mesajlar ve aramalar cihazından çıkmadan şifrelenir. Sunucu düz metni görmez.',
-      icon: Icons.lock_outline_rounded,
-    ),
-    _IntroSlide(
-      title: 'Ses ve görüntü',
-      subtitle: 'Şifreli aramalar',
-      description:
-          'Sesli ve görüntülü arama yap, ekranını paylaş ve ses odalarına katıl.',
-      icon: Icons.headset_mic_outlined,
-    ),
-    _IntroSlide(
-      title: 'Topluluklar',
-      subtitle: 'Sunucular ve kanallar',
-      description:
-          'Kendi sunucunu kur, kanallar aç, roller ver ve ekibinle aynı yerde kal.',
-      icon: Icons.forum_outlined,
     ),
   ];
 
@@ -68,11 +48,19 @@ class _IntroViewState extends State<IntroView> {
     AppDataService.instance.setHasSeenIntro(true);
     if (widget.onComplete != null) {
       widget.onComplete!();
-    } else if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
+      return;
+    }
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) {
+      nav.pop();
     } else {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
+      final Widget target = AppDataService.instance.isAuthenticated
+          ? const HomePage()
+          : const LoginPage();
+      nav.pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => target),
+        (_) => false,
       );
     }
   }
@@ -376,22 +364,24 @@ class _BottomBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < count; i++)
-                Container(
-                  width: i == index ? 18 : 7,
-                  height: 7,
-                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                  decoration: BoxDecoration(
-                    color: i == index ? AppColors.accent : AppColors.border,
-                    borderRadius: BorderRadius.circular(8),
+          if (count > 1) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (var i = 0; i < count; i++)
+                  Container(
+                    width: i == index ? 18 : 7,
+                    height: 7,
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: BoxDecoration(
+                      color: i == index ? AppColors.accent : AppColors.border,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           Row(
             children: [
               if (onBack != null) ...[

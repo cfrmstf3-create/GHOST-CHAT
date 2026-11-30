@@ -37,13 +37,13 @@ void main() {
   });
 
   group('ses odası', () {
-    test('7. kişiden sonra oda doludur, video 4 kişide kapanır', () {
-      expect(VoiceRoomPolicy.canJoin(10), isTrue);
-      expect(VoiceRoomPolicy.canJoin(11), isFalse);
+    test('20. kişiden sonra oda doludur, video 6 kişide kapanır', () {
+      expect(VoiceRoomPolicy.canJoin(18), isTrue);
+      expect(VoiceRoomPolicy.canJoin(19), isFalse);
       expect(VoiceRoomPolicy.allowVideo(6), isTrue);
       expect(VoiceRoomPolicy.allowVideo(7), isFalse);
-      expect(VoiceRoomPolicy.maxParticipants, 12);
-      expect(const VoiceRoomFullException(12).maxParticipants, 12);
+      expect(VoiceRoomPolicy.maxParticipants, 20);
+      expect(const VoiceRoomFullException(20).maxParticipants, 20);
     });
   });
 
