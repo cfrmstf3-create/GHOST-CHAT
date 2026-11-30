@@ -6,6 +6,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
 import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
@@ -450,6 +451,28 @@ class _PushToTalkBar extends StatelessWidget {
                     : '🎬 ${mesh.watchTitle}'),
                 onPressed: () => _showWatchTogetherDialog(context),
               ),
+              ListenableBuilder(
+                listenable: VoiceFxService.instance,
+                builder: (context, _) {
+                  final fx = VoiceFxService.instance;
+                  return Wrap(
+                    spacing: 8,
+                    children: [
+                      ActionChip(
+                        avatar: Text(fx.preset.emoji,
+                            style: const TextStyle(fontSize: 14)),
+                        label: Text('Ses: ${fx.preset.label}'),
+                        onPressed: () => _showVoiceFxDialog(context),
+                      ),
+                      ActionChip(
+                        avatar: const Text('🎺', style: TextStyle(fontSize: 14)),
+                        label: const Text('Komik Sesler'),
+                        onPressed: () => _showFunnySoundboardDialog(context),
+                      ),
+                    ],
+                  );
+                },
+              ),
               if (ptt)
                 GestureDetector(
                   onTapDown: (_) => mesh.setPttTalking(true),
@@ -555,6 +578,123 @@ Future<void> _showWatchTogetherDialog(BuildContext context) async {
   );
   urlCtrl.dispose();
   titleCtrl.dispose();
+}
+
+Future<void> _showVoiceFxDialog(BuildContext context) async {
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => ListenableBuilder(
+      listenable: VoiceFxService.instance,
+      builder: (ctx, _) {
+        final fx = VoiceFxService.instance;
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Text('🎭 Ses Değiştirici & Gürültü Filtresi',
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Gelişmiş Gürültü Engelleme'),
+                    subtitle: const Text('Klavye, fan ve arka plan sesini keser'),
+                    value: fx.noiseSuppression,
+                    onChanged: fx.setNoiseSuppression,
+                  ),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Yankı Engelleme (Echo Cancel)'),
+                    value: fx.echoCancellation,
+                    onChanged: fx.setEchoCancellation,
+                  ),
+                  const Divider(height: 18),
+                  Text('Ses Tonu / Anonim Filtre',
+                      style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in VoiceEffectPreset.values)
+                        ChoiceChip(
+                          selected: fx.preset == preset,
+                          label: Text('${preset.emoji} ${preset.label}'),
+                          onSelected: (_) {
+                            fx.setVoicePreset(preset);
+                            VoiceMeshService.instance.setRoomCue(
+                              emote: '${preset.emoji} ${preset.label}',
+                            );
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Oda Kapasitesi: ${fx.effectiveRoomCapacity} kişi (${fx.isSfuEnabled ? "LiveKit SFU" : "P2P Mesh"})',
+                    style:
+                        TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tamam'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+Future<void> _showFunnySoundboardDialog(BuildContext context) async {
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text('🎺 Komik Ses Paneli (Soundboard)',
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
+      content: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final sound in VoiceFxService.funnySounds)
+            ActionChip(
+              backgroundColor: AppColors.surfaceAlt,
+              avatar: Text(sound.emoji, style: const TextStyle(fontSize: 15)),
+              label: Text(sound.label),
+              onPressed: () {
+                VoiceMeshService.instance.setRoomCue(
+                  emote: '${sound.emoji} ${sound.label}',
+                );
+                showGhostToast(context, '${sound.emoji} ${sound.label} çalındı!');
+              },
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Kapat'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Tag extends StatelessWidget {

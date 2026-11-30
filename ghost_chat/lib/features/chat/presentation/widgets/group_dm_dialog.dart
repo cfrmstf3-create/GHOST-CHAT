@@ -1,0 +1,262 @@
+import 'package:flutter/material.dart';
+
+import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/group_dm_service.dart';
+import '../../../../core/services/voice_mesh_service.dart';
+import '../../../../core/widgets/ui/ghost_ui.dart';
+
+/// Sunucu kurmadan 2–10 kişilik özel Grup DM oluşturma, sohbet ve grup araması diyaloğu.
+Future<void> showGroupDmDialog(BuildContext context) async {
+  await GroupDmService.instance.load();
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (_) => const _GroupDmDialog(),
+  );
+}
+
+class _GroupDmDialog extends StatefulWidget {
+  const _GroupDmDialog();
+
+  @override
+  State<_GroupDmDialog> createState() => _GroupDmDialogState();
+}
+
+class _GroupDmDialogState extends State<_GroupDmDialog> {
+  final _nameCtrl = TextEditingController();
+  final _msgCtrl = TextEditingController();
+  final Set<String> _pickedUids = {};
+  String? _selectedGroupId;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _msgCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = AppDataService.instance.currentUser;
+    final allUsers = AppDataService.instance.allUsers
+        .where((u) => u.uid != me.uid)
+        .toList();
+
+    return ListenableBuilder(
+      listenable: GroupDmService.instance,
+      builder: (context, _) {
+        final groups = GroupDmService.instance.groups;
+        final active = groups
+            .where((g) => g.id == _selectedGroupId)
+            .firstOrNull;
+
+        return AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              const Icon(Icons.groups_rounded, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  active == null ? 'Grup DM\'leri (2–10 Kişi)' : active.name,
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+                ),
+              ),
+              if (active != null) ...[
+                IconButton(
+                  tooltip: 'Grup Sesli Araması Başlat',
+                  icon: const Icon(Icons.call_rounded,
+                      color: Color(0xFF4ADE80), size: 20),
+                  onPressed: () async {
+                    await VoiceMeshService.instance.joinRoom(
+                      channelId: active.voiceChannelId,
+                      uid: me.uid,
+                      name: me.fullName.isNotEmpty
+                          ? me.fullName
+                          : me.username,
+                      avatar: me.profileImageUrl,
+                    );
+                    if (context.mounted) {
+                      showGhostToast(
+                          context, 'Grup araması başlatıldı: ${active.name}');
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Listeye Dön',
+                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                  onPressed: () => setState(() => _selectedGroupId = null),
+                ),
+              ],
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            height: 360,
+            child: active != null
+                ? _buildGroupChat(active, me)
+                : _buildGroupListAndCreate(groups, allUsers, me),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Kapat'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildGroupListAndCreate(
+    List<GroupDm> groups,
+    List<GhostUserModel> users,
+    GhostUserModel me,
+  ) {
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _nameCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Yeni Grup Adı',
+              hintText: 'Örn. Akşam Ekibi',
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final u in users.take(12))
+                FilterChip(
+                  selected: _pickedUids.contains(u.uid),
+                  label: Text(u.username),
+                  onSelected: (sel) => setState(() {
+                    if (sel && _pickedUids.length < GroupDmService.maxMembers - 1) {
+                      _pickedUids.add(u.uid);
+                    } else {
+                      _pickedUids.remove(u.uid);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('Grup DM Oluştur'),
+            onPressed: () async {
+              final g = await GroupDmService.instance.createGroup(
+                name: _nameCtrl.text,
+                memberUids: [me.uid, ..._pickedUids],
+              );
+              _nameCtrl.clear();
+              _pickedUids.clear();
+              setState(() => _selectedGroupId = g.id);
+            },
+          ),
+          const Divider(height: 24),
+          if (groups.isEmpty)
+            Text('Henüz grup DM yok.',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 13))
+          else
+            for (final g in groups)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const CircleAvatar(
+                    radius: 16, child: Icon(Icons.group, size: 16)),
+                title: Text(g.name,
+                    style: TextStyle(color: AppColors.textPrimary)),
+                subtitle: Text('${g.memberUids.length} üye · ${g.messages.length} mesaj',
+                    style: TextStyle(color: AppColors.textMuted, fontSize: 12)),
+                trailing: IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  onPressed: () => GroupDmService.instance.deleteGroup(g.id),
+                ),
+                onTap: () => setState(() => _selectedGroupId = g.id),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGroupChat(GroupDm group, GhostUserModel me) {
+    return Column(
+      children: [
+        Expanded(
+          child: group.messages.isEmpty
+              ? Center(
+                  child: Text('İlk mesajı gönder veya üstten grup araması başlat!',
+                      style: TextStyle(color: AppColors.textMuted, fontSize: 12.5)),
+                )
+              : ListView.builder(
+                  itemCount: group.messages.length,
+                  itemBuilder: (_, i) {
+                    final m = group.messages[i];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceAlt,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(m.senderName,
+                                style: TextStyle(
+                                    color: AppColors.accent,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 2),
+                            Text(m.text,
+                                style: TextStyle(
+                                    color: AppColors.textPrimary, fontSize: 13.5)),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _msgCtrl,
+                decoration: const InputDecoration(
+                  hintText: 'Gruba mesaj yaz...',
+                  isDense: true,
+                ),
+                onSubmitted: (_) => _send(group, me),
+              ),
+            ),
+            IconButton.filled(
+              icon: const Icon(Icons.send_rounded, size: 18),
+              onPressed: () => _send(group, me),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _send(GroupDm group, GhostUserModel me) async {
+    final ok = await GroupDmService.instance.sendMessage(
+      groupId: group.id,
+      senderUid: me.uid,
+      senderName: me.username.isEmpty ? 'Ben' : me.username,
+      text: _msgCtrl.text,
+    );
+    if (ok) _msgCtrl.clear();
+  }
+}

@@ -80,6 +80,7 @@ class VoiceMeshService extends ChangeNotifier {
   String _watchTitle = '';
   bool get pushToTalk => _pushToTalk;
   bool get isPttTalking => _pttActive;
+  bool get isMuted => _muted;
   bool get proximityAudio => _proximityAudio;
   String get watchUrl => _watchUrl;
   String get watchTitle => _watchTitle;

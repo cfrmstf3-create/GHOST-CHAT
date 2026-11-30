@@ -7,6 +7,7 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/update_check_service.dart';
+import '../../../../core/widgets/floating_call_pip.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
@@ -296,7 +297,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 children: [
                   _buildDesktopRail(data, unreadNotifs),
                   Container(width: 1, color: AppColors.border),
-                  Expanded(child: currentPage),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        currentPage,
+                        FloatingCallPip(
+                          onReturnToCall: () => _navigateToIndex(2),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             );
@@ -396,7 +406,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
       ),
-      body: currentPage,
+      body: Stack(
+        children: [
+          currentPage,
+          FloatingCallPip(
+            onReturnToCall: () => _navigateToIndex(2),
+          ),
+        ],
+      ),
       bottomNavigationBar: DecoratedBox(
         decoration: const BoxDecoration(
           color: Color(0xFF0B0B0D),

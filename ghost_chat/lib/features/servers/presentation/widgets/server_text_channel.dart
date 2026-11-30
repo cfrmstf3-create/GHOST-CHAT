@@ -5,12 +5,16 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/chat/link_preview_fetch.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/channel_mute_service.dart';
 import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/widgets/ghost_rich_text.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../chat/presentation/widgets/group_dm_dialog.dart';
 import 'community_hub.dart';
 import 'mention_suggest_bar.dart';
+import 'mentions_and_search_dialog.dart';
+import 'scheduled_events_dialog.dart';
 import 'server_common.dart';
 import 'slash_command_bar.dart';
 
@@ -133,8 +137,57 @@ class _ServerTextChannelState extends State<ServerTextChannel> {
             topic: server.description,
             leading: widget.leading,
             actions: [
+              GhostIconButton(
+                icon: Icons.manage_search_rounded,
+                size: 34,
+                tooltip: 'Gelişmiş Arama & @Bahsedilenler',
+                onPressed: () => showMentionsAndSearchDialog(
+                  context,
+                  messages: widget.messages,
+                  currentUsername: widget.user.username,
+                ),
+              ),
+              GhostIconButton(
+                icon: ChannelMuteService.instance.isMuted(channel.id)
+                    ? Icons.notifications_off_rounded
+                    : Icons.notifications_outlined,
+                size: 34,
+                tooltip: 'Kanalı Süreli Sustur',
+                onPressed: () async {
+                  await showChannelMuteDialog(
+                    context,
+                    targetId: channel.id,
+                    title: '#${channel.name}',
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              GhostIconButton(
+                icon: Icons.event_rounded,
+                size: 34,
+                tooltip: 'Planlı Etkinlikler',
+                onPressed: () => showScheduledEventsDialog(
+                  context,
+                  serverId: server.id,
+                ),
+              ),
+              GhostIconButton(
+                icon: Icons.folder_special_outlined,
+                size: 34,
+                tooltip: 'Sunucu Klasörleri',
+                onPressed: () => showServerFoldersDialog(
+                  context,
+                  servers: AppDataService.instance.getServers(),
+                ),
+              ),
+              GhostIconButton(
+                icon: Icons.groups_rounded,
+                size: 34,
+                tooltip: 'Grup DM & Grup Araması',
+                onPressed: () => showGroupDmDialog(context),
+              ),
               SizedBox(
-                width: 140,
+                width: 110,
                 child: TextField(
                   controller: _search,
                   onChanged: (_) => setState(() {}),
