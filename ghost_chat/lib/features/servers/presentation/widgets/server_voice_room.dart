@@ -8,7 +8,6 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
-import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'server_common.dart';
 import 'voice_space_scene.dart';
@@ -95,11 +94,11 @@ class ServerVoiceRoom extends StatelessWidget {
       child: Column(
         children: [
           ChannelHeaderBar(
-            icon: channel.isWorld && !WebRTCService.isMobile
+            icon: channel.isWorld
                 ? Icons.view_in_ar_rounded
                 : Icons.volume_up_rounded,
             title: channel.name,
-            topic: channel.isWorld && !WebRTCService.isMobile
+            topic: channel.isWorld
                 ? '3D oda · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
                 : '${l10n.tr('Ses odası', 'Voice room')} ($totalActive) • ${l10n.tr('Kod', 'Code')}: ${server.code}',
             leading: leading,
@@ -123,7 +122,7 @@ class ServerVoiceRoom extends StatelessWidget {
             ],
           ),
           Expanded(
-            child: channel.isWorld && !WebRTCService.isMobile
+            child: channel.isWorld
                 ? Column(
                     children: [
                       Expanded(

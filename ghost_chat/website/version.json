@@ -1,7 +1,7 @@
 {
-  "version": "3.2.1",
-  "build": 14,
+  "version": "3.3.0",
+  "build": 15,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.2.1: LiveKit Cloud SFU (500 kişilik ses/video) bağlantısı ve güvenli backend token endpoint'i aktif."
+  "notes": "v3.3: Yenilenen stilize 3D oda motoru (How the Fish tarzı sıcak/soğuk ışıklandırma, hacimsel güneş/ay, su yansıması, ateş böcekleri, 3D karakter etiketleri, Gün Batımı/Gündüz/Gece modu ve mobil 3D desteği)."
 }

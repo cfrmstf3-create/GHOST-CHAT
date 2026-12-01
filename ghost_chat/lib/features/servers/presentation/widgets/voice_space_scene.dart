@@ -725,6 +725,43 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
     return spots;
   }
 
+  String _mood = 'sunset';
+
+  List<SpaceCharacterTag> _characterTags() {
+    final mesh = VoiceMeshService.instance;
+    final tags = <SpaceCharacterTag>[];
+    final myFresh = mesh.myEmoteAt != null &&
+        DateTime.now().difference(mesh.myEmoteAt!).inSeconds < 8;
+    tags.add(SpaceCharacterTag(
+      name: widget.user.username.isNotEmpty ? widget.user.username : 'Sen',
+      x: _x,
+      y: _seat >= 0 ? 1.55 : 1.95,
+      z: _z,
+      speaking: !widget.muted,
+      emote: myFresh ? (_emoteLabel[mesh.myEmote] ?? mesh.myEmote) : null,
+    ));
+    final seats = _seats(widget.mapId);
+    for (final peer in widget.peers) {
+      final px = (peer.seat >= 0 && peer.seat < seats.length)
+          ? seats[peer.seat].x
+          : (peer.x * 12 - 6);
+      final pz = (peer.seat >= 0 && peer.seat < seats.length)
+          ? seats[peer.seat].z
+          : (peer.y * 12 - 6);
+      final fresh = peer.emoteAt != null &&
+          DateTime.now().difference(peer.emoteAt!).inSeconds < 8;
+      tags.add(SpaceCharacterTag(
+        name: peer.name,
+        x: px,
+        y: peer.seat >= 0 ? 1.55 : 1.95,
+        z: pz,
+        speaking: !peer.muted,
+        emote: fresh ? (_emoteLabel[peer.emote] ?? peer.emote) : null,
+      ));
+    }
+    return tags;
+  }
+
   @override
   Widget build(BuildContext context) {
     final (eye, focus) = _cameraEnds();
@@ -732,6 +769,7 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
     final hearth = widget.mapId == 'camp' || widget.mapId == 'grill'
         ? (0.0, 0.45, 0.0)
         : null;
+    final hasWater = widget.mapId == 'fish' || widget.mapId == 'raki';
     return Focus(
       focusNode: _keys,
       autofocus: true,
@@ -790,13 +828,37 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
                         horizon: sky.$3,
                         shadows: _shadows(),
                         hearth: hearth,
+                        time: _time,
+                        mood: _mood,
+                        hasWater: hasWater,
+                        characterTags: _characterTags(),
                       ),
                     ),
                   ),
                 Positioned(
                   left: 14,
                   top: 12,
-                  child: _chip(voiceWorldTitle(widget.mapId)),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _chip(voiceWorldTitle(widget.mapId)),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => setState(() {
+                          _mood = switch (_mood) {
+                            'sunset' => 'night',
+                            'night' => 'day',
+                            _ => 'sunset',
+                          };
+                        }),
+                        child: _chip(switch (_mood) {
+                          'night' => '🌙 Gece',
+                          'day' => '☀️ Gündüz',
+                          _ => '🌅 Gün Batımı',
+                        }),
+                      ),
+                    ],
+                  ),
                 ),
                 Positioned(
                   right: 12,

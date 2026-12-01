@@ -8,7 +8,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:vector_math/vector_math_64.dart';
+import 'package:vector_math/vector_math_64.dart' hide Colors;
 
 /// Low-poly room drawn by Flutter itself. Filament's shader on this machine
 /// paints ordinary surfaces black, so the room no longer goes through it.
@@ -52,6 +52,24 @@ class SpaceObject {
   });
 }
 
+class SpaceCharacterTag {
+  final String name;
+  final double x;
+  final double y;
+  final double z;
+  final bool speaking;
+  final String? emote;
+
+  const SpaceCharacterTag({
+    required this.name,
+    required this.x,
+    required this.y,
+    required this.z,
+    this.speaking = false,
+    this.emote,
+  });
+}
+
 class SpacePainter extends CustomPainter {
   final List<SpaceObject> objects;
   final Vector3 eye;
@@ -62,6 +80,10 @@ class SpacePainter extends CustomPainter {
   final double fov;
   final List<(double, double)> shadows;
   final (double, double, double)? hearth;
+  final double time;
+  final String mood; // 'sunset', 'day', 'night'
+  final bool hasWater;
+  final List<SpaceCharacterTag> characterTags;
 
   const SpacePainter({
     required this.objects,
@@ -73,29 +95,132 @@ class SpacePainter extends CustomPainter {
     this.fov = 50,
     this.shadows = const [],
     this.hearth,
+    this.time = 0,
+    this.mood = 'sunset',
+    this.hasWater = false,
+    this.characterTags = const [],
   });
 
   @override
   void paint(Canvas canvas, Size size) {
+    final isNight = mood == 'night';
+    final isDay = mood == 'day';
+
+    // 1. Zengin 4-duraklı atmosferik gökyüzü
+    final topColor = isNight
+        ? const Color(0xFF090E1C)
+        : (isDay ? const Color(0xFF2B6CB0) : skyTop);
+    final midColor = isNight
+        ? const Color(0xFF141F3A)
+        : (isDay ? const Color(0xFF63B3ED) : sky);
+    final horColor = isNight
+        ? const Color(0xFF273654)
+        : (isDay ? const Color(0xFFD6F1FF) : horizon);
+
     canvas.drawRect(
       Offset.zero & size,
       Paint()
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [skyTop, sky, horizon],
-          stops: const [0, 0.55, 1],
+          colors: [topColor, midColor, horColor],
+          stops: const [0.0, 0.52, 1.0],
         ).createShader(Offset.zero & size),
     );
-    if (hearth != null) {
-      canvas.drawCircle(
-        Offset(size.width * 0.72, size.height * 0.16),
-        size.shortestSide * 0.08,
-        Paint()
-          ..color = const Color(0x66FFD2A0)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 28),
+
+    // 2. Gece parıldayan yıldızlar
+    if (isNight || hearth != null) {
+      final starPaint = Paint();
+      for (var i = 0; i < 42; i++) {
+        final sx = ((i * 197.3) % 100) / 100 * size.width;
+        final sy = ((i * 73.1) % 44) / 100 * size.height;
+        final twinkle = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(time * 2.1 + i * 1.7));
+        final radius = (i % 5 == 0) ? 1.8 : 1.1;
+        starPaint.color =
+            Colors.white.withValues(alpha: (isNight ? 0.85 : 0.35) * twinkle);
+        canvas.drawCircle(Offset(sx, sy), radius, starPaint);
+      }
+    }
+
+    // 3. Hacimsel Güneş / Ay diski + 3 katmanlı hale (How the Fish atmosferi)
+    final orbPos = Offset(
+      size.width * (isDay ? 0.76 : 0.72),
+      size.height * (isNight ? 0.17 : 0.22),
+    );
+    final orbBase = isNight
+        ? const Color(0xFFDCEBFF)
+        : (isDay ? const Color(0xFFFFF7D6) : const Color(0xFFFFC98B));
+    final haloColor = isNight
+        ? const Color(0x448AB4F8)
+        : (isDay ? const Color(0x55FFE699) : const Color(0x66FF9B54));
+
+    canvas.drawCircle(
+      orbPos,
+      size.shortestSide * 0.22,
+      Paint()
+        ..color = haloColor
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 42),
+    );
+    canvas.drawCircle(
+      orbPos,
+      size.shortestSide * 0.095,
+      Paint()
+        ..color = orbBase.withValues(alpha: 0.45)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
+    );
+    canvas.drawCircle(
+      orbPos,
+      size.shortestSide * (isNight ? 0.042 : 0.052),
+      Paint()..color = orbBase.withValues(alpha: 0.95),
+    );
+
+    // 4. Yavaşça süzülen stilize bulutlar
+    final cloudPaint = Paint()
+      ..color = (isNight
+              ? const Color(0xFF94A3B8)
+              : (isDay ? Colors.white : const Color(0xFFFFDFC4)))
+          .withValues(alpha: isNight ? 0.12 : 0.24)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
+    for (var i = 0; i < 4; i++) {
+      final speed = 6.0 + i * 2.5;
+      final cx = ((i * 290 + time * speed) % (size.width + 260)) - 130;
+      final cy = size.height * (0.14 + (i % 3) * 0.09);
+      final cw = 90.0 + (i % 2) * 55.0;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(cx, cy), width: cw, height: 22),
+          const Radius.circular(14),
+        ),
+        cloudPaint,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(
+              center: Offset(cx + 16, cy - 10), width: cw * 0.65, height: 18),
+          const Radius.circular(12),
+        ),
+        cloudPaint,
       );
     }
+
+    // 5. Uzak ufuk silueti (yumuşak adalar / dağlar)
+    final horizonY = size.height * 0.49;
+    final hillPath = Path()..moveTo(0, horizonY + 40);
+    for (var x = 0.0; x <= size.width + 40; x += 40) {
+      final ridge = math.sin(x * 0.008 + 0.6) * 20 +
+          math.cos(x * 0.019) * 10;
+      hillPath.lineTo(x, horizonY - 10 + ridge);
+    }
+    hillPath
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      hillPath,
+      Paint()
+        ..color = Color.lerp(horColor, topColor, 0.42)!.withValues(alpha: 0.45),
+    );
+
     if (size.width < 2 || size.height < 2 || objects.isEmpty) return;
 
     final cam = _Cam(eye, focus, fov, size);
@@ -140,33 +265,207 @@ class SpacePainter extends CustomPainter {
           object.layer == 0,
         );
         final bucket = layers[object.layer.clamp(0, 2)];
-        cam.add(ax, ay, az, bx, by, bz, cx, cy, cz, tint, horizon, bucket);
+        cam.add(ax, ay, az, bx, by, bz, cx, cy, cz, tint, horColor, bucket);
       }
     }
-    for (final batch in layers) {
-      if (batch.isEmpty) continue;
-      batch.sort((a, b) => b.depth.compareTo(a.depth));
-      final points = List<Offset>.generate(
-        batch.length * 3,
-        (i) {
-          final tri = batch[i ~/ 3];
-          return switch (i % 3) {
-            0 => Offset(tri.ax, tri.ay),
-            1 => Offset(tri.bx, tri.by),
-            _ => Offset(tri.cx, tri.cy),
-          };
-        },
-        growable: false,
+
+    // 6. 3D katmanları çiz + su parıltısı ve yumuşak temas gölgeleri
+    for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+      final batch = layers[layerIndex];
+      if (batch.isNotEmpty) {
+        batch.sort((a, b) => b.depth.compareTo(a.depth));
+        final points = List<Offset>.generate(
+          batch.length * 3,
+          (i) {
+            final tri = batch[i ~/ 3];
+            return switch (i % 3) {
+              0 => Offset(tri.ax, tri.ay),
+              1 => Offset(tri.bx, tri.by),
+              _ => Offset(tri.cx, tri.cy),
+            };
+          },
+          growable: false,
+        );
+        final colors = List<Color>.generate(
+          batch.length * 3,
+          (i) => batch[i ~/ 3].color,
+          growable: false,
+        );
+        canvas.drawVertices(
+          ui.Vertices(ui.VertexMode.triangles, points, colors: colors),
+          BlendMode.srcOver,
+          Paint(),
+        );
+      }
+
+      // Zemin/su katmanından hemen sonra su parıltıları + yumuşak zemin gölgeleri
+      if (layerIndex == 0) {
+        if (hasWater) {
+          _paintWaterShimmer(canvas, size, orbPos, orbBase);
+        }
+        _paintContactShadows(canvas, cam);
+      }
+    }
+
+    // 7. Kamp ateşi / ocak 3D hacimsel parlaması
+    final fire = hearth;
+    if (fire != null) {
+      final fireCam = cam._cz(fire.$1, fire.$2 + 0.35, fire.$3);
+      if (fireCam.z > 0.3) {
+        final fPos = cam._project(fireCam);
+        final flicker = 0.88 + 0.14 * math.sin(time * 9.5) + 0.08 * math.cos(time * 15.0);
+        canvas.drawCircle(
+          fPos,
+          56 * flicker,
+          Paint()
+            ..color = const Color(0x55FF8A2B)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26),
+        );
+        canvas.drawCircle(
+          fPos,
+          22 * flicker,
+          Paint()
+            ..color = const Color(0x88FFE082)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+        );
+      }
+    }
+
+    // 8. Canlı ortam parçacıkları (ateş böcekleri / kıvılcımlar / deniz ışıltıları)
+    _paintAmbientParticles(canvas, size, isNight);
+
+    // 9. 3D uzayda karakter isim etiketleri + konuşma halkası + emote balonu
+    _paintCharacterTags(canvas, cam);
+
+    // 10. Sinematik yumuşak vinyet
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = RadialGradient(
+          center: Alignment.center,
+          radius: 0.92,
+          colors: [
+            Colors.transparent,
+            Colors.black.withValues(alpha: isNight ? 0.42 : 0.24),
+          ],
+          stops: const [0.62, 1.0],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
+  void _paintWaterShimmer(
+      Canvas canvas, Size size, Offset orbPos, Color orbBase) {
+    final shimmerPaint = Paint()..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 16; i++) {
+      final t = i / 16.0;
+      final y = size.height * (0.50 + t * 0.42);
+      final sway = math.sin(time * 2.2 + i * 1.1) * (10 + t * 18);
+      final width = (22 + t * 72) * (0.7 + 0.3 * math.sin(time * 3.1 + i));
+      final cx = orbPos.dx + sway;
+      shimmerPaint
+        ..color = orbBase.withValues(alpha: (0.28 - t * 0.16).clamp(0.05, 0.3))
+        ..strokeWidth = 1.6 + t * 1.4;
+      canvas.drawLine(
+        Offset(cx - width * 0.5, y),
+        Offset(cx + width * 0.5, y),
+        shimmerPaint,
       );
-      final colors = List<Color>.generate(
-        batch.length * 3,
-        (i) => batch[i ~/ 3].color,
-        growable: false,
+    }
+  }
+
+  void _paintContactShadows(Canvas canvas, _Cam cam) {
+    final shadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.28)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+    for (final spot in shadows) {
+      final c = cam._cz(spot.$1, 0.04, spot.$2);
+      if (c.z <= 0.4) continue;
+      final p = cam._project(c);
+      final r = (240 / c.z).clamp(8.0, 38.0);
+      canvas.drawOval(
+        Rect.fromCenter(center: p, width: r * 1.7, height: r * 0.65),
+        shadowPaint,
       );
-      canvas.drawVertices(
-        ui.Vertices(ui.VertexMode.triangles, points, colors: colors),
-        BlendMode.srcOver,
-        Paint(),
+    }
+  }
+
+  void _paintAmbientParticles(Canvas canvas, Size size, bool isNight) {
+    final pPaint = Paint();
+    final isFire = hearth != null;
+    for (var i = 0; i < 24; i++) {
+      final phase = (time * (isFire ? 0.22 : 0.12) + i * 0.37) % 1.0;
+      final px = ((i * 113.7 + math.sin(time + i) * 28) % size.width).abs();
+      final py = isFire
+          ? size.height * (0.88 - phase * 0.55)
+          : size.height * (0.35 + ((i * 47.3) % 55) / 100) +
+              math.sin(time * 1.5 + i) * 14;
+      final alpha = math.sin(phase * math.pi).clamp(0.0, 1.0);
+      final color = isFire
+          ? const Color(0xFFFFB74D)
+          : (isNight ? const Color(0xFF93C5FD) : const Color(0xFFFFF3C4));
+      pPaint.color = color.withValues(alpha: alpha * 0.72);
+      canvas.drawCircle(Offset(px, py), isFire ? 2.1 : 1.7, pPaint);
+    }
+  }
+
+  void _paintCharacterTags(Canvas canvas, _Cam cam) {
+    for (final tag in characterTags) {
+      final c = cam._cz(tag.x, tag.y, tag.z);
+      if (c.z <= 0.4) continue;
+      final p = cam._project(c);
+      final label = tag.emote != null && tag.emote!.isNotEmpty
+          ? '${tag.name} · ${tag.emote}'
+          : tag.name;
+
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: tag.speaking ? const Color(0xFF86EFAC) : Colors.white,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: 180);
+
+      final pillW = tp.width + (tag.speaking ? 26 : 16);
+      const pillH = 22.0;
+      final rect = Rect.fromCenter(
+        center: Offset(p.dx, p.dy - 14),
+        width: pillW,
+        height: pillH,
+      );
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(11)),
+        Paint()..color = const Color(0xB80E1018),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(11)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = tag.speaking ? 1.4 : 0.8
+          ..color = tag.speaking
+              ? const Color(0xFF4ADE80)
+              : Colors.white.withValues(alpha: 0.2),
+      );
+
+      if (tag.speaking) {
+        final pulse = 3.2 + 1.4 * math.sin(time * 8.0);
+        canvas.drawCircle(
+          Offset(rect.left + 10, rect.center.dy),
+          pulse,
+          Paint()..color = const Color(0xFF4ADE80),
+        );
+      }
+
+      tp.paint(
+        canvas,
+        Offset(
+          rect.left + (tag.speaking ? 18 : 8),
+          rect.center.dy - tp.height / 2,
+        ),
       );
     }
   }
@@ -181,24 +480,36 @@ class SpacePainter extends CustomPainter {
     double z,
     bool ground,
   ) {
-    r *= shade;
-    g *= shade;
-    b *= shade;
+    // How-the-Fish / Firewatch tarzı sıcak güneş + soğuk gölge yarımküre ışıklandırması
+    final isNight = mood == 'night';
+    final lit = ((shade - 0.35) / 0.65).clamp(0.0, 1.0);
+    final keyR = isNight ? 0.66 : 1.08;
+    final keyG = isNight ? 0.78 : 1.00;
+    final keyB = isNight ? 1.06 : 0.88;
+    final ambR = isNight ? 0.24 : 0.42;
+    final ambG = isNight ? 0.30 : 0.46;
+    final ambB = isNight ? 0.48 : 0.64;
+
+    r *= ambR + (keyR - ambR) * lit;
+    g *= ambG + (keyG - ambG) * lit;
+    b *= ambB + (keyB - ambB) * lit;
+
     if (ground) {
       final n = _noise(x, z);
-      r *= 0.78 + n * 0.34;
-      g *= 0.74 + n * 0.4;
-      b *= 0.7 + n * 0.22;
+      r *= 0.82 + n * 0.30;
+      g *= 0.78 + n * 0.36;
+      b *= 0.74 + n * 0.24;
       final fire = hearth;
       if (fire != null) {
+        final flicker = 0.90 + 0.12 * math.sin(time * 8.0);
         final dx = x - fire.$1;
         final dz = z - fire.$3;
         final dist = math.sqrt(dx * dx + dz * dz);
-        if (dist < 3.6) {
-          final k = 1 - dist / 3.6;
-          r = r * (1 - k) + 0.42 * k;
-          g = g * (1 - k) + 0.24 * k;
-          b = b * (1 - k) + 0.1 * k;
+        if (dist < 4.2) {
+          final k = (1 - dist / 4.2) * flicker;
+          r = r * (1 - k * 0.7) + 0.58 * k;
+          g = g * (1 - k * 0.7) + 0.30 * k;
+          b = b * (1 - k * 0.7) + 0.10 * k;
         }
       }
       for (final spot in shadows) {
@@ -207,7 +518,7 @@ class SpacePainter extends CustomPainter {
         final dist = math.sqrt(dx * dx + dz * dz);
         if (dist < 1.35) {
           final k = 1 - dist / 1.35;
-          final dim = 1 - 0.42 * k;
+          final dim = 1 - 0.38 * k;
           r *= dim;
           g *= dim;
           b *= dim;
@@ -216,15 +527,16 @@ class SpacePainter extends CustomPainter {
     }
     final fire = hearth;
     if (!ground && fire != null) {
+      final flicker = 0.90 + 0.12 * math.sin(time * 8.0);
       final dx = x - fire.$1;
       final dy = y - fire.$2;
       final dz = z - fire.$3;
       final dist = math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (dist < 6.5) {
-        final k = 1 - dist / 6.5;
-        r += 0.5 * k;
-        g += 0.18 * k;
-        b += 0.04 * k;
+      if (dist < 6.8) {
+        final k = (1 - dist / 6.8) * flicker;
+        r += 0.54 * k;
+        g += 0.22 * k;
+        b += 0.05 * k;
       }
     }
     return (r, g, b);
