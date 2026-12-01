@@ -4,6 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.PresetReverb
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +17,10 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private val channelName = "ghost_chat/call_service"
+    private val voiceFxChannelName = "ghost_chat/voice_fx"
+    private var voiceEqualizer: Equalizer? = null
+    private var voiceBassBoost: BassBoost? = null
+    private var voiceReverb: PresetReverb? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -45,6 +52,91 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, voiceFxChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setVoiceFx" -> {
+                        val preset = call.argument<String>("preset") ?: "normal"
+                        val applied = applyVoiceFxPreset(preset)
+                        result.success(applied)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun applyVoiceFxPreset(preset: String): Boolean {
+        return try {
+            voiceEqualizer?.release()
+            voiceBassBoost?.release()
+            voiceReverb?.release()
+            voiceEqualizer = null
+            voiceBassBoost = null
+            voiceReverb = null
+
+            if (preset == "normal") return true
+
+            val eq = Equalizer(0, 0).apply { enabled = true }
+            voiceEqualizer = eq
+            val bands = eq.numberOfBands.toInt()
+            val range = eq.bandLevelRange
+            val minLv = range[0]
+            val maxLv = range[1]
+
+            fun setBandNorm(bandIdx: Int, factor: Float) {
+                if (bandIdx in 0 until bands) {
+                    val lv = (minLv + (maxLv - minLv) * factor.coerceIn(0f, 1f)).toInt().toShort()
+                    eq.setBandLevel(bandIdx.toShort(), lv)
+                }
+            }
+
+            when (preset) {
+                "deep", "anonymous" -> {
+                    for (i in 0 until bands) setBandNorm(i, if (i == 0) 0.92f else if (i == 1) 0.72f else 0.18f)
+                    voiceBassBoost = BassBoost(0, 0).apply {
+                        if (strengthSupported) setStrength(850)
+                        enabled = true
+                    }
+                }
+                "chipmunk" -> {
+                    for (i in 0 until bands) setBandNorm(i, if (i >= bands - 2) 0.95f else 0.15f)
+                }
+                "radio" -> {
+                    for (i in 0 until bands) {
+                        val mid = i == bands / 2
+                        setBandNorm(i, if (mid) 0.90f else 0.10f)
+                    }
+                }
+                "robot" -> {
+                    for (i in 0 until bands) setBandNorm(i, if (i % 2 == 0) 0.85f else 0.25f)
+                    voiceReverb = PresetReverb(0, 0).apply {
+                        this.preset = PresetReverb.PRESET_SMALLROOM
+                        enabled = true
+                    }
+                }
+                "ghost" -> {
+                    for (i in 0 until bands) setBandNorm(i, 0.55f)
+                    voiceReverb = PresetReverb(0, 0).apply {
+                        this.preset = PresetReverb.PRESET_LARGEHALL
+                        enabled = true
+                    }
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            voiceEqualizer?.release()
+            voiceBassBoost?.release()
+            voiceReverb?.release()
+        } catch (_: Exception) {
+        }
+        super.onDestroy()
     }
 
     private fun showMessageNotification(title: String, body: String) {

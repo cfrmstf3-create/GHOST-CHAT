@@ -13,6 +13,8 @@ import '../../../../core/security/webrtc_e2ee_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/firestore_service.dart';
+import '../../../../core/services/livekit_bridge_service.dart';
+import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../widgets/screen_source_picker.dart';
@@ -59,11 +61,14 @@ class _CallScreenState extends State<CallScreen>
   String _endReason = '';
   bool _hangingUp = false;
   bool _cleanedUp = false;
+  bool _sfuFallbackActive = false;
+  bool _sfuConnecting = false;
 
   Duration _duration = Duration.zero;
   Timer? _durationTimer;
   Timer? _ringTimeout;
   Timer? _connectTimeout;
+  Timer? _sfuFallbackTimer;
   Timer? _reconnectTimer;
   Timer? _hideControlsTimer;
 
@@ -145,6 +150,10 @@ class _CallScreenState extends State<CallScreen>
     if (!_hangingUp) {
       _rtc.dispose();
     }
+    if (_sfuFallbackActive) {
+      LiveKitBridgeService.instance.removeListener(_onSfuUpdated);
+      unawaited(LiveKitBridgeService.instance.disconnect());
+    }
     _cleanupSignalingOnce();
     super.dispose();
   }
@@ -160,6 +169,7 @@ class _CallScreenState extends State<CallScreen>
     _durationTimer?.cancel();
     _ringTimeout?.cancel();
     _connectTimeout?.cancel();
+    _sfuFallbackTimer?.cancel();
     _reconnectTimer?.cancel();
     _hideControlsTimer?.cancel();
   }
@@ -360,12 +370,78 @@ class _CallScreenState extends State<CallScreen>
 
   void _armConnectTimeout() {
     _connectTimeout?.cancel();
+    _sfuFallbackTimer?.cancel();
+    // P2P bağlantı 9 sn içinde kurulamazsa (ör. 4.5G/CGNAT), LiveKit SFU rölesine geç.
+    if (VoiceFxService.instance.isSfuEnabled && !_sfuFallbackActive) {
+      _sfuFallbackTimer = Timer(const Duration(seconds: 9), () {
+        if (mounted &&
+            (_state == CallState.connecting ||
+                _state == CallState.reconnecting)) {
+          unawaited(_activateSfuRelay());
+        }
+      });
+    }
     // Increased from 35s to 45s to allow slower networks more time to establish ICE connection
     _connectTimeout = Timer(const Duration(seconds: 45), () {
-      if (_state == CallState.connecting) {
+      if (_state == CallState.connecting && !_sfuFallbackActive) {
         _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
       }
     });
+  }
+
+  void _onSfuUpdated() {
+    if (!mounted || !_sfuFallbackActive) return;
+    final lk = LiveKitBridgeService.instance;
+    final local = lk.localVideoStream;
+    final remote = lk.remoteVideoStreamOf(widget.remoteUser.uid);
+    if (_localRenderer.srcObject != local || _remoteRenderer.srcObject != remote) {
+      setState(() {
+        if (local != null) _localRenderer.srcObject = local;
+        if (remote != null) _remoteRenderer.srcObject = remote;
+      });
+    }
+  }
+
+  Future<void> _activateSfuRelay() async {
+    if (!mounted ||
+        _state == CallState.ended ||
+        _sfuFallbackActive ||
+        _sfuConnecting ||
+        !VoiceFxService.instance.isSfuEnabled) {
+      return;
+    }
+    _sfuConnecting = true;
+    try {
+      final me = AppDataService.instance.currentUser;
+      final ok = await LiveKitBridgeService.instance.connectToRoom(
+        roomName: 'call_$_callId',
+        displayName: me.fullName.isNotEmpty ? me.fullName : me.username,
+        enableMic: _rtc.isMicEnabled,
+        enableCamera: _rtc.isCameraEnabled,
+        enableScreenShare: _rtc.isScreenSharing,
+      );
+      if (!mounted || _state == CallState.ended || !ok) return;
+
+      _sfuFallbackActive = true;
+      _connectTimeout?.cancel();
+      _reconnectTimer?.cancel();
+      _ringTimeout?.cancel();
+      LiveKitBridgeService.instance.addListener(_onSfuUpdated);
+      _onSfuUpdated();
+
+      if (_state != CallState.inCall) {
+        setState(() => _state = CallState.inCall);
+        _durationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) {
+            setState(() => _duration += const Duration(seconds: 1));
+          }
+        });
+        _rtc.startCallForegroundService();
+        _scheduleHideControls();
+      }
+    } finally {
+      _sfuConnecting = false;
+    }
   }
 
   void _onConnectionState(RTCPeerConnectionState s) {
@@ -373,6 +449,7 @@ class _CallScreenState extends State<CallScreen>
     switch (s) {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
         _connectTimeout?.cancel();
+        _sfuFallbackTimer?.cancel();
         _reconnectTimer?.cancel();
         _ringTimeout?.cancel();
         if (_state != CallState.inCall) {
@@ -388,11 +465,17 @@ class _CallScreenState extends State<CallScreen>
         break;
       case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+        if (_sfuFallbackActive) break;
+        if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed &&
+            VoiceFxService.instance.isSfuEnabled) {
+          unawaited(_activateSfuRelay());
+          break;
+        }
         if (_state == CallState.inCall) {
           setState(() => _state = CallState.reconnecting);
           _reconnectTimer?.cancel();
           _reconnectTimer = Timer(const Duration(seconds: 25), () {
-            if (_state == CallState.reconnecting) {
+            if (_state == CallState.reconnecting && !_sfuFallbackActive) {
               _hangUp(reason: 'Bağlantı koptu');
             }
           });
@@ -420,6 +503,11 @@ class _CallScreenState extends State<CallScreen>
 
     // Medyayı hemen bırak (kamera ışığı / mikrofon anında kapansın).
     _rtc.dispose();
+    if (_sfuFallbackActive) {
+      LiveKitBridgeService.instance.removeListener(_onSfuUpdated);
+      unawaited(LiveKitBridgeService.instance.disconnect());
+      _sfuFallbackActive = false;
+    }
 
     if (mounted) {
       setState(() {
@@ -440,7 +528,11 @@ class _CallScreenState extends State<CallScreen>
   // =====================================================================
 
   void _toggleMic() {
-    _rtc.setMicEnabled(!_rtc.isMicEnabled);
+    final next = !_rtc.isMicEnabled;
+    _rtc.setMicEnabled(next);
+    if (_sfuFallbackActive) {
+      unawaited(LiveKitBridgeService.instance.setMicrophoneEnabled(next));
+    }
     setState(() {});
   }
 
@@ -459,7 +551,11 @@ class _CallScreenState extends State<CallScreen>
       }
     }
     setState(() => _busy = true);
-    final ok = await _rtc.setCameraEnabled(!_rtc.isCameraEnabled);
+    final next = !_rtc.isCameraEnabled;
+    final ok = await _rtc.setCameraEnabled(next);
+    if (_sfuFallbackActive) {
+      await LiveKitBridgeService.instance.setCameraEnabled(next);
+    }
     if (!mounted) return;
     setState(() => _busy = false);
     if (!ok) {

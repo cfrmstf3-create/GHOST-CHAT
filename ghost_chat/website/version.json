@@ -1,7 +1,7 @@
 {
-  "version": "3.5.0",
-  "build": 17,
+  "version": "3.6.0",
+  "build": 18,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.5: Gerçek LiveKit Cloud SFU medya bağlantısı (livekit_client, 500 kişilik ses odası + dahili TURN/4.5G uyumluluğu + otomatik P2P Mesh yedek geçişi), M1-M5 üretim güvenlik sertleştirmesi, sıkılaştırılmış Firestore/Storage kuralları ve güncel Android APK/AAB + Linux x64 paketleri."
+  "notes": "v3.6: 1'e 1 aramalara otomatik LiveKit SFU 4.5G kurtarma rölesi (CallScreen), Android native Equalizer/BassBoost/PresetReverb ses efektleri DSP motoru (MainActivity.kt) ve güncel Android APK/AAB + Linux x64 paketleri."
 }
