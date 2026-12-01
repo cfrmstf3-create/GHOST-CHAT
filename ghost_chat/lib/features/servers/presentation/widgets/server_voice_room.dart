@@ -9,6 +9,7 @@ import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
 import 'server_common.dart';
 import 'voice_space_scene.dart';
 
@@ -99,7 +100,7 @@ class ServerVoiceRoom extends StatelessWidget {
                 : Icons.volume_up_rounded,
             title: channel.name,
             topic: channel.isWorld
-                ? '3D oda · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
+                ? '3D oda (Yakında) · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
                 : '${l10n.tr('Ses odası', 'Voice room')} ($totalActive) • ${l10n.tr('Kod', 'Code')}: ${server.code}',
             leading: leading,
             actions: [
@@ -123,18 +124,16 @@ class ServerVoiceRoom extends StatelessWidget {
           ),
           Expanded(
             child: channel.isWorld
-                ? Column(
-                    children: [
-                      Expanded(
-                        child: VoiceSpaceScene(
-                          mapId: channel.world,
-                          user: user,
-                          peers: remotePeers,
-                          muted: isMuted,
-                        ),
-                      ),
-                      if (videoTiles.isNotEmpty) _videoStrip(videoTiles),
-                    ],
+                ? _WorldAccessGate(
+                    mapId: channel.world,
+                    user: user,
+                    peers: remotePeers,
+                    localRenderer: localRenderer,
+                    pulse: pulse,
+                    isMuted: isMuted,
+                    isCameraOn: isCameraOn,
+                    isScreenSharing: isScreenSharing,
+                    videoTiles: videoTiles,
                   )
                 : _TalkGrid(
                     user: user,
@@ -177,6 +176,265 @@ Widget _videoStrip(List<Widget> tiles) {
       itemBuilder: (_, i) => SizedBox(width: 210, child: tiles[i]),
     ),
   );
+}
+
+/// 3D Ses Odası erişim kapısı: yalnızca yönetici/geliştirici e-postalarına
+/// (AdminPanelView.isCurrentUserAdmin) açık, diğer kullanıcılara "Yakında"
+/// ekranı ve standart ses odasına geçiş seçeneği gösterir.
+class _WorldAccessGate extends StatefulWidget {
+  final String mapId;
+  final GhostUserModel user;
+  final List<VoicePeerState> peers;
+  final RTCVideoRenderer localRenderer;
+  final Animation<double> pulse;
+  final bool isMuted;
+  final bool isCameraOn;
+  final bool isScreenSharing;
+  final List<Widget> videoTiles;
+
+  const _WorldAccessGate({
+    required this.mapId,
+    required this.user,
+    required this.peers,
+    required this.localRenderer,
+    required this.pulse,
+    required this.isMuted,
+    required this.isCameraOn,
+    required this.isScreenSharing,
+    required this.videoTiles,
+  });
+
+  @override
+  State<_WorldAccessGate> createState() => _WorldAccessGateState();
+}
+
+class _WorldAccessGateState extends State<_WorldAccessGate> {
+  bool? _isAdmin;
+  bool _useStandardFallback = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAccess();
+  }
+
+  Future<void> _checkAccess() async {
+    final ok = await AdminPanelView.isCurrentUserAdmin();
+    if (!mounted) return;
+    setState(() => _isAdmin = ok);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAdmin = _isAdmin;
+    if (isAdmin == null) {
+      return const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+
+    if (isAdmin) {
+      return Column(
+        children: [
+          Expanded(
+            child: Stack(
+              children: [
+                VoiceSpaceScene(
+                  mapId: widget.mapId,
+                  user: widget.user,
+                  peers: widget.peers,
+                  muted: widget.isMuted,
+                ),
+                Positioned(
+                  top: 10,
+                  right: 12,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC11131A),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: AppColors.primaryNeonPurple.withOpacity(0.55),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.verified_user_rounded,
+                            size: 13,
+                            color: AppColors.primaryNeonPurple,
+                          ),
+                          const SizedBox(width: 5),
+                          const Text(
+                            '3D Oda · Yakında (Geliştirici Önizlemesi)',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (widget.videoTiles.isNotEmpty) _videoStrip(widget.videoTiles),
+        ],
+      );
+    }
+
+    if (_useStandardFallback) {
+      return Column(
+        children: [
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.primaryNeonPurple.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: AppColors.primaryNeonPurple.withOpacity(0.32),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.view_in_ar_rounded,
+                    size: 16, color: AppColors.primaryNeonPurple),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '3D Oda görünümü yakında açılacak — şu an standart ses odasındasın.',
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _TalkGrid(
+              user: widget.user,
+              peers: widget.peers,
+              localRenderer: widget.localRenderer,
+              pulse: widget.pulse,
+              isMuted: widget.isMuted,
+              isCameraOn: widget.isCameraOn,
+              isScreenSharing: widget.isScreenSharing,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Container(
+          margin: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: AppColors.primaryNeonPurple.withOpacity(0.35),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.primaryNeonPurple.withOpacity(0.14),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [
+                      AppColors.primaryNeonPurple.withOpacity(0.25),
+                      AppColors.infoColor.withOpacity(0.20),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: AppColors.primaryNeonPurple.withOpacity(0.45),
+                  ),
+                ),
+                child: Icon(
+                  Icons.view_in_ar_rounded,
+                  size: 32,
+                  color: AppColors.primaryNeonPurple,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.primaryNeonPurple.withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AppColors.primaryNeonPurple.withOpacity(0.5),
+                  ),
+                ),
+                child: Text(
+                  'YAKINDA',
+                  style: TextStyle(
+                    color: AppColors.primaryNeonPurple,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '3D Etkileşimli Ses Odası',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '3D oda deneyimi şu anda yalnızca geliştirici önizlemesine açık. Çok yakında tüm Ghost Chat kullanıcıları için aktif olacak!',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 13,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              GhostButton(
+                label: 'Standart Ses Odasıyla Devam Et',
+                icon: Icons.headset_mic_rounded,
+                onPressed: () => setState(() => _useStandardFallback = true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _TalkGrid extends StatelessWidget {

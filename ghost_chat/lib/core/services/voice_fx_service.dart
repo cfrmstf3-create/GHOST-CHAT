@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 enum VoiceEffectPreset {
   normal('Normal', '🎙️', 1.0, 'Doğal mikrofon sesi'),
@@ -85,14 +86,40 @@ class VoiceFxService extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const MethodChannel _dspChannel = MethodChannel('ghost_chat/voice_fx');
+
+  bool _nativeDspAttached = false;
+  bool get nativeDspAttached => _nativeDspAttached;
+
   void setVoicePreset(VoiceEffectPreset preset) {
     _preset = preset;
     notifyListeners();
+    _syncNativeDsp();
   }
 
   void configureSfuUrl(String url) {
     _sfuServerUrl = url.trim();
     notifyListeners();
+  }
+
+  /// Seçili ses efektini yerel DSP katmanına (`ghost_chat/voice_fx`) iletir.
+  /// Desteklenmeyen platformlarda sessizce WebRTC kısıtlarına düşer.
+  Future<void> _syncNativeDsp() async {
+    try {
+      await _dspChannel.invokeMethod<void>('setVoiceFx', {
+        'preset': _preset.name,
+        'pitchFactor': _preset.pitchFactor,
+        'noiseSuppression': _noiseSuppression,
+        'echoCancellation': _echoCancellation,
+        'autoGainControl': _autoGainControl,
+        'highpassHz': _preset == VoiceEffectPreset.radio ? 450 : 85,
+        'lowpassHz': _preset == VoiceEffectPreset.radio ? 3200 : 16000,
+        'reverbMix': _preset == VoiceEffectPreset.ghost ? 0.42 : 0.0,
+      });
+      _nativeDspAttached = true;
+    } catch (_) {
+      _nativeDspAttached = false;
+    }
   }
 
   /// WebRTC `getUserMedia` için gelişmiş gürültü engelleme & DSP kısıtları.
@@ -101,9 +128,12 @@ class VoiceFxService extends ChangeNotifier {
         'noiseSuppression': _noiseSuppression,
         'autoGainControl': _autoGainControl,
         'googNoiseSuppression': _noiseSuppression,
-        'googHighpassFilter': _noiseSuppression,
+        'googHighpassFilter':
+            _noiseSuppression || _preset == VoiceEffectPreset.radio,
         'googTypingNoiseDetection': _noiseSuppression,
         'googEchoCancellation': _echoCancellation,
         'googAutoGainControl': _autoGainControl,
+        'ghostPitchFactor': _preset.pitchFactor,
+        'ghostVoicePreset': _preset.name,
       };
 }

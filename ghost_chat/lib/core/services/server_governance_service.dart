@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_sync_helper.dart';
+
 class ChannelPermissionOverride {
   final bool canSend;
   final bool canAttach;
@@ -137,12 +139,14 @@ class ServerGovernanceService extends ChangeNotifier {
     _timeouts['$serverId:$uid'] = DateTime.now().add(duration);
     notifyListeners();
     await _persist();
+    await syncServerToCloud(serverId);
   }
 
   Future<void> clearTimeout(String serverId, String uid) async {
     _timeouts.remove('$serverId:$uid');
     notifyListeners();
     await _persist();
+    await syncServerToCloud(serverId);
   }
 
   bool isTimedOut(String serverId, String uid) {
@@ -174,6 +178,7 @@ class ServerGovernanceService extends ChangeNotifier {
     }
     notifyListeners();
     await _persist();
+    await syncServerToCloud(serverId);
   }
 
   // ── 3. KANAL BAZLI İZİN MATRİSİ ──
@@ -203,6 +208,7 @@ class ServerGovernanceService extends ChangeNotifier {
     _onboarding[serverId] = config;
     notifyListeners();
     await _persist();
+    await syncServerToCloud(serverId);
   }
 
   bool hasCompletedOnboarding(String serverId, String uid) =>
@@ -212,6 +218,7 @@ class ServerGovernanceService extends ChangeNotifier {
     _onboardingDone.add('$serverId:$uid');
     notifyListeners();
     await _persist();
+    await syncServerToCloud(serverId);
   }
 
   // ── 5. SUNUCU ŞABLONLARI (EXPORT / IMPORT) ──
@@ -266,6 +273,60 @@ class ServerGovernanceService extends ChangeNotifier {
       messagesPerChannel: perChannel,
       mostActiveChannelId: topChannel,
     );
+  }
+
+  /// Belirli bir sunucunun yönetişim (timeout, takma ad, izin, onboarding)
+  /// verilerini Firestore'a yazar.
+  Future<void> syncServerToCloud(String serverId) async {
+    if (serverId.isEmpty) return;
+    final prefix = '$serverId:';
+    final serverTimeouts = <String, String>{};
+    for (final e in _timeouts.entries) {
+      if (e.key.startsWith(prefix)) {
+        serverTimeouts[e.key] = e.value.toIso8601String();
+      }
+    }
+    final serverNicknames = <String, String>{};
+    for (final e in _nicknames.entries) {
+      if (e.key.startsWith(prefix)) {
+        serverNicknames[e.key] = e.value;
+      }
+    }
+    await CloudSyncHelper.setDoc('servers/$serverId/governance/config', {
+      'timeouts': serverTimeouts,
+      'nicknames': serverNicknames,
+      'onboarding': _onboarding[serverId]?.toMap(),
+      'onboardingDone': _onboardingDone
+          .where((k) => k.startsWith(prefix))
+          .toList(),
+    });
+  }
+
+  /// Sunucunun yönetişim verilerini Firestore'dan çekip yerel önbellekle birleştirir.
+  Future<void> syncServerFromCloud(String serverId) async {
+    if (serverId.isEmpty) return;
+    final data =
+        await CloudSyncHelper.getDoc('servers/$serverId/governance/config');
+    if (data == null) return;
+    for (final e in (data['timeouts'] as Map? ?? const {}).entries) {
+      final dt = DateTime.tryParse('${e.value}');
+      if (dt != null && dt.isAfter(DateTime.now())) {
+        _timeouts['${e.key}'] = dt;
+      }
+    }
+    for (final e in (data['nicknames'] as Map? ?? const {}).entries) {
+      _nicknames['${e.key}'] = '${e.value}';
+    }
+    if (data['onboarding'] is Map) {
+      _onboarding[serverId] = ServerOnboardingConfig.fromMap(
+        Map<String, dynamic>.from(data['onboarding'] as Map),
+      );
+    }
+    for (final id in (data['onboardingDone'] as List? ?? const [])) {
+      _onboardingDone.add('$id');
+    }
+    notifyListeners();
+    await _persist();
   }
 
   Future<void> _persist() async {

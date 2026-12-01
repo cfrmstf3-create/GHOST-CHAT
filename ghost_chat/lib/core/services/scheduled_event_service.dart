@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_sync_helper.dart';
+
 class ScheduledEvent {
   final String id;
   final String serverId;
@@ -103,7 +105,31 @@ class ScheduledEventService extends ChangeNotifier {
     _events.add(ev);
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.setDoc(
+      'servers/$serverId/events/${ev.id}',
+      ev.toMap(),
+    );
     return ev;
+  }
+
+  Future<void> syncServerEvents(String serverId) async {
+    if (serverId.isEmpty) return;
+    final docs = await CloudSyncHelper.queryCollection(
+      'servers/$serverId/events',
+    );
+    if (docs.isEmpty) return;
+    for (final map in docs) {
+      final remote = ScheduledEvent.fromMap(map);
+      if (remote.id.isEmpty) continue;
+      final idx = _events.indexWhere((e) => e.id == remote.id);
+      if (idx >= 0) {
+        _events[idx] = remote;
+      } else {
+        _events.add(remote);
+      }
+    }
+    notifyListeners();
+    await _persist();
   }
 
   Future<void> toggleInterested(String eventId, String uid) async {
@@ -116,6 +142,10 @@ class ScheduledEventService extends ChangeNotifier {
     }
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.setDoc(
+      'servers/${ev.serverId}/events/${ev.id}',
+      ev.toMap(),
+    );
   }
 
   Future<void> deleteEvent(String eventId) async {

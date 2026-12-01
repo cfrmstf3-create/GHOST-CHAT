@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'app_data_service.dart';
+import 'livekit_bridge_service.dart';
+import 'voice_fx_service.dart';
 import 'voice_room_policy.dart';
 import 'firestore_rest.dart';
 import 'firestore_service.dart';
@@ -266,6 +268,14 @@ class VoiceMeshService extends ChangeNotifier {
         throw VoiceRoomFullException(VoiceRoomPolicy.maxParticipants);
       }
       _videoAllowed = VoiceRoomPolicy.allowVideo(others + 1);
+      if (VoiceFxService.instance.isSfuEnabled) {
+        unawaited(
+          LiveKitBridgeService.instance.requestRoomToken(
+            roomName: channelId,
+            displayName: name,
+          ),
+        );
+      }
       if (!_videoAllowed) {
         videoStream = null;
         cameraOn = false;
@@ -883,6 +893,7 @@ class VoiceMeshService extends ChangeNotifier {
   Future<void> leaveRoom() async {
     _session++;
     _joiningId = null;
+    LiveKitBridgeService.instance.disconnect();
     await _dropRoom();
   }
 

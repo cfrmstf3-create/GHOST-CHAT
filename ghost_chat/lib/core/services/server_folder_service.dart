@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_sync_helper.dart';
+
 class ServerFolder {
   final String id;
   final String name;
@@ -49,14 +51,30 @@ class ServerFolderService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final list = jsonDecode(raw) as List;
-      _folders
-        ..clear()
-        ..addAll(list.map(
-            (e) => ServerFolder.fromMap(Map<String, dynamic>.from(e as Map))));
-      notifyListeners();
+      if (raw != null && raw.isNotEmpty) {
+        final list = jsonDecode(raw) as List;
+        _folders
+          ..clear()
+          ..addAll(list.map((e) =>
+              ServerFolder.fromMap(Map<String, dynamic>.from(e as Map))));
+        notifyListeners();
+      }
     } catch (_) {}
+    await syncFromCloud();
+  }
+
+  Future<void> syncFromCloud() async {
+    final uid = CloudSyncHelper.currentUid;
+    if (uid == null) return;
+    final data = await CloudSyncHelper.getDoc('users/$uid/private/server_folders');
+    final list = data?['folders'] as List?;
+    if (list == null || list.isEmpty) return;
+    _folders
+      ..clear()
+      ..addAll(
+          list.map((e) => ServerFolder.fromMap(Map<String, dynamic>.from(e as Map))));
+    notifyListeners();
+    await _persist(pushCloud: false);
   }
 
   Future<ServerFolder> createFolder({
@@ -102,13 +120,20 @@ class ServerFolderService extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> _persist() async {
+  Future<void> _persist({bool pushCloud = true}) async {
+    final serialized = _folders.map((f) => f.toMap()).toList();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _prefsKey,
-        jsonEncode(_folders.map((f) => f.toMap()).toList()),
-      );
+      await prefs.setString(_prefsKey, jsonEncode(serialized));
     } catch (_) {}
+    if (pushCloud) {
+      final uid = CloudSyncHelper.currentUid;
+      if (uid != null) {
+        await CloudSyncHelper.setDoc(
+          'users/$uid/private/server_folders',
+          {'folders': serialized},
+        );
+      }
+    }
   }
 }

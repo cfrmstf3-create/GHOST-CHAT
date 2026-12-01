@@ -31,14 +31,14 @@ function detectUserOS() {
   document.querySelectorAll('.download-card').forEach((c) => c.classList.remove('recommended'));
 
   let target = 'linux';
-  let labelTr = 'Linux (x86_64) Kurulum Betiği — v2.6.0';
-  let labelEn = 'Linux (x86_64) Installer Script — v2.6.0';
+  let labelTr = 'Linux (x86_64) Kurulum Betiği — v3.4.0';
+  let labelEn = 'Linux (x86_64) Installer Script — v3.4.0';
   let href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true';
 
   if (ua.includes('android')) {
     target = 'android';
-    labelTr = 'Android APK İstemcisi — v3.3.0 (46 MB)';
-    labelEn = 'Android APK Client — v3.3.0 (46 MB)';
+    labelTr = 'Android APK İstemcisi — v3.4.0 (46 MB)';
+    labelEn = 'Android APK Client — v3.4.0 (46 MB)';
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true';
   } else if (ua.includes('win')) {
     target = 'windows';
@@ -47,8 +47,8 @@ function detectUserOS() {
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Kurulum_x64.exe?download=true';
   } else {
     target = 'linux';
-    labelTr = 'Linux (x86_64) Kurulum Betiği — v2.6.0 (29 MB)';
-    labelEn = 'Linux (x86_64) Installer Script — v2.6.0 (29 MB)';
+    labelTr = 'Linux (x86_64) Kurulum Betiği — v3.4.0 (26 MB)';
+    labelEn = 'Linux (x86_64) Installer Script — v3.4.0 (26 MB)';
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true';
   }
 

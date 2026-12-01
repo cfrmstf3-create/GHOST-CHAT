@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_sync_helper.dart';
+
 class GroupDmMessage {
   final String id;
   final String senderUid;
@@ -92,14 +94,42 @@ class GroupDmService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);
-      if (raw == null || raw.isEmpty) return;
-      final list = jsonDecode(raw) as List;
-      _groups
-        ..clear()
-        ..addAll(list
-            .map((e) => GroupDm.fromMap(Map<String, dynamic>.from(e as Map))));
-      notifyListeners();
+      if (raw != null && raw.isNotEmpty) {
+        final list = jsonDecode(raw) as List;
+        _groups
+          ..clear()
+          ..addAll(list.map(
+              (e) => GroupDm.fromMap(Map<String, dynamic>.from(e as Map))));
+        notifyListeners();
+      }
     } catch (_) {}
+    await syncFromCloud();
+  }
+
+  /// Kullanıcının üyesi olduğu Grup DM'leri Firestore'dan çeker ve birleştirir.
+  Future<void> syncFromCloud() async {
+    final uid = CloudSyncHelper.currentUid;
+    if (uid == null) return;
+    final docs = await CloudSyncHelper.queryCollection(
+      'group_dms',
+      arrayContainsField: 'memberUids',
+      arrayContainsValue: uid,
+    );
+    if (docs.isEmpty) return;
+    for (final map in docs) {
+      final remote = GroupDm.fromMap(map);
+      if (remote.id.isEmpty) continue;
+      final idx = _groups.indexWhere((g) => g.id == remote.id);
+      if (idx >= 0) {
+        if (remote.messages.length >= _groups[idx].messages.length) {
+          _groups[idx] = remote;
+        }
+      } else {
+        _groups.add(remote);
+      }
+    }
+    notifyListeners();
+    await _persist();
   }
 
   Future<GroupDm> createGroup({
@@ -117,6 +147,7 @@ class GroupDmService extends ChangeNotifier {
     _groups.insert(0, group);
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.setDoc('group_dms/${group.id}', group.toMap());
     return group;
   }
 
@@ -139,6 +170,10 @@ class GroupDmService extends ChangeNotifier {
         ));
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.setDoc(
+      'group_dms/${_groups[idx].id}',
+      _groups[idx].toMap(),
+    );
     return true;
   }
 
@@ -146,6 +181,7 @@ class GroupDmService extends ChangeNotifier {
     _groups.removeWhere((g) => g.id == groupId);
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.deleteDoc('group_dms/$groupId');
   }
 
   Future<void> _persist() async {

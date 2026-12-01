@@ -22,6 +22,13 @@ class AdminPanelView extends StatefulWidget {
     'cfrmstf3@gmail.com',
   };
 
+  /// Verilen e-posta adresinin yetkili geliştirici/yönetici listesinde olup olmadığını döner.
+  static bool isAdminEmail(String? email) {
+    final normalized = email?.trim().toLowerCase();
+    if (normalized == null || normalized.isEmpty) return false;
+    return _allowedAdminEmails.contains(normalized);
+  }
+
   /// Oturum açmış kullanıcının e-posta adresini izinli yönetici listesiyle doğrular.
   static Future<bool> isCurrentUserAdmin() async {
     try {

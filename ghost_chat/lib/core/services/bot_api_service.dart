@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud_sync_helper.dart';
+
 class GhostBotApp {
   final String id;
   final String serverId;
@@ -103,13 +105,36 @@ class BotApiService extends ChangeNotifier {
     _bots.add(bot);
     notifyListeners();
     await _persist();
+    await CloudSyncHelper.setDoc('servers/$serverId/bots/${bot.id}', bot.toMap());
     return bot;
   }
 
+  Future<void> syncServerBots(String serverId) async {
+    if (serverId.isEmpty) return;
+    final docs = await CloudSyncHelper.queryCollection('servers/$serverId/bots');
+    if (docs.isEmpty) return;
+    for (final map in docs) {
+      final remote = GhostBotApp.fromMap(map);
+      if (remote.id.isEmpty) continue;
+      final idx = _bots.indexWhere((b) => b.id == remote.id);
+      if (idx >= 0) {
+        _bots[idx] = remote;
+      } else {
+        _bots.add(remote);
+      }
+    }
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> deleteBot(String botId) async {
+    final target = _bots.where((b) => b.id == botId).firstOrNull;
     _bots.removeWhere((b) => b.id == botId);
     notifyListeners();
     await _persist();
+    if (target != null) {
+      await CloudSyncHelper.deleteDoc('servers/${target.serverId}/bots/$botId');
+    }
   }
 
   /// Sunucudaki aktif botlardan eşleşen bir tetikleyici varsa otomatik yanıt döner.

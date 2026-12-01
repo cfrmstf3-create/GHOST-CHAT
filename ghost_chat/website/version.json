@@ -1,7 +1,7 @@
 {
-  "version": "3.3.0",
-  "build": 15,
+  "version": "3.4.0",
+  "build": 16,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.3: Yenilenen stilize 3D oda motoru (How the Fish tarzı sıcak/soğuk ışıklandırma, hacimsel güneş/ay, su yansıması, ateş böcekleri, 3D karakter etiketleri, Gün Batımı/Gündüz/Gece modu ve mobil 3D desteği)."
+  "notes": "v3.4: 3D Oda 'Yakında' etiketi ve geliştirici önizleme kilidi, Grup DM / Etkinlik / Klasör / Yönetişim / Bot servisleri için Firestore bulut senkronizasyonu, LiveKit SFU token köprüsü, yerel ses DSP kancası ve güncel Linux + Android + Play Store AAB paketleri."
 }
