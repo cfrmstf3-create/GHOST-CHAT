@@ -42,8 +42,8 @@ function detectUserOS() {
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true';
   } else if (ua.includes('win')) {
     target = 'windows';
-    labelTr = 'Windows 64-bit Kurulum Sihirbazı — yayınlanan paket (17 MB)';
-    labelEn = 'Windows 64-bit Setup Installer — published package (17 MB)';
+    labelTr = 'Windows 64-bit Kurulum Sihirbazı — v3.6.0 (19 MB)';
+    labelEn = 'Windows 64-bit Setup Installer — v3.6.0 (19 MB)';
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Kurulum_x64.exe?download=true';
   } else {
     target = 'linux';
