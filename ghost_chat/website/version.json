@@ -1,7 +1,7 @@
 {
-  "version": "3.6.1",
-  "build": 19,
+  "version": "3.6.2",
+  "build": 20,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.6.1: Android release keystore SHA-1/SHA-256 parmak izleri Firebase'e eklendi (Google ile giriş ve SMS doğrulama düzeltmesi) + Windows x64 v3.6.0 kurulum paketi."
+  "notes": "v3.6.2: Bildirim gelip mesajın görünmeme hatası giderildi (Firestore index + stream sıralama + E2EE döngü koruması + sessiz gönderim hatası düzeltmesi)."
 }

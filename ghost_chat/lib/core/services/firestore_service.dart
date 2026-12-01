@@ -1528,8 +1528,9 @@ class FirestoreService {
           .doc(defaultId)
           .set({...msgData, 'createdAt': FieldValue.serverTimestamp()});
       return defaultId;
-    } catch (_) {
-      return defaultId;
+    } catch (e) {
+      debugPrint('FirestoreService.sendMessage hatası: $e');
+      rethrow;
     }
   }
 
@@ -1748,11 +1749,10 @@ class FirestoreService {
   static Stream<QuerySnapshot> getChatMessagesStream(String otherUid,
       {String? currentUid}) {
     final db = _db;
-    final auth = _auth;
     if (db == null) return const Stream.empty();
 
-    final myUid = currentUid ?? auth?.currentUser?.uid;
-    if (myUid == null) return const Stream.empty();
+    final myUid = currentUid ?? _myUid;
+    if (myUid == null || myUid.isEmpty) return const Stream.empty();
 
     final chatId = getChatId(myUid, otherUid);
 
@@ -1760,7 +1760,6 @@ class FirestoreService {
       return db
           .collection(_messagesCollection)
           .where('chatId', isEqualTo: chatId)
-          .orderBy('createdAt', descending: false)
           .snapshots();
     } catch (_) {
       return const Stream.empty();

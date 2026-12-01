@@ -1987,13 +1987,20 @@ class AppDataService extends ChangeNotifier {
         if (other.isEmpty) continue;
         final id = '${m['_docId']}';
         final rawMsgText = '${m['messageText'] ?? m['text'] ?? ''}';
-        final String msgText;
+        String msgText;
         if (E2EEService.isEncrypted(rawMsgText)) {
-          msgText = await E2EEService.instance.decrypt(
-            rawMsgText,
-            senderUid: sender,
-            receiverUid: receiver,
-          );
+          try {
+            msgText = await E2EEService.instance.decrypt(
+              rawMsgText,
+              senderUid: sender,
+              receiverUid: receiver,
+            );
+            if (E2EEService.isEncrypted(msgText) || msgText.isEmpty) {
+              msgText = '🔒 Şifreli mesaj çözülemedi';
+            }
+          } catch (_) {
+            msgText = '🔒 Şifreli mesaj çözülemedi';
+          }
         } else {
           msgText = rawMsgText;
         }
@@ -3101,6 +3108,14 @@ class AppDataService extends ChangeNotifier {
         return true;
       } catch (e) {
         debugPrint('Mesaj gönderim hatası: $e');
+        final list = _chatMessages[receiverUid];
+        if (list != null) {
+          list.removeWhere((m) => m.id == msg.id);
+          if (list.isEmpty) _chatMessages.remove(receiverUid);
+        }
+        _emitDirectMessageError('Mesaj gönderilemedi: $e');
+        _saveToStorage();
+        notifyListeners();
         return false;
       }
     }();

@@ -730,6 +730,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         : <QueryDocumentSnapshot>[];
                     final hasRemote = remoteMessages.isNotEmpty;
 
+                    if (snapshot.hasError && !hasRemote && localMessages.isEmpty) {
+                      return GhostEmptyState(
+                        icon: Icons.cloud_off_rounded,
+                        title: 'Mesajlar yüklenemedi',
+                        message:
+                            'Sohbet akışına şu an ulaşılamıyor (${snapshot.error}).',
+                      );
+                    }
+
                     if (!hasRemote && localMessages.isEmpty) {
                       return GhostEmptyState(
                         icon: Icons.waving_hand_rounded,
@@ -802,7 +811,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           ghostOpenedAt: DateTime.tryParse(
                               '${message['ghostOpenedAt'] ?? ''}'),
                         );
-                      }).toList();
+                      }).toList()
+                        ..sort((a, b) {
+                          final ta = a.time ?? DateTime.now();
+                          final tb = b.time ?? DateTime.now();
+                          return ta.compareTo(tb);
+                        });
                     } else {
                       // Yerel (masaüstü) mesajlara geri dönüş
                       final myUid = AppDataService.instance.currentUser.uid;
