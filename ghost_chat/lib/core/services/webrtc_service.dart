@@ -395,11 +395,17 @@ class WebRTCService {
       _videoSender = videoTx.sender;
 
       // E2EE sender cryptors kur
+      // Not: Sesli aramada (camTrack == null) boş video transceiver'a FrameCryptor
+      // bağlamak Android native C++ katmanında çökme (SIGSEGV) tetikleyebilir.
       if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
-        await WebRTCE2EEService.instance.setupSenderCryptor(_audioSender!, callId, 'audio');
+        if (audioTrack != null) {
+          await WebRTCE2EEService.instance
+              .setupSenderCryptor(_audioSender!, callId, 'audio');
+        }
         final video = _videoSender;
-        if (video != null) {
-          await WebRTCE2EEService.instance.setupSenderCryptor(video, callId, 'video');
+        if (video != null && camTrack != null) {
+          await WebRTCE2EEService.instance
+              .setupSenderCryptor(video, callId, 'video');
         }
       }
     }

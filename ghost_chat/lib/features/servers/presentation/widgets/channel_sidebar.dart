@@ -122,7 +122,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                       title: 'Metin Kanalları',
                       collapsed: _collapsed.contains('text'),
                       onToggle: () => _toggle('text'),
-                      onAdd: widget.onCreateChannel,
+                      onAdd: owner ? widget.onCreateChannel : null,
                       channels: textChannels,
                       selectedChannelId: widget.selectedChannelId,
                       onSelect: widget.onSelectChannel,
@@ -134,7 +134,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                       title: 'Ses Kanalları',
                       collapsed: _collapsed.contains('voice'),
                       onToggle: () => _toggle('voice'),
-                      onAdd: widget.onCreateChannel,
+                      onAdd: owner ? widget.onCreateChannel : null,
                       channels: voiceChannels,
                       selectedChannelId: widget.selectedChannelId,
                       onSelect: widget.onSelectChannel,
@@ -147,7 +147,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                         title: cat.name,
                         collapsed: _collapsed.contains(cat.id),
                         onToggle: () => _toggle(cat.id),
-                        onAdd: widget.onCreateChannel,
+                        onAdd: owner ? widget.onCreateChannel : null,
                         channels: visible.where((c) => CommunityDesk.instance.policy(widget.server.id, c.id).categoryId == cat.id).toList(),
                         selectedChannelId: widget.selectedChannelId,
                         onSelect: widget.onSelectChannel,
@@ -158,7 +158,7 @@ class _ChannelSidebarState extends State<ChannelSidebar> {
                       title: 'Diğer',
                       collapsed: _collapsed.contains('rest'),
                       onToggle: () => _toggle('rest'),
-                      onAdd: widget.onCreateChannel,
+                      onAdd: owner ? widget.onCreateChannel : null,
                       channels: visible.where((c) {
                         final id = CommunityDesk.instance.policy(widget.server.id, c.id).categoryId;
                         return id.isEmpty || cats.every((cat) => cat.id != id);
@@ -383,7 +383,7 @@ class _CategorySection extends StatelessWidget {
   final String title;
   final bool collapsed;
   final VoidCallback onToggle;
-  final VoidCallback onAdd;
+  final VoidCallback? onAdd;
   final List<GhostChannel> channels;
   final String? selectedChannelId;
   final ValueChanged<String> onSelect;
@@ -446,18 +446,19 @@ class _CategorySection extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Tooltip(
-                    message: 'Kanal Oluştur',
-                    child: InkWell(
-                      onTap: onAdd,
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.all(2),
-                        child: Icon(Icons.add_rounded,
-                            size: 18, color: AppColors.textMuted),
+                  if (onAdd != null)
+                    Tooltip(
+                      message: 'Kanal Oluştur',
+                      child: InkWell(
+                        onTap: onAdd,
+                        borderRadius: BorderRadius.circular(4),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(Icons.add_rounded,
+                              size: 18, color: AppColors.textMuted),
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),

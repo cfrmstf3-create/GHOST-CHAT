@@ -70,6 +70,41 @@ class StoryService extends ChangeNotifier {
 
   List<GhostStory> _stories = [];
   List<GhostStory> get stories => List.unmodifiable(_stories);
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _liveSub;
+
+  /// Durumları gerçek zamanlı olarak dinler (yeni paylaşılan durumlar herkeste
+  /// anında görünür).
+  void startLiveSync() {
+    if (_useRest) {
+      refresh();
+      return;
+    }
+    if (_liveSub != null) return;
+    try {
+      _liveSub = FirebaseFirestore.instance
+          .collection(collection)
+          .orderBy('createdAt', descending: true)
+          .limit(80)
+          .snapshots()
+          .listen(
+        (snap) {
+          final now = DateTime.now();
+          final live = <GhostStory>[];
+          for (final d in snap.docs) {
+            final story = GhostStory.fromMap(d.id, d.data());
+            if (story.authorUid.isEmpty || !story.isLiveAt(now)) continue;
+            live.add(story);
+          }
+          live.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          _stories = live;
+          notifyListeners();
+        },
+        onError: (_) => refresh(),
+      );
+    } catch (_) {
+      refresh();
+    }
+  }
 
   bool get _useRest {
     try {

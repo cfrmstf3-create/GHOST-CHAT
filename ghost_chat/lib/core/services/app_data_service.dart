@@ -4134,6 +4134,31 @@ class AppDataService extends ChangeNotifier {
     return channelId;
   }
 
+  /// Canlı Firestore kanal dinleyicisinden gelen kanalları anında günceller.
+  void mergeRemoteChannels(
+      String serverId, List<Map<String, dynamic>> rawChannels) {
+    if (serverId.isEmpty) return;
+    final incoming = rawChannels
+        .map((c) => GhostChannel(
+              id: '${c['_docId'] ?? c['id'] ?? ''}',
+              serverId: '${c['serverId'] ?? serverId}',
+              name: '${c['name'] ?? 'kanal'}',
+              type: '${c['type'] ?? 'text'}',
+              position: _int(c['position']),
+              world: '${c['world'] ?? ''}',
+            ))
+        .where((c) => c.id.isNotEmpty)
+        .toList()
+      ..sort((a, b) => a.position.compareTo(b.position));
+    final others = _channels.where((c) => c.serverId != serverId).toList();
+    _channels
+      ..clear()
+      ..addAll(others)
+      ..addAll(incoming);
+    _saveToStorage();
+    notifyListeners();
+  }
+
   /// Kanalı siler (mesajlarıyla birlikte).
   void deleteChannel(String channelId) {
     _channels.removeWhere((c) => c.id == channelId);

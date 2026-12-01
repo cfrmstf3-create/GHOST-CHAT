@@ -309,7 +309,11 @@ class _CallScreenState extends State<CallScreen>
     });
 
     if (WebRTCService.isMobile) {
-      await _rtc.startCallForegroundService();
+      try {
+        await _rtc.startCallForegroundService();
+      } catch (e) {
+        debugPrint('ForegroundService başlatma uyarısı: $e');
+      }
     }
     if (!await _prepareMedia()) return;
     try {
@@ -337,7 +341,11 @@ class _CallScreenState extends State<CallScreen>
       return;
     }
     if (WebRTCService.isMobile) {
-      await _rtc.startCallForegroundService();
+      try {
+        await _rtc.startCallForegroundService();
+      } catch (e) {
+        debugPrint('ForegroundService başlatma uyarısı: $e');
+      }
     }
     if (!await _prepareMedia()) return;
     if (!withVideo && _rtc.isCameraEnabled) await _rtc.setCameraEnabled(false);

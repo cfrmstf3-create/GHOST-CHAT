@@ -147,7 +147,7 @@ class ServerVoiceRoom extends StatelessWidget {
           ),
           _VoiceStrip(channelId: channel.id),
           _SoundAndStage(server: server, channel: channel, user: user),
-          const _PushToTalkBar(),
+          _PushToTalkBar(isAdmin: server.ownerId == user.uid),
           _ControlDock(
             isMuted: isMuted,
             isDeafened: isDeafened,
@@ -664,7 +664,8 @@ void _showPeerVolumeDialog(BuildContext context, VoicePeerState peer) {
 }
 
 class _PushToTalkBar extends StatelessWidget {
-  const _PushToTalkBar();
+  final bool isAdmin;
+  const _PushToTalkBar({required this.isAdmin});
 
   @override
   Widget build(BuildContext context) {
@@ -701,35 +702,49 @@ class _PushToTalkBar extends StatelessWidget {
                 ),
                 onSelected: (v) => mesh.setProximityAudio(v),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.live_tv_rounded, size: 16),
-                label: Text(mesh.watchUrl.isEmpty
-                    ? 'Birlikte İzle'
-                    : '🎬 ${mesh.watchTitle}'),
-                onPressed: () => _showWatchTogetherDialog(context),
-              ),
-              ListenableBuilder(
-                listenable: VoiceFxService.instance,
-                builder: (context, _) {
-                  final fx = VoiceFxService.instance;
-                  return Wrap(
-                    spacing: 8,
-                    children: [
-                      ActionChip(
-                        avatar: Text(fx.preset.emoji,
-                            style: const TextStyle(fontSize: 14)),
-                        label: Text('Ses: ${fx.preset.label}'),
-                        onPressed: () => _showVoiceFxDialog(context),
-                      ),
-                      ActionChip(
-                        avatar: const Text('🎺', style: TextStyle(fontSize: 14)),
-                        label: const Text('Komik Sesler'),
-                        onPressed: () => _showFunnySoundboardDialog(context),
-                      ),
-                    ],
-                  );
-                },
-              ),
+              if (isAdmin)
+                ActionChip(
+                  avatar: const Icon(Icons.live_tv_rounded, size: 16),
+                  label: Text(mesh.watchUrl.isEmpty
+                      ? 'Birlikte İzle'
+                      : '🎬 ${mesh.watchTitle}'),
+                  onPressed: () => _showWatchTogetherDialog(context),
+                )
+              else if (mesh.watchUrl.isNotEmpty)
+                ActionChip(
+                  avatar: const Icon(Icons.live_tv_rounded, size: 16),
+                  label: Text('🎬 ${mesh.watchTitle} (Aç)'),
+                  onPressed: () {
+                    final uri = Uri.tryParse(mesh.watchUrl);
+                    if (uri != null) {
+                      launchUrl(uri, mode: LaunchMode.externalApplication);
+                    }
+                  },
+                ),
+              if (isAdmin)
+                ListenableBuilder(
+                  listenable: VoiceFxService.instance,
+                  builder: (context, _) {
+                    final fx = VoiceFxService.instance;
+                    return Wrap(
+                      spacing: 8,
+                      children: [
+                        ActionChip(
+                          avatar: Text(fx.preset.emoji,
+                              style: const TextStyle(fontSize: 14)),
+                          label: Text('Ses: ${fx.preset.label}'),
+                          onPressed: () => _showVoiceFxDialog(context),
+                        ),
+                        ActionChip(
+                          avatar:
+                              const Text('🎺', style: TextStyle(fontSize: 14)),
+                          label: const Text('Komik Sesler'),
+                          onPressed: () => _showFunnySoundboardDialog(context),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               if (ptt)
                 GestureDetector(
                   onTapDown: (_) => mesh.setPttTalking(true),
@@ -1036,11 +1051,12 @@ class _SoundAndStageState extends State<_SoundAndStage> {
         alignment: WrapAlignment.center,
         spacing: 6,
         children: [
-          for (final sound in CommunityDesk.sounds)
-            TextButton(
-              onPressed: () => VoiceMeshService.instance.setRoomCue(emote: sound.$1),
-              child: Text(sound.$2),
-            ),
+          if (owner)
+            for (final sound in CommunityDesk.sounds)
+              TextButton(
+                onPressed: () => VoiceMeshService.instance.setRoomCue(emote: sound.$1),
+                child: Text(sound.$2),
+              ),
           if (stage && !owner)
             TextButton(
               onPressed: () => desk.requestStage(server.id, channel.id, user.uid),

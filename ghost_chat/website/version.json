@@ -1,7 +1,7 @@
 {
-  "version": "3.6.2",
-  "build": 20,
+  "version": "3.6.3",
+  "build": 21,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.6.2: Bildirim gelip mesajın görünmeme hatası giderildi (Firestore index + stream sıralama + E2EE döngü koruması + sessiz gönderim hatası düzeltmesi)."
+  "notes": "v3.6.3: Sesli arama başlatan telefon çökmesi giderildi, ses kanalı/oluşturma admin yetkisi, canlı kanal/paylaşım/durum senkronizasyonu, Linux pencere kapatma ve mobil geri tuşu koruması."
 }

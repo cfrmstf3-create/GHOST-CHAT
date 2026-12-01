@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -7,6 +9,7 @@ import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/bot_api_service.dart';
 import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/screen_share_capture.dart';
 import '../../../../core/services/server_governance_service.dart';
@@ -82,6 +85,8 @@ class _ServersViewState extends State<ServersView>
     'Topluluk',
   ];
 
+  StreamSubscription<List<Map<String, dynamic>>>? _channelSyncSub;
+
   @override
   void initState() {
     super.initState();
@@ -95,6 +100,7 @@ class _ServersViewState extends State<ServersView>
 
   @override
   void dispose() {
+    _channelSyncSub?.cancel();
     HardwareKeyboard.instance.removeHandler(_voiceShortcut);
     VoiceMeshService.instance.leaveRoom();
     _meetingCodeCtrl.dispose();
@@ -119,6 +125,14 @@ class _ServersViewState extends State<ServersView>
 
   void _selectServer(String serverId, {String? channelId}) {
     CommunityDesk.instance.pull(serverId);
+    _channelSyncSub?.cancel();
+    _channelSyncSub = FirestoreService.watchServerChannels(serverId).listen(
+      (rawChannels) {
+        if (!mounted || rawChannels.isEmpty) return;
+        AppDataService.instance.mergeRemoteChannels(serverId, rawChannels);
+      },
+      onError: (_) {},
+    );
     setState(() {
       _selectedServerId = serverId;
       _isDiscoveryActive = false;

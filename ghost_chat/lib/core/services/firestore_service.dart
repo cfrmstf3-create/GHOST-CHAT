@@ -857,6 +857,7 @@ class FirestoreService {
         'authorName': authorName ?? 'Hayalet',
         'authorUsername': authorUsername ?? 'hayalet',
         'authorAvatar': authorAvatar,
+        'content': contentText,
         'contentText': contentText,
         'mediaUrl': mediaUrl,
         'mediaType': mediaType,
@@ -880,6 +881,7 @@ class FirestoreService {
         'authorName': authorName ?? 'Hayalet',
         'authorUsername': authorUsername ?? 'hayalet',
         'authorAvatar': authorAvatar,
+        'content': contentText,
         'contentText': contentText,
         'mediaUrl': mediaUrl,
         'mediaType': mediaType,
@@ -2213,7 +2215,28 @@ class FirestoreService {
         'world': world,
         'createdAt': FieldValue.serverTimestamp(),
       });
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('FirestoreService.createChannel hatası: $e');
+    }
+  }
+
+  /// Sunucunun kanallarını canlı olarak dinler (yeni açılan ses/metin kanalları
+  /// tüm üyelerde anında görünür).
+  static Stream<List<Map<String, dynamic>>> watchServerChannels(
+      String serverId) {
+    final db = _db;
+    if (db == null || serverId.isEmpty) return const Stream.empty();
+    try {
+      return db
+          .collection(_channelsCollection)
+          .where('serverId', isEqualTo: serverId)
+          .snapshots()
+          .map((snap) => snap.docs
+              .map((d) => <String, dynamic>{'_docId': d.id, ...d.data()})
+              .toList());
+    } catch (_) {
+      return const Stream.empty();
+    }
   }
 
   static Future<void> deleteChannel(String channelId) async {

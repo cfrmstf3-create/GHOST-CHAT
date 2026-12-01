@@ -348,7 +348,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _profileDestination,
     ];
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_selectedIndex != 0) {
+          _navigateToIndex(0);
+        }
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFF0B0B0D),
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(48),
@@ -441,6 +449,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           ),
         ),
+      ),
       ),
     );
   }

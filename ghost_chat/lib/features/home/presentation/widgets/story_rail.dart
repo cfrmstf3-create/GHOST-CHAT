@@ -23,7 +23,7 @@ class _StoryRailState extends State<StoryRail> {
   void initState() {
     super.initState();
     StoryService.instance.addListener(_onStories);
-    StoryService.instance.refresh();
+    StoryService.instance.startLiveSync();
   }
 
   @override
