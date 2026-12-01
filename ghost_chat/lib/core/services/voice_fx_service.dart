@@ -50,8 +50,15 @@ class VoiceFxService extends ChangeNotifier {
   bool _echoCancellation = true;
   bool _autoGainControl = true;
   VoiceEffectPreset _preset = VoiceEffectPreset.normal;
-  String _sfuServerUrl =
-      const String.fromEnvironment('GHOST_LIVEKIT_URL', defaultValue: '');
+  String _sfuServerUrl = const String.fromEnvironment(
+    'GHOST_LIVEKIT_URL',
+    defaultValue: 'wss://ghost-chat-9ek9qk4e.livekit.cloud',
+  );
+  static const String _tokenEndpoint = String.fromEnvironment(
+    'GHOST_LIVEKIT_TOKEN_ENDPOINT',
+    defaultValue: 'https://ghost-chat-backend-voae.onrender.com/api/livekit/token',
+  );
+  String get tokenEndpoint => _tokenEndpoint;
 
   bool get noiseSuppression => _noiseSuppression;
   bool get echoCancellation => _echoCancellation;

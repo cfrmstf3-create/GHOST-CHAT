@@ -1,7 +1,7 @@
 {
-  "version": "3.2.0",
-  "build": 13,
+  "version": "3.2.1",
+  "build": 14,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.2: Üye Timeout, Onboarding, Kanal İzin Matrisi, Sunucu Şablonları, İstatistikler, GIF Seçici, Sunucu Takma Adı, Otomatik Oyun Algılama, Game Overlay HUD ve Bot API."
+  "notes": "v3.2.1: LiveKit Cloud SFU (500 kişilik ses/video) bağlantısı ve güvenli backend token endpoint'i aktif."
 }

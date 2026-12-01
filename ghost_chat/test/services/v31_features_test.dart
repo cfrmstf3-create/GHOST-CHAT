@@ -85,9 +85,11 @@ void main() {
     fx.setVoicePreset(VoiceEffectPreset.chipmunk);
     expect(fx.preset, VoiceEffectPreset.chipmunk);
     expect(VoiceFxService.funnySounds.length, greaterThanOrEqualTo(8));
-    expect(fx.effectiveRoomCapacity, 20);
-    fx.configureSfuUrl('wss://livekit.example.com');
+    expect(fx.sfuServerUrl, contains('livekit.cloud'));
     expect(fx.effectiveRoomCapacity, 500);
     fx.configureSfuUrl('');
+    expect(fx.effectiveRoomCapacity, 20);
+    fx.configureSfuUrl('wss://ghost-chat-9ek9qk4e.livekit.cloud');
+    expect(fx.effectiveRoomCapacity, 500);
   });
 }

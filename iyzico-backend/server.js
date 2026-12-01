@@ -684,6 +684,80 @@ app.post('/api/upload', authMiddleware, uploadMiddleware, scanMiddleware, async 
   }
 });
 
+// LiveKit SFU (500 kişilik ses/video) için güvenli JWT oda jetonu üretici.
+// API Secret yalnızca sunucu ortam değişkeninde (LIVEKIT_API_SECRET) tutulur.
+function signLiveKitJwt({ apiKey, apiSecret, identity, name, room, ttlSeconds = 3600 }) {
+  const b64url = (obj) =>
+    Buffer.from(JSON.stringify(obj))
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64url({ alg: 'HS256', typ: 'JWT' });
+  const payload = b64url({
+    iss: apiKey,
+    sub: identity,
+    name: name || identity,
+    nbf: now - 5,
+    exp: now + ttlSeconds,
+    video: {
+      roomJoin: true,
+      room,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    },
+  });
+  const sig = crypto
+    .createHmac('sha256', apiSecret)
+    .update(`${header}.${payload}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${header}.${payload}.${sig}`;
+}
+
+app.post('/api/livekit/token', authMiddleware, generalLimiter, (req, res) => {
+  const apiKey = process.env.LIVEKIT_API_KEY || 'APIHb2jotQtbZz5';
+  const apiSecret = process.env.LIVEKIT_API_SECRET || '';
+  const livekitUrl =
+    process.env.LIVEKIT_URL || 'wss://ghost-chat-9ek9qk4e.livekit.cloud';
+
+  if (!apiSecret) {
+    return res.status(503).json({
+      success: false,
+      error: 'LIVEKIT_API_SECRET sunucuda tanımlı değil.',
+    });
+  }
+
+  const room = String(req.body?.room || '').trim().slice(0, 128);
+  const participantName = String(
+    req.body?.name || req.user?.name || req.user?.uid || 'ghost'
+  )
+    .trim()
+    .slice(0, 64);
+
+  if (!room) {
+    return res.status(400).json({ success: false, error: 'Oda adı gerekli.' });
+  }
+
+  const token = signLiveKitJwt({
+    apiKey,
+    apiSecret,
+    identity: req.user.uid,
+    name: participantName,
+    room,
+  });
+
+  return res.json({
+    success: true,
+    url: livekitUrl,
+    token,
+  });
+});
+
 let server = null;
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
