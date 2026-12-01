@@ -289,11 +289,25 @@ class _LoginPageState extends State<LoginPage> {
         }
       } catch (fbAuthErr) {
         debugPrint(
-            'Firebase Auth Credential uyarısı (Fallback devam ediyor): $fbAuthErr');
+            'Firebase Auth Credential uyarısı, provider fallback deneniyor: $fbAuthErr');
+        try {
+          userCred = await FirebaseAuth.instance
+              .signInWithProvider(GoogleAuthProvider());
+        } catch (providerErr) {
+          debugPrint('Firebase Provider fallback hatası: $providerErr');
+          rethrow;
+        }
       }
 
-      // 2. Eğer Firebase credential başarılıysa onun UID'sini, değilse doğrulanmış Google ID'sini kullan
-      final uid = userCred?.user?.uid ?? 'google_${googleUser.id}';
+      final fbUser = userCred?.user;
+      if (fbUser == null) {
+        _showErrorSnackBar(
+            'Google oturumu Firebase ile doğrulanamadı. Lütfen tekrar deneyin.');
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+
+      final uid = fbUser.uid;
 
       final existing = await FirestoreService.getUserByUid(uid);
       if (existing == null) {
@@ -573,6 +587,16 @@ class _LoginPageState extends State<LoginPage> {
         return 'İnternet bağlantısı yok. Masaüstü moduna geçiliyor...';
       case 'invalid-verification-code':
         return 'Hatalı SMS kodu. Lütfen kontrol edin.';
+      case 'invalid-phone-number':
+        return 'Geçersiz telefon numarası. Örn: +905XXXXXXXXX şeklinde girin.';
+      case 'missing-client-identifier':
+      case 'app-not-authorized':
+        return 'Uygulama doğrulaması başarısız ($code). Güncel APK ile tekrar deneyin.';
+      case 'billing-not-enabled':
+      case 'quota-exceeded':
+        return 'Firebase SMS kotası/faturalandırma limiti aşıldı ($code).';
+      case 'session-expired':
+        return 'SMS doğrulama kodunun süresi doldu. Yeni kod isteyin.';
       default:
         return 'Bir hata oluştu ($code). Lütfen tekrar deneyin.';
     }
