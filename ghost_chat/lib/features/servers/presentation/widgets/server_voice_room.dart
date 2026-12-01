@@ -533,7 +533,7 @@ class _ParticipantTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showVideo =
-        (isScreenSharing || isCameraOn) && isMe && renderer.srcObject != null;
+        (isScreenSharing || isCameraOn) && renderer.srcObject != null;
 
     return AnimatedBuilder(
       animation: pulse,
@@ -560,7 +560,7 @@ class _ParticipantTile extends StatelessWidget {
                 color: Colors.black,
                 child: RTCVideoView(
                   renderer,
-                  mirror: isCameraOn && !isScreenSharing,
+                  mirror: isMe && isCameraOn && !isScreenSharing,
                   objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
                 ),
               )
@@ -593,10 +593,10 @@ class _ParticipantTile extends StatelessWidget {
               child: Align(
                 alignment: Alignment.bottomLeft,
                 child: _Tag(
-                  icon: isMe && isMuted
+                  icon: isMuted
                       ? Icons.mic_off_rounded
                       : Icons.mic_rounded,
-                  iconColor: isMe && isMuted
+                  iconColor: isMuted
                       ? AppColors.errorColor
                       : AppColors.successColor,
                   label: isMe ? '$name (Sen)' : name,
@@ -898,7 +898,7 @@ Future<void> _showVoiceFxDialog(BuildContext context) async {
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Oda Kapasitesi: ${fx.effectiveRoomCapacity} kişi (${fx.isSfuEnabled ? "LiveKit SFU" : "P2P Mesh"})',
+                    'Oda Kapasitesi: ${fx.activeTransportCapacity} kişi (${fx.isSfuMediaAvailable ? "LiveKit SFU" : "P2P Mesh"})',
                     style:
                         TextStyle(color: AppColors.textMuted, fontSize: 11.5),
                   ),

@@ -3,6 +3,7 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  connectivity_plus
   emoji_picker_flutter
   file_selector_windows
   firebase_core
@@ -12,6 +13,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_storage
   flutter_secure_storage_windows
   flutter_webrtc
+  livekit_client
   local_auth_windows
   permission_handler_windows
   url_launcher_windows

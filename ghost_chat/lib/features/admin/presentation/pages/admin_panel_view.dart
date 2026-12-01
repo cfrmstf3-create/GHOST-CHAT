@@ -29,13 +29,34 @@ class AdminPanelView extends StatefulWidget {
     return _allowedAdminEmails.contains(normalized);
   }
 
-  /// Oturum açmış kullanıcının e-posta adresini izinli yönetici listesiyle doğrular.
+  /// Firebase Custom Claims (`admin == true` veya `role == 'admin'`) ve
+  /// doğrulanmış yönetici e-posta listesi üzerinden yetkiyi değerlendirir.
+  @visibleForTesting
+  static bool isAdminClaims(Map<String, dynamic>? claims) {
+    if (claims == null || claims.isEmpty) return false;
+    if (claims['admin'] == true || claims['role'] == 'admin') {
+      return true;
+    }
+    final email = claims['email']?.toString().trim().toLowerCase();
+    final emailVerified = claims['email_verified'] == true;
+    return emailVerified && isAdminEmail(email);
+  }
+
+  /// Oturum açmış kullanıcının Firebase Custom Claims (`admin`/`role`) veya
+  /// doğrulanmış (`email_verified == true`) yönetici e-posta yetkisini kontrol eder.
+  /// Yerel profil verisi (`AppDataService.currentUser.email`) asla güvenilir kaynak sayılmaz.
   static Future<bool> isCurrentUserAdmin() async {
     try {
       final fbUser = FirebaseAuth.instance.currentUser;
-      final fbEmail = fbUser?.email?.trim().toLowerCase();
-      if (fbEmail != null && fbEmail.isNotEmpty) {
-        return _allowedAdminEmails.contains(fbEmail);
+      if (fbUser != null) {
+        final tokenResult = await fbUser.getIdTokenResult();
+        final claims = tokenResult.claims;
+        if (isAdminClaims(claims)) return true;
+        if (claims?['email_verified'] != false &&
+            fbUser.emailVerified &&
+            isAdminEmail(fbUser.email)) {
+          return true;
+        }
       }
     } catch (_) {
       // Masaüstü REST modunda FirebaseAuth native SDK aktif olmayabilir.
@@ -45,20 +66,9 @@ class AdminPanelView extends StatefulWidget {
       final idToken = await AuthTokenManager.instance.getValidIdToken();
       if (idToken != null && idToken.isNotEmpty) {
         final claims = JwtDecoder.tryDecode(idToken);
-        final tokenEmail = claims?['email']?.toString().trim().toLowerCase();
-        if (tokenEmail != null && tokenEmail.isNotEmpty) {
-          return _allowedAdminEmails.contains(tokenEmail);
-        }
+        if (isAdminClaims(claims)) return true;
       }
     } catch (_) {}
-
-    if (AppDataService.instance.isAuthenticated) {
-      final localEmail =
-          AppDataService.instance.currentUser.email.trim().toLowerCase();
-      if (localEmail.isNotEmpty) {
-        return _allowedAdminEmails.contains(localEmail);
-      }
-    }
 
     return false;
   }

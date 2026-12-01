@@ -150,6 +150,7 @@ class WebRTCService {
   MediaStream? _remoteFallbackStream;
 
   String? _callId;
+  String? _peerUid;
   bool _isCaller = false;
   bool _remoteDescriptionSet = false;
   bool _offerHandled = false;
@@ -187,6 +188,9 @@ class WebRTCService {
   bool get isScreenSharing => _screenSharing;
   bool get hasMicrophone => _micStream?.getAudioTracks().isNotEmpty ?? false;
   bool get isFrontCamera => _facingMode == 'user';
+
+  @visibleForTesting
+  bool get hasVideoSenderForTest => _videoSender != null;
 
   static bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
   static bool get isDesktop => !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
@@ -273,13 +277,13 @@ class WebRTCService {
   }) async {
     if (_closed) throw StateError('Arama kapatıldı');
     _callId = callId;
+    _peerUid = peerUid;
     _isCaller = isCaller;
 
     // WebRTC P2P medya akışı her platformda zorunlu DTLS-SRTP ile şifrelenir.
-    // Ek FrameCryptor katmanı yalnızca iki taraf da desteklediğinde açılır;
-    // aksi halde Masaüstü ↔ Telefon aramalarında tek taraflı şifreleme sesi bozar.
-    final phone = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
-    if (enableFrameCryptor && !phone) {
+    // Ek FrameCryptor katmanı platform desteği ve ortak pazarlıkla tüm
+    // platformlarda (masaüstü ve mobil dahil) simetrik olarak etkinleştirilir.
+    if (enableFrameCryptor && WebRTCE2EEService.isSupported) {
       await WebRTCE2EEService.instance.initCall(callId, peerUid);
     }
 
@@ -374,15 +378,21 @@ class WebRTCService {
       _audioSender = audioTx.sender;
 
       final camTrack = _cameraStream?.getVideoTracks().firstOrNull;
-      if (camTrack != null) {
-        final videoInit = RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv, streams: streams);
-        final videoTx = await pc.addTransceiver(
-          track: camTrack,
-          kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
-          init: videoInit,
-        );
-        _videoSender = videoTx.sender;
-      }
+      final videoInit = RTCRtpTransceiverInit(
+        direction: TransceiverDirection.SendRecv,
+        streams: streams,
+      );
+      final videoTx = camTrack != null
+          ? await pc.addTransceiver(
+              track: camTrack,
+              kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+              init: videoInit,
+            )
+          : await pc.addTransceiver(
+              kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+              init: videoInit,
+            );
+      _videoSender = videoTx.sender;
 
       // E2EE sender cryptors kur
       if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
@@ -431,7 +441,11 @@ class WebRTCService {
     if (pc == null || _callId == null) throw StateError('Peer connection hazır değil');
     final offer = await pc.createOffer({});
     await pc.setLocalDescription(offer);
-    await CallSignalingService.instance.sendOffer(_callId!, {'type': offer.type, 'sdp': offer.sdp});
+    await CallSignalingService.instance.sendOffer(_callId!, {
+      'type': offer.type,
+      'sdp': offer.sdp,
+      'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
+    });
     debugPrint('WebRTC: offer gönderildi');
   }
 
@@ -442,6 +456,18 @@ class WebRTCService {
     if (pc == null || _callId == null || sdp.isEmpty || _offerHandled) return false;
     _offerHandled = true;
     try {
+      final offerHasFrameCryptor = data['frameCryptor'] == true;
+      if (offerHasFrameCryptor) {
+        if (!WebRTCE2EEService.instance.isE2EEActive(_callId!) &&
+            WebRTCE2EEService.isSupported &&
+            _peerUid != null) {
+          await WebRTCE2EEService.instance.initCall(_callId!, _peerUid!);
+        }
+      } else if (WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
+        // Karşı taraf FrameCryptor desteklemiyor veya kapalı: tek taraflı şifrelemeyi önle.
+        await WebRTCE2EEService.instance.cleanupCall(_callId!);
+      }
+
       await pc.setRemoteDescription(RTCSessionDescription(sdp, data['type']?.toString() ?? 'offer'));
       _remoteDescriptionSet = true;
 
@@ -449,7 +475,11 @@ class WebRTCService {
 
       final answer = await pc.createAnswer({});
       await pc.setLocalDescription(answer);
-      await CallSignalingService.instance.sendAnswer(_callId!, {'type': answer.type, 'sdp': answer.sdp});
+      await CallSignalingService.instance.sendAnswer(_callId!, {
+        'type': answer.type,
+        'sdp': answer.sdp,
+        'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
+      });
       debugPrint('WebRTC: answer gönderildi');
 
       await _flushPendingIce();
@@ -488,6 +518,27 @@ class WebRTCService {
     }
     if (_videoSender == null) {
       await _ensureVideoSender();
+    }
+
+    // E2EE sender cryptor'ları aranan taraf (callee) için de simetrik kur.
+    final callId = _callId;
+    if (callId != null && WebRTCE2EEService.instance.isE2EEActive(callId)) {
+      final audio = _audioSender;
+      if (audio != null) {
+        await WebRTCE2EEService.instance.setupSenderCryptor(
+          audio,
+          callId,
+          'audio',
+        );
+      }
+      final video = _videoSender;
+      if (video != null) {
+        await WebRTCE2EEService.instance.setupSenderCryptor(
+          video,
+          callId,
+          'video',
+        );
+      }
     }
   }
 
@@ -552,6 +603,13 @@ class WebRTCService {
     if (pc == null || sdp.isEmpty || _answerHandled || !_isCaller) return false;
     _answerHandled = true;
     try {
+      if (data.containsKey('frameCryptor') &&
+          data['frameCryptor'] != true &&
+          _callId != null &&
+          WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
+        // Aranan taraf FrameCryptor desteklemiyor: tek taraflı şifrelemeyi kapat.
+        await WebRTCE2EEService.instance.cleanupCall(_callId!);
+      }
       await pc.setRemoteDescription(RTCSessionDescription(sdp, data['type']?.toString() ?? 'answer'));
       _remoteDescriptionSet = true;
       await _flushPendingIce();

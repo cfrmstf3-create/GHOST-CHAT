@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// İşletim sisteminin şifreli kasasını kullanan anahtar-değer deposu.
@@ -22,11 +22,32 @@ class SecureStorageService {
 
   final Map<String, String> _memoryFallback = {};
   bool _vaultAvailable = true;
+  Map<String, String>? _testBackingStore;
 
   /// Kasa çalışıyor mu? (Ayarlar ekranında gösterilir.)
   bool get isVaultAvailable => _vaultAvailable;
 
+  /// Yalnızca birim testleri için bellek içi kasa simülasyonu sağlar.
+  @visibleForTesting
+  void setTestBackingStore(
+    Map<String, String>? store, {
+    bool vaultAvailable = true,
+  }) {
+    _testBackingStore = store;
+    _memoryFallback.clear();
+    _vaultAvailable = vaultAvailable;
+  }
+
   Future<void> write(String key, String value) async {
+    final testStore = _testBackingStore;
+    if (testStore != null) {
+      if (_vaultAvailable) {
+        testStore[key] = value;
+      } else {
+        _memoryFallback[key] = value;
+      }
+      return;
+    }
     _memoryFallback[key] = value;
     if (!_vaultAvailable) return;
     try {
@@ -38,6 +59,10 @@ class SecureStorageService {
   }
 
   Future<String?> read(String key) async {
+    final testStore = _testBackingStore;
+    if (testStore != null) {
+      return _vaultAvailable ? testStore[key] : _memoryFallback[key];
+    }
     if (_vaultAvailable) {
       try {
         final v = await _storage.read(key: key);
@@ -52,6 +77,12 @@ class SecureStorageService {
   }
 
   Future<void> delete(String key) async {
+    final testStore = _testBackingStore;
+    if (testStore != null) {
+      testStore.remove(key);
+      _memoryFallback.remove(key);
+      return;
+    }
     _memoryFallback.remove(key);
     if (!_vaultAvailable) return;
     try {
@@ -60,6 +91,12 @@ class SecureStorageService {
   }
 
   Future<void> deleteByPrefix(String prefix) async {
+    final testStore = _testBackingStore;
+    if (testStore != null) {
+      testStore.removeWhere((k, _) => k.startsWith(prefix));
+      _memoryFallback.removeWhere((k, _) => k.startsWith(prefix));
+      return;
+    }
     _memoryFallback.removeWhere((k, _) => k.startsWith(prefix));
     if (!_vaultAvailable) return;
     try {

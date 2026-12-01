@@ -22,6 +22,49 @@ class MarketService extends ChangeNotifier {
   bool _isLoading = false;
   String? _error;
 
+  @visibleForTesting
+  Future<void> Function(
+          String userId, String itemId, Map<String, dynamic> payload)?
+      freeInventoryWriterOverrideForTesting;
+
+  @visibleForTesting
+  Future<Map<String, dynamic>?> Function(String userId, String itemId)?
+      inventoryDocFetcherOverrideForTesting;
+
+  @visibleForTesting
+  void setItemsForTesting(List<MarketItemModel> items) {
+    _allItems = List<MarketItemModel>.from(items);
+  }
+
+  @visibleForTesting
+  void resetForTesting() {
+    _allItems = [];
+    _userInventory = {};
+    _pendingPurchases.clear();
+    _isLoading = false;
+    _error = null;
+    freeInventoryWriterOverrideForTesting = null;
+    inventoryDocFetcherOverrideForTesting = null;
+  }
+
+  /// Ücretsiz envanter dokümanı için `firestore.rules` ile uyumlu yazma yükü.
+  @visibleForTesting
+  static Map<String, dynamic> buildFreeInventoryPayload(
+    String userId,
+    MarketItemModel item,
+    DateTime purchasedAt,
+  ) {
+    return <String, dynamic>{
+      'itemId': item.id,
+      'userId': userId,
+      'purchasedAt': purchasedAt.toIso8601String(),
+      'equipped': false,
+      'itemType': item.type.name,
+      'isFree': true,
+      'price': 0,
+    };
+  }
+
   List<MarketItemModel> get allItems => List.unmodifiable(_allItems);
   List<UserInventoryModel> get userInventory => _userInventory.values.toList();
   bool get isLoading => _isLoading;
@@ -117,11 +160,17 @@ class MarketService extends ChangeNotifier {
 
   /// Ücretsiz ürünü envantere ekle.
   Future<void> purchaseFreeItem(String userId, MarketItemModel item) async {
+    assert(item.isFree, 'purchaseFreeItem yalnızca ücretsiz ürünler içindir');
+    if (!item.isFree || item.price != 0) {
+      throw ArgumentError(
+          'Ücretsiz olmayan ürün doğrudan envantere eklenemez: ${item.id}');
+    }
     try {
+      final now = DateTime.now();
       final inventoryItem = UserInventoryModel(
         itemId: item.id,
         userId: userId,
-        purchasedAt: DateTime.now(),
+        purchasedAt: now,
         equipped: false,
         itemType: item.type,
       );
@@ -130,17 +179,21 @@ class MarketService extends ChangeNotifier {
       _userInventory[item.id] = inventoryItem;
       notifyListeners();
 
+      final payload = buildFreeInventoryPayload(userId, item, now);
+
       // Firebase'e de kaydet (offline ise sessizce fail eder)
       try {
-        await _firestore
-            .collection('users')
-            .doc(userId)
-            .collection('inventory')
-            .doc(item.id)
-            .set({
-          ...inventoryItem.toJson(),
-          'isFree': item.isFree,
-        });
+        final writer = freeInventoryWriterOverrideForTesting;
+        if (writer != null) {
+          await writer(userId, item.id, payload);
+        } else {
+          await _firestore
+              .collection('users')
+              .doc(userId)
+              .collection('inventory')
+              .doc(item.id)
+              .set(payload);
+        }
       } catch (e) {
         debugPrint('Firebase offline, local olarak kaydedildi: $e');
         // Hata fırlatma, offline mode normal
@@ -182,30 +235,66 @@ class MarketService extends ChangeNotifier {
     }
   }
 
-  /// Ödeme doğrulandıktan sonra ürünü envantere ekler.
+  /// Ödeme doğrulandıktan sonra sunucunun (`iyzicoWebhook` Admin SDK)
+  /// `users/{userId}/inventory/{itemId}` altına yazdığı kaydı sorgular ve
+  /// yerel envanteri senkronize eder. İstemci ücretli ürün için `.set()` yapmaz.
   Future<void> verifyAndGrantItem(String itemId, String userId) async {
     try {
-      final item = _allItems.firstWhere(
-        (i) => i.id == itemId,
-        orElse: () => throw StateError('Ürün bulunamadı: $itemId'),
-      );
+      Map<String, dynamic>? data;
+      final fetcher = inventoryDocFetcherOverrideForTesting;
+      if (fetcher != null) {
+        data = await fetcher(userId, itemId);
+      } else {
+        final snap = await _firestore
+            .collection('users')
+            .doc(userId)
+            .collection('inventory')
+            .doc(itemId)
+            .get();
+        if (snap.exists) {
+          data = snap.data();
+        }
+      }
+
+      if (data == null) {
+        throw StateError(
+            'Ödeme henüz sunucu tarafından doğrulanmadı: $itemId');
+      }
+
+      DateTime purchasedAt = DateTime.now();
+      final rawTs = data['purchasedAt'];
+      if (rawTs is Timestamp) {
+        purchasedAt = rawTs.toDate();
+      } else if (rawTs is DateTime) {
+        purchasedAt = rawTs;
+      } else if (rawTs is String) {
+        purchasedAt = DateTime.tryParse(rawTs) ?? purchasedAt;
+      }
+
+      MarketItemType? resolvedType;
+      final rawType = data['itemType'];
+      if (rawType is String && rawType.isNotEmpty) {
+        for (final t in MarketItemType.values) {
+          if (t.name == rawType) {
+            resolvedType = t;
+            break;
+          }
+        }
+      }
+      resolvedType ??= _allItems
+          .cast<MarketItemModel?>()
+          .firstWhere((i) => i?.id == itemId, orElse: () => null)
+          ?.type;
 
       final inventoryItem = UserInventoryModel(
-        itemId: item.id,
-        userId: userId,
-        purchasedAt: DateTime.now(),
-        equipped: false,
-        itemType: item.type,
+        itemId: (data['itemId'] as String?) ?? itemId,
+        userId: (data['userId'] as String?) ?? userId,
+        purchasedAt: purchasedAt,
+        equipped: data['equipped'] == true,
+        itemType: resolvedType,
       );
 
-      await _firestore
-          .collection('users')
-          .doc(userId)
-          .collection('inventory')
-          .doc(item.id)
-          .set(inventoryItem.toJson());
-
-      _userInventory[item.id] = inventoryItem;
+      _userInventory[itemId] = inventoryItem;
       _pendingPurchases.remove(itemId);
       notifyListeners();
     } catch (e) {

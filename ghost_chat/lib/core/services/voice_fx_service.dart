@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'livekit_bridge_service.dart';
+import 'voice_room_policy.dart';
+
 enum VoiceEffectPreset {
   normal('Normal', '🎙️', 1.0, 'Doğal mikrofon sesi'),
   robot('Robot', '🤖', 0.85, 'Metalik robotik ton'),
@@ -70,6 +73,15 @@ class VoiceFxService extends ChangeNotifier {
 
   /// SFU (LiveKit) tanımlıysa 500 kişi, yoksa P2P Mesh ile 20 kişi.
   int get effectiveRoomCapacity => isSfuEnabled ? 500 : 20;
+
+  /// LiveKit SFU medya bağlantısı şu an aktifse `true`, P2P Mesh modundaysa `false`.
+  bool get isSfuMediaAvailable => LiveKitBridgeService.instance.isConnected;
+
+  /// Aktif medya taşıma katmanının gerçek katılımcı kapasitesi:
+  /// LiveKit SFU bağlıysa 500, P2P Mesh modundaysa 20.
+  int get activeTransportCapacity => isSfuMediaAvailable
+      ? VoiceRoomPolicy.sfuMaxParticipants
+      : VoiceRoomPolicy.maxParticipants;
 
   void setNoiseSuppression(bool value) {
     _noiseSuppression = value;

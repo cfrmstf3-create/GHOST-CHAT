@@ -41,10 +41,31 @@ class MfaService {
   /// Private owner-only subcollection path for MFA secrets.
   String _privateCollection(String uid) => 'users/$uid/private';
 
+  @visibleForTesting
+  Future<bool> Function(
+    String collection,
+    String docId,
+    Map<String, dynamic> data, {
+    bool merge,
+  })? docWriterOverride;
+
+  Future<bool> _writeDoc(
+    String collection,
+    String docId,
+    Map<String, dynamic> data, {
+    bool merge = false,
+  }) {
+    final writer = docWriterOverride;
+    if (writer != null) {
+      return writer(collection, docId, data, merge: merge);
+    }
+    return FirestoreRest.setDoc(collection, docId, data, merge: merge);
+  }
+
   /// Verifies 6-digit TOTP code with time tolerance (±30s)
   bool verifyTotpCode(String secret, String code) {
     try {
-      if (code.isEmpty || code.length != 6) return false;
+      if (!RegExp(r'^\d{6}$').hasMatch(code)) return false;
       if (secret.isEmpty) return false;
       final now = DateTime.now().millisecondsSinceEpoch;
       // Check current window and ±1 window (30s tolerance on each side)
@@ -111,7 +132,7 @@ class MfaService {
       final updatedCodes = List<String>.from(hashedCodes)
         ..removeAt(matchedIndex);
 
-      final success = await FirestoreRest.setDoc(
+      final success = await _writeDoc(
         _privateCollection(uid),
         'mfa',
         {
@@ -131,7 +152,8 @@ class MfaService {
   /// Enables MFA for user:
   /// - Stores sensitive `totpSecret` and hashed `backupCodes` ONLY in
   ///   `users/{uid}/private/mfa` (owner-only Firestore rule).
-  /// - Clears any legacy plaintext secrets from public `users/{uid}`.
+  /// - Writes only non-sensitive `mfaEnabled: true` to `users/{uid}` to comply
+  ///   with `modifiesProtectedUserFields()` in `firestore.rules`.
   Future<void> enableMfa(
       String uid, String secret, List<String> backupCodes) async {
     try {
@@ -139,7 +161,7 @@ class MfaService {
       final hashedCodes =
           backupCodes.map((code) => hashBackupCode(code)).toList();
 
-      final savedPrivate = await FirestoreRest.setDoc(
+      final savedPrivate = await _writeDoc(
         _privateCollection(uid),
         'mfa',
         {
@@ -154,28 +176,27 @@ class MfaService {
         throw StateError('MFA gizli verileri güvenli koleksiyona kaydedilemedi');
       }
 
-      // Public user doc only stores non-sensitive flag; scrub legacy secrets
-      await FirestoreRest.setDoc(
+      // Public user doc only stores non-sensitive flag (protected keys omitted).
+      final savedPublic = await _writeDoc(
         'users',
         uid,
-        {
-          'mfaEnabled': true,
-          'totpSecret': null,
-          'backupCodes': null,
-        },
+        {'mfaEnabled': true},
         merge: true,
       );
+      if (!savedPublic) {
+        debugPrint('Warning: public mfaEnabled flag update failed for $uid');
+      }
     } catch (e) {
       debugPrint('Error enabling MFA: $e');
       rethrow;
     }
   }
 
-  /// Disables MFA for user (removes secrets from private doc and public doc)
+  /// Disables MFA for user (removes secrets from private doc and clears public flag)
   Future<void> disableMfa(String uid) async {
     try {
       if (uid.isEmpty) throw ArgumentError('uid must not be empty');
-      await FirestoreRest.setDoc(
+      final disabledPrivate = await _writeDoc(
         _privateCollection(uid),
         'mfa',
         {
@@ -186,16 +207,20 @@ class MfaService {
         },
         merge: true,
       );
-      await FirestoreRest.setDoc(
+      if (!disabledPrivate) {
+        throw StateError('MFA gizli verileri güncellenemedi');
+      }
+
+      // Public user doc only stores non-sensitive flag (protected keys omitted).
+      final disabledPublic = await _writeDoc(
         'users',
         uid,
-        {
-          'mfaEnabled': false,
-          'totpSecret': null,
-          'backupCodes': null,
-        },
+        {'mfaEnabled': false},
         merge: true,
       );
+      if (!disabledPublic) {
+        debugPrint('Warning: public mfaEnabled flag clear failed for $uid');
+      }
     } catch (e) {
       debugPrint('Error disabling MFA: $e');
       rethrow;

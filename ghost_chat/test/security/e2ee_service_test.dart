@@ -73,7 +73,7 @@ void main() {
       expect(tampered, contains('doğrulanamadı'));
     });
 
-    test('prevents silent downgrade to plaintext by default', () async {
+    test('prevents silent downgrade to plaintext by default and throws E2EEKeyMissingException', () async {
       final aliceKp = await x25519.newKeyPair();
       await E2EEService.instance.initForTesting(
         uid: 'alice',
@@ -81,17 +81,21 @@ void main() {
         peerKeyFetcher: (_) async => null,
       );
 
-      expect(
+      await expectLater(
         () => E2EEService.instance.encryptFor('bob', 'Hassas metin'),
-        throwsA(isA<E2EEException>()),
+        throwsA(allOf(isA<E2EEKeyMissingException>(), isA<E2EEException>())),
+      );
+      await expectLater(
+        () => E2EEService.instance.deriveCallKey(callId: 'c1', peerUid: 'bob'),
+        throwsA(allOf(isA<E2EEKeyMissingException>(), isA<E2EEException>())),
       );
     });
 
-    test('TOFU detects peer key change and blocks until explicit acceptKeyChange', () async {
+    test('TOFU detects peer key change with E2EETofuException and blocks until explicit acceptKeyChange', () async {
       final aliceKp = await x25519.newKeyPair();
       final bobKp1 = await x25519.newKeyPair();
       final bobKp2 = await x25519.newKeyPair();
-      var currentBobPub = base64Encode((await bobKp1.extractPublicKey()).bytes);
+      String? currentBobPub = base64Encode((await bobKp1.extractPublicKey()).bytes);
 
       await E2EEService.instance.initForTesting(
         uid: 'alice',
@@ -103,11 +107,60 @@ void main() {
       final first = await E2EEService.instance.encryptFor('bob', 'Ilk mesaj');
       expect(E2EEService.isEncrypted(first), isTrue);
 
-      // Simulate key change + expired TTL by re-initing or forcing key change via reset?
-      // Re-use same pinned store by testing deriveCallKey with changed key after TTL isn't expired,
-      // wait - test safetyNumber determinism and WebRTC call key symmetry instead.
-      final bobPub2 = base64Encode((await bobKp2.extractPublicKey()).bytes);
-      expect(bobPub2, isNot(equals(currentBobPub)));
+      // Rotate Bob's key and expire peer cache
+      currentBobPub = base64Encode((await bobKp2.extractPublicKey()).bytes);
+      E2EEService.instance.expirePeerKeyCacheForTesting('bob');
+
+      await expectLater(
+        () => E2EEService.instance.encryptFor('bob', 'Ikinci mesaj'),
+        throwsA(allOf(isA<E2EETofuException>(), isA<E2EEException>())),
+      );
+      expect(E2EEService.instance.hasUnverifiedKeyChange('bob'), isTrue);
+
+      // Explicit user approval unblocks encryption with the new key
+      await E2EEService.instance.acceptKeyChange('bob');
+      expect(E2EEService.instance.hasUnverifiedKeyChange('bob'), isFalse);
+      final afterAccept = await E2EEService.instance.encryptFor('bob', 'Onayli mesaj');
+      expect(E2EEService.isEncrypted(afterAccept), isTrue);
+
+      // Disappearing previously-pinned key also triggers E2EETofuException (downgrade guard)
+      currentBobPub = null;
+      E2EEService.instance.expirePeerKeyCacheForTesting('bob');
+      await expectLater(
+        () => E2EEService.instance.encryptFor('bob', 'Downgrade testi'),
+        throwsA(allOf(isA<E2EETofuException>(), isA<E2EEException>())),
+      );
+    });
+
+    test('wraps malformed base64 and wrong-length peer public keys in E2EEException without pinning', () async {
+      final aliceKp = await x25519.newKeyPair();
+      final bobKp = await x25519.newKeyPair();
+      final validBobPub = base64Encode((await bobKp.extractPublicKey()).bytes);
+      String? currentBobPub = '!!!not-valid-base64!!!';
+
+      await E2EEService.instance.initForTesting(
+        uid: 'alice',
+        keyPair: aliceKp,
+        peerKeyFetcher: (_) async => currentBobPub,
+      );
+
+      // Invalid base64 throws E2EEException (not raw FormatException)
+      await expectLater(
+        () => E2EEService.instance.encryptFor('bob', 'Test'),
+        throwsA(isA<E2EEException>()),
+      );
+
+      // Wrong key length (3 bytes instead of 32) throws E2EEException (not raw ArgumentError)
+      currentBobPub = base64Encode([1, 2, 3]);
+      await expectLater(
+        () => E2EEService.instance.encryptFor('bob', 'Test'),
+        throwsA(isA<E2EEException>()),
+      );
+
+      // Malformed keys were never pinned, so a valid key succeeds cleanly
+      currentBobPub = validBobPub;
+      final cipher = await E2EEService.instance.encryptFor('bob', 'Gecerli mesaj');
+      expect(E2EEService.isEncrypted(cipher), isTrue);
     });
 
     test('deriveCallKey derives identical 32-byte ECDH key for both peers and differs per callId', () async {

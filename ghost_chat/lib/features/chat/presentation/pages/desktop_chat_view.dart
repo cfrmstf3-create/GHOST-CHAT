@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import '../../../../core/chat/ghost_view.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
+import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/security/screenshot_service.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
@@ -39,15 +41,55 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   bool _showJumpToBottom = false;
 
   int _messageLimit = 20;
+  final Map<String, String> _decryptedCache = {};
+  final Set<String> _decryptingKeys = {};
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
-    
+    AppDataService.instance.lastDirectMessageError
+        .addListener(_onDirectMessageError);
+
     // Screenshot protection kontrolü
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.enableScreenshotProtection();
+    }
+  }
+
+  void _onDirectMessageError() {
+    final err = AppDataService.instance.lastDirectMessageError.value;
+    if (err == null || err.isEmpty || !mounted) return;
+    AppDataService.instance.clearDirectMessageError();
+    final peerUid = _selectedUserUid ?? '';
+    if (peerUid.isNotEmpty &&
+        E2EEService.instance.hasUnverifiedKeyChange(peerUid)) {
+      final peer = AppDataService.instance.findUserByUid(peerUid);
+      final peerName = (peer != null && peer.fullName.trim().isNotEmpty)
+          ? peer.fullName
+          : (peer?.username ?? peerUid);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err),
+          backgroundColor: AppColors.errorColor,
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: AppL10n.instance.tr('Anahtarı Doğrula', 'Verify Key'),
+            textColor: Colors.white,
+            onPressed: () {
+              if (mounted) {
+                ChatPage.showEncryptionSecurityModal(
+                  context,
+                  otherUid: peerUid,
+                  otherName: peerName,
+                );
+              }
+            },
+          ),
+        ),
+      );
+    } else {
+      showGhostToast(context, err, type: GhostToastType.error);
     }
   }
 
@@ -76,6 +118,8 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   @override
   void dispose() {
+    AppDataService.instance.lastDirectMessageError
+        .removeListener(_onDirectMessageError);
     // Screenshot protection'ı devre dışı bırak
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.disableScreenshotProtection();
@@ -222,16 +266,49 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       if (mounted) setState(() => _isUploadingMedia = false);
     }
 
-    AppDataService.instance.sendDirectMessage(
-      targetUid,
-      text,
-      imageUrl: imageUrl,
-      ghostLife: _ghostLife,
-    );
-    if (!mounted) return;
+    try {
+      AppDataService.instance.sendDirectMessage(
+        targetUid,
+        text,
+        imageUrl: imageUrl,
+        ghostLife: _ghostLife,
+      );
+    } catch (e) {
+      if (mounted) {
+        showGhostToast(context, e.toString(), type: GhostToastType.error);
+      }
+      return;
+    }
+
+    final sendFuture = AppDataService.instance.lastSendFuture;
+    final sentOk = sendFuture == null ? true : await sendFuture;
+    if (!sentOk || !mounted) return;
+
     _messageController.clear();
     OfflineSyncService.instance.clearDraft(targetUid);
     setState(() => _selectedChatImage = null);
+
+    if (FirestoreService.isAvailable) {
+      final currentUser = AppDataService.instance.currentUser;
+      final currentUsername = currentUser.username.isNotEmpty
+          ? currentUser.username
+          : 'Birisi';
+      try {
+        await FirestoreService.createNotification(
+          userUid: targetUid,
+          type: 'message',
+          title: 'Yeni Mesaj',
+          body: ChatPage.buildMessageNotificationBody(
+            currentUsername: currentUsername,
+            text: text,
+            hasGhostLife: _ghostLife.isNotEmpty,
+            isE2eeReady: E2EEService.instance.isReady,
+          ),
+          relatedUserUid: currentUser.uid.isNotEmpty ? currentUser.uid : null,
+          sendPush: false,
+        );
+      } catch (_) {}
+    }
 
     Future.delayed(const Duration(milliseconds: 80), () {
       if (mounted) _scrollToBottom();
@@ -296,21 +373,28 @@ class _DesktopChatViewState extends State<DesktopChatView> {
             ],
           ),
         ),
-        if (msg.text.isNotEmpty)
+        if (msg.text.isNotEmpty &&
+            !E2EEService.isEncrypted(msg.text) &&
+            msg.text != ChatPage.encryptedPendingPlaceholder &&
+            msg.text != ChatPage.encryptedFailedPlaceholder)
           item(Icons.copy_rounded, AppL10n.instance.tr('Metni Kopyala', 'Copy Text'), () {
             Clipboard.setData(ClipboardData(text: msg.text));
             showGhostToast(context, AppL10n.instance.tr('Mesaj panoya kopyalandı', 'Copied to clipboard'),
                 type: GhostToastType.success,
                 duration: const Duration(seconds: 2));
           }),
-        item(Icons.reply_rounded, AppL10n.instance.tr('Alıntı Yap / Yanıtla', 'Quote / Reply'), () {
-          final quoteText = msg.text.split('\n').map((l) => '> $l').join('\n');
-          _messageController.text = '$quoteText\n${_messageController.text}';
-          _messageController.selection = TextSelection.fromPosition(
-            TextPosition(offset: _messageController.text.length),
-          );
-          _inputFocusNode.requestFocus();
-        }),
+        if (msg.text.isNotEmpty &&
+            !E2EEService.isEncrypted(msg.text) &&
+            msg.text != ChatPage.encryptedPendingPlaceholder &&
+            msg.text != ChatPage.encryptedFailedPlaceholder)
+          item(Icons.reply_rounded, AppL10n.instance.tr('Alıntı Yap / Yanıtla', 'Quote / Reply'), () {
+            final quoteText = msg.text.split('\n').map((l) => '> $l').join('\n');
+            _messageController.text = '$quoteText\n${_messageController.text}';
+            _messageController.selection = TextSelection.fromPosition(
+              TextPosition(offset: _messageController.text.length),
+            );
+            _inputFocusNode.requestFocus();
+          }),
         if (isMe && _selectedUserUid != null)
           item(Icons.delete_outline_rounded, AppL10n.instance.tr('Mesajı Sil', 'Delete Message'), () {
             AppDataService.instance.deleteDirectMessage(_selectedUserUid!, msg.id);
@@ -617,6 +701,35 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     );
   }
 
+  String _resolveMessageTextSync({
+    required String rawText,
+    required String senderUid,
+    required String receiverUid,
+  }) {
+    if (!E2EEService.isEncrypted(rawText)) return rawText;
+    final cacheKey = '$senderUid|$receiverUid|$rawText';
+    final cached = _decryptedCache[cacheKey];
+    if (cached != null) return cached;
+
+    if (_decryptingKeys.add(cacheKey)) {
+      ChatPage.decryptRemotePayload(
+        payload: rawText,
+        senderUid: senderUid,
+        receiverUid: receiverUid,
+      ).then((clear) {
+        _decryptingKeys.remove(cacheKey);
+        if (!mounted) return;
+        if (_decryptedCache[cacheKey] != clear) {
+          setState(() {
+            _decryptedCache[cacheKey] = clear;
+          });
+        }
+      });
+    }
+
+    return ChatPage.encryptedPendingPlaceholder;
+  }
+
   // ── Sağ panel: aktif sohbet ──────────────────────────────────────
   Widget _buildConversation(BuildContext context, AppDataService data) {
     final selectedContact = data.allUsers.firstWhere(
@@ -634,7 +747,42 @@ class _DesktopChatViewState extends State<DesktopChatView> {
         ? allMessages.sublist(allMessages.length - _messageLimit)
         : allMessages;
     final myUid = data.currentUser.uid;
-    final items = messages.map((m) => ChatMessageItem.fromLocal(m, myUid)).toList();
+    final items = messages.map((m) {
+      final resolvedText = _resolveMessageTextSync(
+        rawText: m.text,
+        senderUid: m.senderUid,
+        receiverUid: m.receiverUid,
+      );
+      final resolvedReply = m.replyToText == null
+          ? null
+          : _resolveMessageTextSync(
+              rawText: m.replyToText!,
+              senderUid: m.senderUid,
+              receiverUid: m.receiverUid,
+            );
+      if (resolvedText == m.text && resolvedReply == m.replyToText) {
+        return ChatMessageItem.fromLocal(m, myUid);
+      }
+      return ChatMessageItem(
+        id: m.id,
+        senderUid: m.senderUid,
+        text: resolvedText,
+        imageUrl: m.imageUrl,
+        audioDataUri: m.audioDataUri,
+        audioDurationSec: m.audioDurationSec,
+        replyToText: resolvedReply,
+        replyToSender: m.replyToSender,
+        isEdited: m.isEdited,
+        reactions: m.reactions,
+        isMe: m.senderUid == myUid,
+        time: m.timestamp,
+        isRead: m.isRead,
+        ghostLife: m.ghostLife,
+        ghostExpiresAt: m.ghostExpiresAt,
+        ghostOpenedAt: m.ghostOpenedAt,
+        source: m.copyWith(text: resolvedText),
+      );
+    }).toList();
     final isMutual = data.isMutualFollow(selectedContact.uid);
     final name = selectedContact.fullName.trim().isNotEmpty ? selectedContact.fullName : selectedContact.username;
 
@@ -774,8 +922,20 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                     ],
                     const SizedBox(width: 8),
                     Tooltip(
-                      message: 'Uçtan uca şifreli sohbet',
-                      child: Icon(Icons.lock_rounded, size: 14, color: AppColors.hintText),
+                      message: 'Uçtan uca şifreli sohbet · Güvenlik numarası',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => ChatPage.showEncryptionSecurityModal(
+                          context,
+                          otherUid: contact.uid,
+                          otherName: name,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(Icons.lock_rounded,
+                              size: 14, color: AppColors.hintText),
+                        ),
+                      ),
                     ),
                   ],
                 ),

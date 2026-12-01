@@ -37,7 +37,7 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
 
   Future<void> _verifyTotp() async {
     final code = _totpController.text.trim();
-    if (code.isEmpty || code.length != 6) {
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
       showGhostToast(context, '6 haneli kodu girin',
           type: GhostToastType.warning);
       return;
@@ -66,7 +66,9 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
         final remaining = _maxAttempts - _attempts;
         showGhostToast(
           context,
-          'Geçersiz kod. $remaining deneme hakkınız kaldı.',
+          remaining > 0
+              ? 'Geçersiz kod. $remaining deneme hakkınız kaldı.'
+              : 'Çok fazla başarısız deneme. Lütfen daha sonra tekrar deneyin.',
           type: GhostToastType.error,
         );
         setState(() => _verifying = false);
@@ -91,6 +93,15 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
       return;
     }
 
+    if (_attempts >= _maxAttempts) {
+      showGhostToast(
+        context,
+        'Çok fazla başarısız deneme. Lütfen daha sonra tekrar deneyin.',
+        type: GhostToastType.error,
+      );
+      return;
+    }
+
     setState(() => _verifying = true);
     try {
       final valid =
@@ -98,9 +109,13 @@ class _MfaVerifyPageState extends State<MfaVerifyPage> {
       if (!mounted) return;
 
       if (!valid) {
+        _attempts++;
+        final remaining = _maxAttempts - _attempts;
         showGhostToast(
           context,
-          'Geçersiz yedek kod veya kod zaten kullanılmış.',
+          remaining > 0
+              ? 'Geçersiz yedek kod veya kod zaten kullanılmış. $remaining deneme hakkınız kaldı.'
+              : 'Çok fazla başarısız deneme. Lütfen daha sonra tekrar deneyin.',
           type: GhostToastType.error,
         );
         setState(() => _verifying = false);

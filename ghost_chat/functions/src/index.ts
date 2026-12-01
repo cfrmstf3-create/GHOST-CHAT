@@ -3,26 +3,60 @@ import * as admin from 'firebase-admin';
 import * as Iyzipay from 'iyzipay';
 import * as crypto from 'crypto';
 
-admin.initializeApp();
+if (admin.apps.length === 0) {
+  admin.initializeApp();
+}
+
+export const ADMIN_BOOTSTRAP_EMAILS: readonly string[] = [
+  'cfrmstf@gmail.com',
+  'cfrmstf3@gmail.com',
+];
+
+export interface AuthContextLike {
+  uid: string;
+  token?: {
+    admin?: unknown;
+    role?: unknown;
+    email?: unknown;
+    email_verified?: unknown;
+    [key: string]: unknown;
+  };
+}
+
+/**
+ * Yönetici yetkisi kontrolü:
+ * 1) Firebase Custom Claim (`admin === true` veya `role === 'admin'`)
+ * 2) Doğrulanmış bootstrap yönetici e-posta izin listesi
+ */
+export const isCallerAdmin = (auth: AuthContextLike | null | undefined): boolean => {
+  if (!auth || !auth.token) return false;
+  if (auth.token.admin === true || auth.token.role === 'admin') {
+    return true;
+  }
+  const email = typeof auth.token.email === 'string'
+    ? auth.token.email.trim().toLowerCase()
+    : '';
+  return auth.token.email_verified === true && ADMIN_BOOTSTRAP_EMAILS.includes(email);
+};
 
 const getIyzicoSecret = (): string => {
   const secretKey = process.env.IYZICO_SECRET_KEY;
   if (!secretKey) {
     throw new functions.https.HttpsError(
       'failed-precondition',
-      'IYZICO_SECRET_KEY ortam değişkeni yapılandırılmamış.'
+      'IYZICO_SECRET_KEY ortam değişkeni yapılandırılmamış.',
     );
   }
   return secretKey;
 };
 
-const getIyzicoClient = () => {
+const getIyzicoClient = (): any => {
   const apiKey = process.env.IYZICO_API_KEY;
   const secretKey = getIyzicoSecret();
   if (!apiKey) {
     throw new functions.https.HttpsError(
       'failed-precondition',
-      'IYZICO_API_KEY ortam değişkeni yapılandırılmamış.'
+      'IYZICO_API_KEY ortam değişkeni yapılandırılmamış.',
     );
   }
 
@@ -33,10 +67,10 @@ const getIyzicoClient = () => {
   });
 };
 
-const verifyWebhookSignature = (
+export const verifyWebhookSignature = (
   rawBody: string,
   signature: string | undefined,
-  secretKey: string
+  secretKey: string,
 ): boolean => {
   if (!signature || !secretKey) return false;
   const expected = crypto
@@ -50,14 +84,149 @@ const verifyWebhookSignature = (
 };
 
 // Ödeme planları (fiyat her zaman sunucu tarafından belirlenir)
-const PLANS: Record<string, { price: string; name: string }> = {
+export const PLANS: Record<string, { price: string; name: string }> = {
   monthly: { price: '50.00', name: 'Aylık Supporter' },
   yearly: { price: '300.00', name: 'Yıllık Supporter' },
   onetime: { price: '100.00', name: 'Tek Seferlik Bağış' },
 };
 
+export interface MarketCatalogItem {
+  id: string;
+  name: string;
+  price: number;
+  isFree: boolean;
+  itemType: string;
+}
+
+// Sunucu tarafı güvenilir market kataloğu (statik uygulama ürünleri için fiyat doğrulaması)
+export const MARKET_CATALOG: Record<string, MarketCatalogItem> = {
+  bg_001: { id: 'bg_001', name: 'Mor Dalga', price: 10, isFree: false, itemType: 'profileBackground' },
+  bg_002: { id: 'bg_002', name: 'Koyu Izgara', price: 10, isFree: false, itemType: 'profileBackground' },
+  bg_003: { id: 'bg_003', name: 'Gece Gökyüzü', price: 10, isFree: false, itemType: 'profileBackground' },
+  bg_004: { id: 'bg_004', name: 'Mavi Gradient', price: 10, isFree: false, itemType: 'profileBackground' },
+  bg_005: { id: 'bg_005', name: 'Karanlık Nokta', price: 10, isFree: false, itemType: 'profileBackground' },
+  bg_006: { id: 'bg_006', name: 'Neon Şehir', price: 25, isFree: false, itemType: 'profileBackground' },
+  bg_007: { id: 'bg_007', name: 'Uzay Gemisi', price: 25, isFree: false, itemType: 'profileBackground' },
+  bg_008: { id: 'bg_008', name: 'Kristal Mağara', price: 25, isFree: false, itemType: 'profileBackground' },
+  bg_009: { id: 'bg_009', name: 'Dijital Matrix', price: 25, isFree: false, itemType: 'profileBackground' },
+  bg_010: { id: 'bg_010', name: 'Altın Dalga', price: 25, isFree: false, itemType: 'profileBackground' },
+  bg_011: { id: 'bg_011', name: 'Galaksi Spirali', price: 50, isFree: false, itemType: 'profileBackground' },
+  bg_012: { id: 'bg_012', name: 'Ateş ve Buz', price: 50, isFree: false, itemType: 'profileBackground' },
+  bg_013: { id: 'bg_013', name: 'Holografik', price: 50, isFree: false, itemType: 'profileBackground' },
+  bg_014: { id: 'bg_014', name: 'Sihirli Orman', price: 50, isFree: false, itemType: 'profileBackground' },
+  bg_015: { id: 'bg_015', name: 'Elektrik Fırtınası', price: 50, isFree: false, itemType: 'profileBackground' },
+  bg_016: { id: 'bg_016', name: 'Ejderha Sarayı', price: 100, isFree: false, itemType: 'profileBackground' },
+  bg_017: { id: 'bg_017', name: 'Kara Delik', price: 100, isFree: false, itemType: 'profileBackground' },
+  bg_018: { id: 'bg_018', name: 'Zafer Tahtı', price: 100, isFree: false, itemType: 'profileBackground' },
+  bg_019: { id: 'bg_019', name: 'Kuantum Alanı', price: 100, isFree: false, itemType: 'profileBackground' },
+  bg_020: { id: 'bg_020', name: 'Tanrısal Işık', price: 100, isFree: false, itemType: 'profileBackground' },
+  effect_001: { id: 'effect_001', name: 'Parıltı', price: 10, isFree: false, itemType: 'profileEffect' },
+  effect_002: { id: 'effect_002', name: 'Yıldızlar', price: 10, isFree: false, itemType: 'profileEffect' },
+  effect_003: { id: 'effect_003', name: 'Ateş Halkası', price: 25, isFree: false, itemType: 'profileEffect' },
+  effect_004: { id: 'effect_004', name: 'Kar Taneleri', price: 25, isFree: false, itemType: 'profileEffect' },
+  effect_005: { id: 'effect_005', name: 'Kalp Yağmuru', price: 25, isFree: false, itemType: 'profileEffect' },
+  effect_006: { id: 'effect_006', name: 'Neon Halo', price: 50, isFree: false, itemType: 'profileEffect' },
+  effect_007: { id: 'effect_007', name: 'Elektrik Şarjı', price: 50, isFree: false, itemType: 'profileEffect' },
+  effect_008: { id: 'effect_008', name: 'Konfeti Patlaması', price: 50, isFree: false, itemType: 'profileEffect' },
+  effect_009: { id: 'effect_009', name: 'Aurora', price: 100, isFree: false, itemType: 'profileEffect' },
+  effect_010: { id: 'effect_010', name: 'Ejderha Alevi', price: 100, isFree: false, itemType: 'profileEffect' },
+};
+
+const getCallbackUrl = (): string => {
+  const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'ghost-chat-ae9f9';
+  return `https://us-central1-${projectId}.cloudfunctions.net/iyzicoWebhook`;
+};
+
+const buildCheckoutRequest = (params: {
+  conversationId: string;
+  price: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  clientIp: string;
+  basketItemId: string;
+  basketItemName: string;
+  category2: string;
+}): Record<string, unknown> => {
+  const nameParts = String(params.userName).trim().split(/\s+/);
+  return {
+    locale: Iyzipay.LOCALE.TR,
+    conversationId: params.conversationId,
+    price: params.price,
+    paidPrice: params.price,
+    currency: Iyzipay.CURRENCY.TRY,
+    basketId: `basket_${params.userId}_${Date.now()}`,
+    paymentGroup: Iyzipay.PAYMENT_GROUP.PRODUCT,
+    callbackUrl: getCallbackUrl(),
+    enabledInstallments: [1],
+    buyer: {
+      id: params.userId,
+      name: nameParts[0] || 'Ghost',
+      surname: nameParts.slice(1).join(' ') || 'User',
+      gsmNumber: '+905555555555',
+      email: params.userEmail,
+      identityNumber: '11111111111',
+      registrationAddress: 'Ghost Chat User',
+      ip: params.clientIp || '127.0.0.1',
+      city: 'Istanbul',
+      country: 'Turkey',
+      zipCode: '34000',
+    },
+    shippingAddress: {
+      contactName: params.userName,
+      city: 'Istanbul',
+      country: 'Turkey',
+      address: 'Ghost Chat Digital Product',
+      zipCode: '34000',
+    },
+    billingAddress: {
+      contactName: params.userName,
+      city: 'Istanbul',
+      country: 'Turkey',
+      address: 'Ghost Chat Digital Product',
+      zipCode: '34000',
+    },
+    basketItems: [
+      {
+        id: params.basketItemId,
+        name: params.basketItemName,
+        category1: 'Digital',
+        category2: params.category2,
+        itemType: Iyzipay.BASKET_ITEM_TYPE.VIRTUAL,
+        price: params.price,
+      },
+    ],
+  };
+};
+
+export const resolveMarketItem = async (
+  db: FirebaseFirestore.Firestore,
+  itemId: string,
+): Promise<MarketCatalogItem | null> => {
+  const marketDoc = await db.collection('marketplace').doc(itemId).get();
+  if (marketDoc.exists) {
+    const docData = marketDoc.data() || {};
+    const rawPrice = Number(docData.price ?? 0);
+    const isFree = docData.isFree === true || rawPrice <= 0;
+    return {
+      id: itemId,
+      name: typeof docData.name === 'string' && docData.name.trim()
+        ? docData.name.trim()
+        : itemId,
+      price: Number.isFinite(rawPrice) ? rawPrice : 0,
+      isFree,
+      itemType: typeof docData.type === 'string'
+        ? docData.type
+        : typeof docData.itemType === 'string'
+          ? docData.itemType
+          : 'profileBackground',
+    };
+  }
+  return MARKET_CATALOG[itemId] || null;
+};
+
 /**
- * İyzico ödeme isteği oluştur
+ * İyzico supporter ödeme isteği oluştur
  */
 export const createIyzicoPayment = functions.https.onCall(async (data, context) => {
   try {
@@ -65,7 +234,7 @@ export const createIyzicoPayment = functions.https.onCall(async (data, context) 
       throw new functions.https.HttpsError('unauthenticated', 'Kullanıcı giriş yapmamış.');
     }
 
-    const { planId, userId, userEmail, userName } = data;
+    const { planId, userId, userEmail, userName } = data || {};
     if (!planId || !userId || !userEmail || !userName) {
       throw new functions.https.HttpsError('invalid-argument', 'Eksik parametreler.');
     }
@@ -74,11 +243,11 @@ export const createIyzicoPayment = functions.https.onCall(async (data, context) 
     if (context.auth.uid !== userId) {
       throw new functions.https.HttpsError(
         'permission-denied',
-        'Yalnızca kendi hesabınız için ödeme oluşturabilirsiniz.'
+        'Yalnızca kendi hesabınız için ödeme oluşturabilirsiniz.',
       );
     }
 
-    if (!PLANS[planId]) {
+    if (typeof planId !== 'string' || !PLANS[planId]) {
       throw new functions.https.HttpsError('invalid-argument', 'Geçersiz plan ID.');
     }
 
@@ -86,54 +255,17 @@ export const createIyzicoPayment = functions.https.onCall(async (data, context) 
     const conversationId = `ghost_${userId}_${Date.now()}`;
     const iyzico = getIyzicoClient();
 
-    const request: Record<string, unknown> = {
-      locale: Iyzipay.LOCALE.TR,
+    const request = buildCheckoutRequest({
       conversationId,
       price: plan.price,
-      paidPrice: plan.price,
-      currency: Iyzipay.CURRENCY.TRY,
-      basketId: `basket_${userId}_${Date.now()}`,
-      paymentGroup: Iyzipay.PAYMENT_GROUP.PRODUCT,
-      callbackUrl: `https://us-central1-${process.env.GCLOUD_PROJECT}.cloudfunctions.net/iyzicoWebhook`,
-      enabledInstallments: [1],
-      buyer: {
-        id: userId,
-        name: String(userName).split(' ')[0] || 'Ghost',
-        surname: String(userName).split(' ')[1] || 'User',
-        gsmNumber: '+905555555555',
-        email: userEmail,
-        identityNumber: '11111111111',
-        registrationAddress: 'Ghost Chat User',
-        ip: context.rawRequest?.ip || '127.0.0.1',
-        city: 'Istanbul',
-        country: 'Turkey',
-        zipCode: '34000',
-      },
-      shippingAddress: {
-        contactName: userName,
-        city: 'Istanbul',
-        country: 'Turkey',
-        address: 'Ghost Chat Digital Product',
-        zipCode: '34000',
-      },
-      billingAddress: {
-        contactName: userName,
-        city: 'Istanbul',
-        country: 'Turkey',
-        address: 'Ghost Chat Digital Product',
-        zipCode: '34000',
-      },
-      basketItems: [
-        {
-          id: planId,
-          name: plan.name,
-          category1: 'Digital',
-          category2: 'Supporter Badge',
-          itemType: Iyzipay.BASKET_ITEM_TYPE.VIRTUAL,
-          price: plan.price,
-        },
-      ],
-    };
+      userId,
+      userName,
+      userEmail,
+      clientIp: context.rawRequest?.ip || '127.0.0.1',
+      basketItemId: planId,
+      basketItemName: plan.name,
+      category2: 'Supporter Badge',
+    });
 
     const result: any = await new Promise((resolve, reject) => {
       iyzico.checkoutFormInitialize.create(request, (err: any, res: any) => {
@@ -170,6 +302,261 @@ export const createIyzicoPayment = functions.https.onCall(async (data, context) 
   }
 });
 
+export interface CreateMarketPaymentDeps {
+  db: FirebaseFirestore.Firestore;
+  createCheckoutForm: (request: Record<string, unknown>) => Promise<any>;
+  serverTimestamp: () => unknown;
+}
+
+export const handleCreateMarketPayment = async (
+  data: Record<string, unknown> | undefined,
+  auth: AuthContextLike | null | undefined,
+  clientIp: string,
+  deps: CreateMarketPaymentDeps,
+): Promise<{ success: true; checkoutFormUrl: string; token: string }> => {
+  if (!auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Kullanıcı giriş yapmamış.');
+  }
+
+  const itemId = typeof data?.itemId === 'string' ? data.itemId.trim() : '';
+  const userId = typeof data?.userId === 'string' ? data.userId.trim() : '';
+  const userEmail = typeof data?.userEmail === 'string' ? data.userEmail.trim() : '';
+  const userName = typeof data?.userName === 'string' ? data.userName.trim() : '';
+
+  if (!itemId || !userId || !userEmail || !userName) {
+    throw new functions.https.HttpsError('invalid-argument', 'Eksik parametreler.');
+  }
+
+  if (auth.uid !== userId) {
+    throw new functions.https.HttpsError(
+      'permission-denied',
+      'Yalnızca kendi hesabınız için ödeme oluşturabilirsiniz.',
+    );
+  }
+
+  const item = await resolveMarketItem(deps.db, itemId);
+  if (!item) {
+    throw new functions.https.HttpsError('not-found', 'Market ürünü bulunamadı.');
+  }
+  if (item.isFree || item.price <= 0) {
+    throw new functions.https.HttpsError(
+      'invalid-argument',
+      'Ücretsiz ürünler için ödeme oluşturulmaz.',
+    );
+  }
+
+  const formattedPrice = item.price.toFixed(2);
+  const conversationId = `ghost_mkt_${userId}_${Date.now()}`;
+  const request = buildCheckoutRequest({
+    conversationId,
+    price: formattedPrice,
+    userId,
+    userName,
+    userEmail,
+    clientIp,
+    basketItemId: item.id,
+    basketItemName: item.name,
+    category2: 'Market Item',
+  });
+
+  const result = await deps.createCheckoutForm(request);
+  if (result?.status === 'success' && result?.token && result?.paymentPageUrl) {
+    await deps.db.collection('payments').doc(String(result.token)).set({
+      type: 'market',
+      itemId: item.id,
+      itemName: item.name,
+      itemType: item.itemType,
+      userId,
+      price: formattedPrice,
+      conversationId,
+      token: String(result.token),
+      status: 'pending',
+      createdAt: deps.serverTimestamp(),
+    });
+
+    return {
+      success: true,
+      checkoutFormUrl: String(result.paymentPageUrl),
+      token: String(result.token),
+    };
+  }
+
+  throw new functions.https.HttpsError(
+    'internal',
+    result?.errorMessage || 'İyzico market ödeme hatası',
+  );
+};
+
+/**
+ * İyzico market ürünü ödeme isteği oluştur (fiyat yalnızca sunucuda çözülür)
+ */
+export const createMarketPayment = functions.https.onCall(async (data, context) => {
+  try {
+    const iyzico = getIyzicoClient();
+    return await handleCreateMarketPayment(
+      data as Record<string, unknown> | undefined,
+      context.auth as AuthContextLike | undefined,
+      context.rawRequest?.ip || '127.0.0.1',
+      {
+        db: admin.firestore(),
+        createCheckoutForm: (request) =>
+          new Promise((resolve, reject) => {
+            iyzico.checkoutFormInitialize.create(request, (err: any, res: any) => {
+              if (err) reject(err);
+              else resolve(res);
+            });
+          }),
+        serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+      },
+    );
+  } catch (error: any) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    functions.logger.error('❌ createMarketPayment hatası:', error);
+    throw new functions.https.HttpsError('internal', error.message || 'Market ödemesi oluşturulamadı');
+  }
+});
+
+export interface WebhookDeps {
+  db: FirebaseFirestore.Firestore;
+  secretKey: string;
+  retrieveCheckoutForm: (token: string) => Promise<any>;
+  serverTimestamp: () => unknown;
+  arrayUnion: (val: string) => unknown;
+}
+
+export interface WebhookHttpResult {
+  status: number;
+  body: string;
+}
+
+export const handleIyzicoWebhook = async (
+  params: {
+    rawBody: string;
+    signature: string | undefined;
+    body: Record<string, unknown> | undefined;
+  },
+  deps: WebhookDeps,
+): Promise<WebhookHttpResult> => {
+  if (!verifyWebhookSignature(params.rawBody, params.signature, deps.secretKey)) {
+    return { status: 403, body: 'Invalid signature' };
+  }
+
+  const token = params.body?.token;
+  if (
+    !token ||
+    typeof token !== 'string' ||
+    token.length > 200 ||
+    /\s|\.\.|\//.test(token)
+  ) {
+    return { status: 400, body: 'Token eksik' };
+  }
+
+  const paymentRef = deps.db.collection('payments').doc(token);
+  const paymentDoc = await paymentRef.get();
+
+  if (!paymentDoc.exists || !paymentDoc.data()) {
+    return { status: 404, body: 'Payment not found' };
+  }
+
+  const result = await deps.retrieveCheckoutForm(token);
+
+  if (result?.status === 'success' && result?.paymentStatus === 'SUCCESS') {
+    const outcome = await deps.db.runTransaction(async (tx) => {
+      const txDoc = await tx.get(paymentRef);
+      const txData = txDoc.data();
+      if (!txDoc.exists || !txData) {
+        return 'not_found';
+      }
+      if (txData.status === 'success') {
+        return 'already_processed';
+      }
+
+      const expectedPrice = Number(txData.price);
+      const paidPrice = Number(result.paidPrice);
+      if (
+        result.currency !== 'TRY' ||
+        (Number.isFinite(expectedPrice) &&
+          (!Number.isFinite(paidPrice) || paidPrice < expectedPrice))
+      ) {
+        return 'mismatch';
+      }
+
+      const userId = String(txData.userId || '');
+      if (!userId) {
+        throw new Error('Payment document missing userId');
+      }
+
+      if (txData.type === 'market') {
+        const itemId = String(txData.itemId || '');
+        if (!itemId) {
+          throw new Error('Market payment document missing itemId');
+        }
+        const invRef = deps.db
+          .collection('users')
+          .doc(userId)
+          .collection('inventory')
+          .doc(itemId);
+        const invSnap = await tx.get(invRef);
+        if (!invSnap.exists) {
+          tx.set(invRef, {
+            itemId,
+            userId,
+            purchasedAt: new Date().toISOString(),
+            equipped: false,
+            isFree: false,
+            ...(typeof txData.itemType === 'string' ? { itemType: txData.itemType } : {}),
+            paymentToken: token,
+          });
+        }
+      } else {
+        const userRef = deps.db.collection('users').doc(userId);
+        const userSnap = await tx.get(userRef);
+        if (userSnap.exists) {
+          const userData = userSnap.data() || {};
+          const existingBadge =
+            typeof userData.badge === 'string' ? userData.badge.trim() : '';
+          const nextBadge = existingBadge ? existingBadge : 'SUPPORTER';
+          tx.update(userRef, {
+            badge: nextBadge,
+            badges: deps.arrayUnion('SUPPORTER'),
+            supporterSince: deps.serverTimestamp(),
+            supporterPlan: txData.planId || null,
+          });
+        }
+      }
+
+      tx.update(paymentRef, {
+        status: 'success',
+        paymentId: result.paymentId || null,
+        completedAt: deps.serverTimestamp(),
+      });
+      return 'processed';
+    });
+
+    if (outcome === 'not_found') {
+      return { status: 404, body: 'Payment not found' };
+    }
+    if (outcome === 'mismatch') {
+      return { status: 400, body: 'Payment amount or currency mismatch' };
+    }
+    return { status: 200, body: 'OK' };
+  }
+
+  await deps.db.runTransaction(async (tx) => {
+    const txDoc = await tx.get(paymentRef);
+    const txData = txDoc.data();
+    if (!txDoc.exists || !txData) return;
+    if (txData.status === 'success') return;
+    tx.update(paymentRef, {
+      status: 'failed',
+      errorMessage: result?.errorMessage || 'Payment failed',
+      failedAt: deps.serverTimestamp(),
+    });
+  });
+
+  return { status: 200, body: 'FAILED' };
+};
+
 /**
  * İyzico webhook - HMAC-SHA256 imza doğrulamalı
  */
@@ -179,79 +566,38 @@ export const iyzicoWebhook = functions.https.onRequest(async (req, res) => {
     const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body);
     const secretKey = process.env.IYZICO_SECRET_KEY || '';
 
-    if (!verifyWebhookSignature(rawBody, signature, secretKey)) {
+    const outcome = await handleIyzicoWebhook(
+      {
+        rawBody,
+        signature,
+        body: req.body as Record<string, unknown> | undefined,
+      },
+      {
+        db: admin.firestore(),
+        secretKey,
+        retrieveCheckoutForm: (token) => {
+          const iyzico = getIyzicoClient();
+          return new Promise((resolve, reject) => {
+            iyzico.checkoutForm.retrieve({ token }, (err: any, resData: any) => {
+              if (err) reject(err);
+              else resolve(resData);
+            });
+          });
+        },
+        serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+        arrayUnion: (val: string) => admin.firestore.FieldValue.arrayUnion(val),
+      },
+    );
+
+    if (outcome.status === 403) {
       functions.logger.warn('🔒 İyzico webhook geçersiz imza');
-      res.status(403).send('Invalid signature');
-      return;
     }
-
-    const { token } = req.body;
-    if (!token || typeof token !== 'string') {
-      res.status(400).send('Token eksik');
-      return;
-    }
-
-    const iyzico = getIyzicoClient();
-    const result: any = await new Promise((resolve, reject) => {
-      iyzico.checkoutForm.retrieve({ token }, (err: any, resData: any) => {
-        if (err) reject(err);
-        else resolve(resData);
-      });
-    });
-
-    if (result.status === 'success' && result.paymentStatus === 'SUCCESS') {
-      const paymentRef = admin.firestore().collection('payments').doc(token);
-      const paymentDoc = await paymentRef.get();
-      const paymentData = paymentDoc.data();
-
-      if (!paymentData) {
-        res.status(404).send('Payment not found');
-        return;
-      }
-
-      if (paymentData.status !== 'success') {
-        await grantSupporterBadge(paymentData.userId, paymentData.planId);
-        await paymentRef.update({
-          status: 'success',
-          paymentId: result.paymentId,
-          completedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-      }
-
-      res.status(200).send('OK');
-      return;
-    }
-
-    await admin.firestore().collection('payments').doc(token).update({
-      status: 'failed',
-      errorMessage: result.errorMessage,
-      failedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    res.status(200).send('FAILED');
+    res.status(outcome.status).send(outcome.body);
   } catch (error: any) {
     functions.logger.error('❌ Webhook hatası:', error);
     res.status(500).send('Internal error');
   }
 });
-
-async function grantSupporterBadge(userId: string, planId: string): Promise<void> {
-  const userRef = admin.firestore().collection('users').doc(userId);
-  const userDoc = await userRef.get();
-  if (!userDoc.exists) return;
-
-  const userData = userDoc.data() || {};
-  const currentBadges: unknown[] = Array.isArray(userData.badge)
-    ? userData.badge
-    : [];
-
-  if (!currentBadges.includes('SUPPORTER')) {
-    await userRef.update({
-      badge: admin.firestore.FieldValue.arrayUnion('SUPPORTER'),
-      supporterSince: admin.firestore.FieldValue.serverTimestamp(),
-      supporterPlan: planId,
-    });
-  }
-}
 
 /**
  * Supporter durumunu kontrol et (yalnızca kendi hesabı veya admin)
@@ -262,21 +608,22 @@ export const checkSupporterStatus = functions.https.onCall(async (data, context)
   }
 
   const targetUid = data?.userId || context.auth.uid;
-  const isAdmin =
-    context.auth.token.admin === true || context.auth.token.role === 'admin';
-  if (targetUid !== context.auth.uid && !isAdmin) {
+  const callerAdmin = isCallerAdmin(context.auth as AuthContextLike);
+  if (targetUid !== context.auth.uid && !callerAdmin) {
     throw new functions.https.HttpsError(
       'permission-denied',
-      'Başka kullanıcının supporter durumunu sorgulayamazsınız.'
+      'Başka kullanıcının supporter durumunu sorgulayamazsınız.',
     );
   }
 
   const userDoc = await admin.firestore().collection('users').doc(targetUid).get();
   const userData = userDoc.data() || {};
   const badgeVal = userData.badge;
-  const isSupporter = Array.isArray(badgeVal)
-    ? badgeVal.includes('SUPPORTER')
-    : String(badgeVal || '').includes('SUPPORTER');
+  const badgesArr = Array.isArray(userData.badges) ? userData.badges : [];
+  const isSupporter = badgesArr.includes('SUPPORTER') ||
+    (Array.isArray(badgeVal)
+      ? badgeVal.includes('SUPPORTER')
+      : String(badgeVal || '').includes('SUPPORTER'));
 
   return {
     isSupporter,
@@ -292,12 +639,10 @@ export const setAdminRole = functions.https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError('unauthenticated', 'Giriş yapılmamış.');
   }
-  const callerIsAdmin =
-    context.auth.token.admin === true || context.auth.token.role === 'admin';
-  if (!callerIsAdmin) {
+  if (!isCallerAdmin(context.auth as AuthContextLike)) {
     throw new functions.https.HttpsError(
       'permission-denied',
-      'Bu işlem için admin yetkisi gerekir.'
+      'Bu işlem için admin yetkisi gerekir.',
     );
   }
 
@@ -374,47 +719,87 @@ export const dispatchPushQueue = functions.firestore
     }
   });
 
-/**
- * Kanal webhook'u. Anahtar yalnızca hash olarak durur.
- * Gövde: { token, text }
- */
-export const ghostWebhook = functions.https.onRequest(async (req, res) => {
-  if (req.method !== 'POST') {
-    res.status(405).send('POST');
-    return;
+export interface GhostWebhookDeps {
+  db: FirebaseFirestore.Firestore;
+  serverTimestamp: () => unknown;
+  generateId?: () => string;
+}
+
+export const handleGhostWebhook = async (
+  params: {
+    method: string;
+    body: Record<string, unknown> | undefined;
+  },
+  deps: GhostWebhookDeps,
+): Promise<{ status: number; body: string | Record<string, unknown> }> => {
+  if (params.method !== 'POST') {
+    return { status: 405, body: 'POST' };
   }
-  const token = String(req.body?.token || '');
-  const text = String(req.body?.text || '').trim();
+
+  const token = String(params.body?.token || '');
+  const text = String(params.body?.text || '').trim();
   if (token.length < 20 || token.length > 200 || text.length < 1 || text.length > 2000) {
-    res.status(400).send('bad');
-    return;
+    return { status: 400, body: 'bad' };
   }
+
   const tokenHash = crypto.createHash('sha256').update(token, 'utf8').digest('hex');
-  const snap = await admin
-    .firestore()
+  const snap = await deps.db
     .collection('channel_webhooks')
     .where('tokenHash', '==', tokenHash)
     .limit(1)
     .get();
   if (snap.empty) {
-    res.status(404).send('no');
-    return;
+    return { status: 404, body: 'no' };
   }
+
   const hook = snap.docs[0].data();
   const channelId = String(hook.channelId || '');
   const name = String(hook.name || 'Webhook').slice(0, 80);
   if (!channelId) {
-    res.status(404).send('no');
-    return;
+    return { status: 404, body: 'no' };
   }
-  const id = `cmsg_hook_${Date.now()}`;
-  await admin.firestore().collection('channel_messages').doc(id).set({
+
+  const channelDoc = await deps.db.collection('channels').doc(channelId).get();
+  if (!channelDoc.exists) {
+    return { status: 404, body: 'channel not found' };
+  }
+
+  const id = `cmsg_hook_${(deps.generateId || crypto.randomUUID)()}`;
+  await deps.db.collection('channel_messages').doc(id).set({
     id,
     channelId,
     text,
     senderUid: 'webhook',
     senderUsername: name,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: deps.serverTimestamp(),
   });
-  res.status(200).json({ ok: true });
+
+  return { status: 200, body: { ok: true, id } };
+};
+
+/**
+ * Kanal webhook'u. Anahtar yalnızca hash olarak durur.
+ * Gövde: { token, text }
+ */
+export const ghostWebhook = functions.https.onRequest(async (req, res) => {
+  try {
+    const outcome = await handleGhostWebhook(
+      {
+        method: req.method,
+        body: req.body as Record<string, unknown> | undefined,
+      },
+      {
+        db: admin.firestore(),
+        serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
+      },
+    );
+    if (typeof outcome.body === 'string') {
+      res.status(outcome.status).send(outcome.body);
+    } else {
+      res.status(outcome.status).json(outcome.body);
+    }
+  } catch (error: any) {
+    functions.logger.error('❌ ghostWebhook hatası:', error);
+    res.status(500).send('Internal error');
+  }
 });

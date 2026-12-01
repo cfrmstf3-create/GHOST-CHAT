@@ -27,6 +27,26 @@ class WebRTCE2EEService {
   /// Arama için E2EE aktif mi?
   final Map<String, bool> _callE2EEActive = {};
 
+  /// Yinelenen FrameCryptor kurulumlarını önler (`callId -> participantIds`)
+  final Map<String, Set<String>> _attachedParticipants = {};
+
+  @visibleForTesting
+  FrameCryptorFactory? cryptorFactoryForTest;
+
+  @visibleForTesting
+  Future<List<int>> Function(String callId, String peerUid)?
+      deriveCallKeyForTest;
+
+  @visibleForTesting
+  int attachedCryptorCountForTest(String callId) =>
+      _frameCryptors[callId]?.length ?? 0;
+
+  @visibleForTesting
+  void resetTestOverrides() {
+    cryptorFactoryForTest = null;
+    deriveCallKeyForTest = null;
+  }
+
   /// Platform FrameCryptor'ı destekliyor mu?
   static bool get isSupported {
     // FrameCryptor API çoğu platformda destekleniyor
@@ -39,13 +59,18 @@ class WebRTCE2EEService {
 
   /// Arama için E2EE anahtarını türet ve KeyProvider oluştur
   Future<bool> initCall(String callId, String peerUid) async {
+    if (_keyProviders.containsKey(callId) ||
+        _frameCryptors.containsKey(callId)) {
+      await cleanupCall(callId);
+    }
+
     if (!isSupported) {
       debugPrint('⚠️ WebRTC E2EE: Bu platform FrameCryptor desteklemiyor (${_platformName()})');
       _callE2EEActive[callId] = false;
       return false;
     }
 
-    if (!E2EEService.instance.isReady) {
+    if (!E2EEService.instance.isReady && deriveCallKeyForTest == null) {
       debugPrint('⚠️ WebRTC E2EE: E2EEService hazır değil, mesaj şifrelemesi başlatılmalı');
       _callE2EEActive[callId] = false;
       return false;
@@ -64,11 +89,13 @@ class WebRTCE2EEService {
         failureTolerance: -1,
       );
 
-      final keyProvider = await frameCryptorFactory.createDefaultKeyProvider(keyProviderOptions);
+      final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+      final keyProvider = await factory.createDefaultKeyProvider(keyProviderOptions);
       await keyProvider.setSharedKey(key: aesKeyBytes);
       
       _keyProviders[callId] = keyProvider;
       _frameCryptors[callId] = [];
+      _attachedParticipants[callId] = {};
       _callE2EEActive[callId] = true;
       
       debugPrint('🔐 WebRTC E2EE initialized for call $callId');
@@ -83,6 +110,8 @@ class WebRTCE2EEService {
   /// Call ID ve peer UID kullanarak gerçek X25519 ECDH + HKDF-SHA256 ile
   /// 32-byte AES-256 çağrı anahtarı türetir.
   Future<List<int>> _deriveCallKey(String callId, String peerUid) {
+    final override = deriveCallKeyForTest;
+    if (override != null) return override(callId, peerUid);
     return E2EEService.instance.deriveCallKey(
       callId: callId,
       peerUid: peerUid,
@@ -101,12 +130,17 @@ class WebRTCE2EEService {
 
     try {
       final participantId = '${trackKind}_sender_$callId';
-      final frameCryptor = await frameCryptorFactory.createFrameCryptorForRtpSender(
+      final attached = _attachedParticipants.putIfAbsent(callId, () => {});
+      if (!attached.add(participantId)) return;
+
+      final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+      final frameCryptor = await factory.createFrameCryptorForRtpSender(
         participantId: participantId,
         sender: sender,
         algorithm: Algorithm.kAesGcm,
         keyProvider: keyProvider,
       );
+      _frameCryptors.putIfAbsent(callId, () => []).add(frameCryptor);
 
       frameCryptor.onFrameCryptorStateChanged = (participantId, state) {
         debugPrint('WebRTC E2EE: Sender $participantId state: $state');
@@ -114,12 +148,11 @@ class WebRTCE2EEService {
 
       await frameCryptor.setKeyIndex(0);
       await frameCryptor.setEnabled(true);
-      
-      _frameCryptors[callId]!.add(frameCryptor);
+
       debugPrint('🔐 WebRTC E2EE: Sender cryptor enabled ($trackKind, callId: $callId)');
     } catch (e) {
       debugPrint('⚠️ WebRTC E2EE: Sender cryptor setup failed: $e');
-      _callE2EEActive[callId] = false;
+      await cleanupCall(callId);
     }
   }
 
@@ -135,12 +168,17 @@ class WebRTCE2EEService {
 
     try {
       final participantId = '${trackKind}_receiver_$callId';
-      final frameCryptor = await frameCryptorFactory.createFrameCryptorForRtpReceiver(
+      final attached = _attachedParticipants.putIfAbsent(callId, () => {});
+      if (!attached.add(participantId)) return;
+
+      final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+      final frameCryptor = await factory.createFrameCryptorForRtpReceiver(
         participantId: participantId,
         receiver: receiver,
         algorithm: Algorithm.kAesGcm,
         keyProvider: keyProvider,
       );
+      _frameCryptors.putIfAbsent(callId, () => []).add(frameCryptor);
 
       frameCryptor.onFrameCryptorStateChanged = (participantId, state) {
         debugPrint('WebRTC E2EE: Receiver $participantId state: $state');
@@ -148,12 +186,11 @@ class WebRTCE2EEService {
 
       await frameCryptor.setKeyIndex(0);
       await frameCryptor.setEnabled(true);
-      
-      _frameCryptors[callId]!.add(frameCryptor);
+
       debugPrint('🔐 WebRTC E2EE: Receiver cryptor enabled ($trackKind, callId: $callId)');
     } catch (e) {
       debugPrint('⚠️ WebRTC E2EE: Receiver cryptor setup failed: $e');
-      _callE2EEActive[callId] = false;
+      await cleanupCall(callId);
     }
   }
 
@@ -167,6 +204,9 @@ class WebRTCE2EEService {
     final cryptors = _frameCryptors[callId];
     if (cryptors != null) {
       for (final cryptor in cryptors) {
+        try {
+          await cryptor.setEnabled(false);
+        } catch (_) {}
         try {
           await cryptor.dispose();
         } catch (e) {
@@ -185,6 +225,7 @@ class WebRTCE2EEService {
     }
     
     _frameCryptors.remove(callId);
+    _attachedParticipants.remove(callId);
     _keyProviders.remove(callId);
     _callE2EEActive.remove(callId);
     debugPrint('WebRTC E2EE: Cleanup for call $callId');

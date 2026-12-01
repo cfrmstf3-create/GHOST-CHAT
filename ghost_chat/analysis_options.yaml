@@ -8,6 +8,10 @@
 # The following line activates a set of recommended lints for Flutter apps,
 # packages, and plugins designed to encourage good coding practices.
 analyzer:
+  errors:
+    # Flutter 3.50 deprecates package:flutter/material.dart and legacy UI APIs (e.g. .withOpacity()).
+    # Keep all errors, warnings, and other lints strict while ignoring deprecated_member_use.
+    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**

@@ -1,11 +1,12 @@
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:device_info_plus/device_info_plus.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import '../models/session_model.dart';
+import '../security/pinned_http_client.dart';
+import '../security/secure_storage_service.dart';
 import 'token_service.dart';
 import 'firestore_rest.dart';
 
@@ -21,14 +22,17 @@ class SessionService {
   String? _currentSessionId;
 
   static const String _sessionIdKey = 'current_session_id';
-  final _storage = const FlutterSecureStorage(
-    aOptions: AndroidOptions(),
-  );
 
   String? get currentSessionId => _currentSessionId;
 
-  /// Creates a new session for the user
-  Future<String> createSession(String uid) async {
+  /// Creates a new session for the user.
+  ///
+  /// External IP lookup is disabled by default ([fetchExternalIp] = `false`)
+  /// so logins do not leak IP/timing to third-party endpoints or stall offline.
+  Future<String> createSession(
+    String uid, {
+    bool fetchExternalIp = false,
+  }) async {
     try {
       final sessionId = _generateSessionId();
       final deviceInfo = await _collectDeviceInfo();
@@ -41,7 +45,7 @@ class SessionService {
         deviceType: deviceInfo['deviceType'] ?? 'unknown',
         deviceName: deviceInfo['deviceName'] ?? 'Unknown Device',
         appVersion: deviceInfo['appVersion'] ?? '1.0.0',
-        ipAddress: await _getIpAddress(),
+        ipAddress: fetchExternalIp ? await _getIpAddress() : null,
         location: null, // Could be enhanced with geolocation API
         createdAt: DateTime.now(),
         lastActive: DateTime.now(),
@@ -54,7 +58,7 @@ class SessionService {
 
       _currentSessionId = sessionId;
       // Persist session ID and link it in TokenService
-      await _storage.write(key: _sessionIdKey, value: sessionId);
+      await SecureStorageService.instance.write(_sessionIdKey, sessionId);
       await TokenService.instance.saveSessionId(sessionId);
 
       return sessionId;
@@ -63,8 +67,8 @@ class SessionService {
       // Fallback session ID if Firestore unavailable
       final fallback = _generateSessionId();
       _currentSessionId = fallback;
-      await _storage
-          .write(key: _sessionIdKey, value: fallback)
+      await SecureStorageService.instance
+          .write(_sessionIdKey, fallback)
           .catchError((_) {});
       return fallback;
     }
@@ -74,7 +78,8 @@ class SessionService {
   Future<String?> getCurrentSessionId() async {
     if (_currentSessionId != null) return _currentSessionId;
     try {
-      _currentSessionId = await _storage.read(key: _sessionIdKey);
+      _currentSessionId =
+          await SecureStorageService.instance.read(_sessionIdKey);
       return _currentSessionId;
     } catch (e) {
       debugPrint('Error reading session ID from storage: $e');
@@ -126,7 +131,9 @@ class SessionService {
       if (sessionId == _currentSessionId) {
         await TokenService.instance.revokeToken(sessionId);
         _currentSessionId = null;
-        await _storage.delete(key: _sessionIdKey).catchError((_) {});
+        await SecureStorageService.instance
+            .delete(_sessionIdKey)
+            .catchError((_) {});
       }
 
       debugPrint('✅ Session $sessionId revoked for user $uid');
@@ -237,7 +244,7 @@ class SessionService {
     for (int i = 0; i < _ipServices.length; i++) {
       final serviceUrl = _ipServices[i];
       try {
-        final response = await http
+        final response = await SecureHttp.client
             .get(Uri.parse(serviceUrl))
             .timeout(const Duration(seconds: 3));
 
@@ -245,12 +252,9 @@ class SessionService {
           String? ip;
 
           if (serviceUrl.contains('ipify')) {
-            // parse {"ip":"x.x.x.x"}
-            final json = response.body;
-            final start = json.indexOf('"ip":"') + 6;
-            final end = json.indexOf('"', start);
-            if (start > 5 && end > start) {
-              ip = json.substring(start, end);
+            final parsed = jsonDecode(response.body);
+            if (parsed is Map && parsed['ip'] is String) {
+              ip = (parsed['ip'] as String).trim();
             }
           } else {
             // Plain text response
@@ -277,20 +281,17 @@ class SessionService {
 
   /// Validates IPv4 or IPv6 format
   bool _isValidIp(String ip) {
-    // IPv4 validation
-    final ipv4 = RegExp(r'^(\d{1,3}\.){3}\d{1,3}$');
-    if (ipv4.hasMatch(ip)) {
-      final parts = ip.split('.');
-      return parts.every(
-          (part) => int.tryParse(part) != null && int.parse(part) <= 255);
+    try {
+      Uri.parseIPv4Address(ip);
+      return true;
+    } on FormatException {
+      try {
+        Uri.parseIPv6Address(ip);
+        return true;
+      } on FormatException {
+        return false;
+      }
     }
-
-    // IPv6 validation (basic)
-    if (ip.contains(':')) {
-      return ip.split(':').length >= 3; // Simplified check
-    }
-
-    return false;
   }
 
   /// Generates a unique session ID
@@ -307,7 +308,7 @@ class SessionService {
   Future<void> clearCurrentSession() async {
     _currentSessionId = null;
     try {
-      await _storage.delete(key: _sessionIdKey);
+      await SecureStorageService.instance.delete(_sessionIdKey);
     } catch (e) {
       debugPrint('Error clearing session ID from storage: $e');
     }

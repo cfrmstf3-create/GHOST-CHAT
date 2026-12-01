@@ -6,6 +6,10 @@ void main() {
   group('MfaService', () {
     final mfa = MfaService.instance;
 
+    tearDown(() {
+      mfa.docWriterOverride = null;
+    });
+
     test('generates valid 32-character base32 TOTP secret', () {
       final secret = mfa.generateTotpSecret();
       expect(secret.length, 32);
@@ -32,7 +36,12 @@ void main() {
 
       expect(mfa.verifyTotpCode(secret, validCode), isTrue);
       expect(mfa.verifyTotpCode(secret, '00000'), isFalse);
+      expect(mfa.verifyTotpCode(secret, '0000000'), isFalse);
       expect(mfa.verifyTotpCode(secret, 'abcdef'), isFalse);
+      expect(mfa.verifyTotpCode(secret, '12345a'), isFalse);
+      expect(mfa.verifyTotpCode(secret, '123 45'), isFalse);
+      expect(mfa.verifyTotpCode(secret, '+12345'), isFalse);
+      expect(mfa.verifyTotpCode(secret, '١٢٣٤٥٦'), isFalse);
       expect(mfa.verifyTotpCode('', validCode), isFalse);
     });
 
@@ -48,6 +57,40 @@ void main() {
       final hashUpper = mfa.hashBackupCode('ABCD1234');
       expect(hashLower, equals(hashUpper));
       expect(hashLower.length, 64);
+    });
+
+    test('enableMfa and disableMfa omit protected fields totpSecret/backupCodes from public users doc', () async {
+      final writes = <({String collection, String docId, Map<String, dynamic> data, bool merge})>[];
+      mfa.docWriterOverride = (collection, docId, data, {bool merge = false}) async {
+        writes.add((
+          collection: collection,
+          docId: docId,
+          data: Map<String, dynamic>.from(data),
+          merge: merge,
+        ));
+        return true;
+      };
+
+      await mfa.enableMfa('user_42', 'JBSWY3DPEHPK3PXP', ['CODE1234']);
+      final publicEnable = writes.firstWhere((w) => w.collection == 'users');
+      expect(publicEnable.docId, 'user_42');
+      expect(publicEnable.data, {'mfaEnabled': true});
+      expect(publicEnable.data.containsKey('totpSecret'), isFalse);
+      expect(publicEnable.data.containsKey('backupCodes'), isFalse);
+
+      final privateEnable = writes.firstWhere((w) => w.collection == 'users/user_42/private');
+      expect(privateEnable.docId, 'mfa');
+      expect(privateEnable.data['mfaEnabled'], isTrue);
+      expect(privateEnable.data['totpSecret'], 'JBSWY3DPEHPK3PXP');
+      expect((privateEnable.data['backupCodes'] as List).length, 1);
+
+      writes.clear();
+      await mfa.disableMfa('user_42');
+      final publicDisable = writes.firstWhere((w) => w.collection == 'users');
+      expect(publicDisable.docId, 'user_42');
+      expect(publicDisable.data, {'mfaEnabled': false});
+      expect(publicDisable.data.containsKey('totpSecret'), isFalse);
+      expect(publicDisable.data.containsKey('backupCodes'), isFalse);
     });
   });
 }

@@ -58,6 +58,7 @@ class _CallScreenState extends State<CallScreen>
   CallState _state = CallState.ringing;
   String _endReason = '';
   bool _hangingUp = false;
+  bool _cleanedUp = false;
 
   Duration _duration = Duration.zero;
   Timer? _durationTimer;
@@ -140,13 +141,19 @@ class _CallScreenState extends State<CallScreen>
     _remoteRenderer.srcObject = null;
     _localRenderer.dispose();
     _remoteRenderer.dispose();
-    // H-2: _hangUp içinde zaten dispose çağrılmış olabilir, tekrar çağırmaktan kaçın
+    // H-2: _hangUp içinde zaten _rtc.dispose() çağrılmış olabilir, tekrar çağırmaktan kaçın
     if (!_hangingUp) {
       _rtc.dispose();
-      CallSignalingService.instance.cleanupCall(_callId);
-      FirestoreService.cleanupCallSignaling(_callId);
     }
+    _cleanupSignalingOnce();
     super.dispose();
+  }
+
+  void _cleanupSignalingOnce() {
+    if (_cleanedUp) return;
+    _cleanedUp = true;
+    CallSignalingService.instance.cleanupCall(_callId);
+    FirestoreService.cleanupCallSignaling(_callId);
   }
 
   void _cancelTimers() {
@@ -297,7 +304,12 @@ class _CallScreenState extends State<CallScreen>
     if (!await _prepareMedia()) return;
     try {
       await _rtc.createPeer(
-          callId: _callId, peerUid: widget.remoteUser.uid, isCaller: true);
+        callId: _callId,
+        peerUid: widget.remoteUser.uid,
+        isCaller: true,
+        enableFrameCryptor:
+            E2EEService.instance.isReady && WebRTCE2EEService.isSupported,
+      );
       await _rtc.makeOffer();
     } catch (e) {
       debugPrint('Offer oluşturulamadı: $e');
@@ -322,7 +334,12 @@ class _CallScreenState extends State<CallScreen>
 
     try {
       await _rtc.createPeer(
-          callId: _callId, peerUid: widget.remoteUser.uid, isCaller: false);
+        callId: _callId,
+        peerUid: widget.remoteUser.uid,
+        isCaller: false,
+        enableFrameCryptor:
+            E2EEService.instance.isReady && WebRTCE2EEService.isSupported,
+      );
     } catch (e) {
       debugPrint('Peer oluşturulamadı: $e');
       _hangUp(reason: 'Bağlantı başlatılamadı');

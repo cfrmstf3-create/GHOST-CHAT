@@ -375,6 +375,34 @@ class GhostChatMessage {
           'ghostOpenedAt': ghostOpenedAt!.toIso8601String(),
       };
 
+  /// Şifrelenmemiş `SharedPreferences` önbelleği için güvenli JSON:
+  /// düz metin DM gövdesi ve düz metin yanıt alıntısı diske yazılmaz.
+  Map<String, dynamic> toStorageJson() => {
+        'id': id,
+        'senderUid': senderUid,
+        'receiverUid': receiverUid,
+        'text': (text.isEmpty ||
+                text == GhostView.tombstone ||
+                E2EEService.isEncrypted(text))
+            ? text
+            : '',
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (audioDurationSec != null) 'audioDurationSec': audioDurationSec,
+        if (replyToId != null) 'replyToId': replyToId,
+        if (replyToText != null && E2EEService.isEncrypted(replyToText!))
+          'replyToText': replyToText,
+        if (replyToSender != null) 'replyToSender': replyToSender,
+        'isEdited': isEdited,
+        'reactions': reactions,
+        'timestamp': timestamp.toIso8601String(),
+        'isRead': isRead,
+        if (ghostLife.isNotEmpty) 'ghostLife': ghostLife,
+        if (ghostExpiresAt != null)
+          'ghostExpiresAt': ghostExpiresAt!.toIso8601String(),
+        if (ghostOpenedAt != null)
+          'ghostOpenedAt': ghostOpenedAt!.toIso8601String(),
+      };
+
   factory GhostChatMessage.fromJson(Map<String, dynamic> json) {
     final rawReactions = json['reactions'];
     final parsedReactions = rawReactions is Map
@@ -924,6 +952,32 @@ class AppDataService extends ChangeNotifier {
   Map<String, List<GhostChatMessage>> get chatMessages =>
       Map.unmodifiable(_chatMessages);
 
+  /// Direkt mesaj gönderme / düzenleme sırasında oluşan E2EE hataları.
+  final ValueNotifier<String?> lastDirectMessageError =
+      ValueNotifier<String?>(null);
+
+  /// Son `sendDirectMessage` çağrısının asenkron gönderim sonucu (`true` = başarılı).
+  Future<bool>? lastSendFuture;
+
+  void clearDirectMessageError() {
+    lastDirectMessageError.value = null;
+  }
+
+  void _emitDirectMessageError(String message) {
+    if (lastDirectMessageError.value == message) {
+      lastDirectMessageError.value = null;
+    }
+    lastDirectMessageError.value = message;
+  }
+
+  @visibleForTesting
+  void setCurrentUserForTesting(GhostUserModel? user) {
+    _currentUser = user;
+  }
+
+  @visibleForTesting
+  Future<void> saveToStorageForTesting() => _doSaveToStorage();
+
   int get totalUnreadDirectMessagesCount {
     int count = 0;
     _chatMessages.forEach((_, list) {
@@ -1392,7 +1446,7 @@ class AppDataService extends ChangeNotifier {
 
       final Map<String, dynamic> chatsMap = {};
       _chatMessages.forEach((key, val) {
-        chatsMap[key] = val.map((msg) => msg.toJson()).toList();
+        chatsMap[key] = val.map((msg) => msg.toStorageJson()).toList();
       });
       await prefs.setString('user_chats', jsonEncode(chatsMap));
 
@@ -2983,20 +3037,41 @@ class AppDataService extends ChangeNotifier {
     _chatMessages[receiverUid]!.add(msg);
 
     // Firestore'a E2EE ile şifrelenmiş olarak gönder + Push tetikle
-    () async {
+    lastSendFuture = () async {
       String wireText = sanitized;
-      if (sanitized.isNotEmpty && E2EEService.instance.isReady) {
+      if (E2EEService.instance.isReady) {
         try {
-          wireText = await E2EEService.instance.encryptFor(
-            receiverUid,
-            sanitized,
-            allowPlaintextIfPeerUnregistered: true,
-          );
-        } on E2EEException catch (e) {
+          if (sanitized.isNotEmpty) {
+            wireText = await E2EEService.instance.encryptFor(
+              receiverUid,
+              sanitized,
+              allowPlaintextIfPeerUnregistered: true,
+            );
+          } else if (E2EEService.instance.hasUnverifiedKeyChange(receiverUid)) {
+            throw E2EEException(
+                'Karşı tarafın ($receiverUid) güvenlik anahtarı değişti. Güvenlik numarasını doğrulayıp onaylayın.');
+          }
+        } catch (e) {
           debugPrint('🚨 E2EE gönderim engellendi: $e');
-          return;
+          final list = _chatMessages[receiverUid];
+          if (list != null) {
+            list.removeWhere((m) => m.id == msg.id);
+            if (list.isEmpty) {
+              _chatMessages.remove(receiverUid);
+            }
+          }
+          _emitDirectMessageError(
+              e is E2EEException ? e.message : 'E2EE şifreleme hatası: $e');
+          _saveToStorage();
+          notifyListeners();
+          return false;
         }
       }
+      final String? wireReplyToText = (replyToText != null &&
+              replyToText.isNotEmpty &&
+              (E2EEService.isEncrypted(wireText) || E2EEService.instance.isReady))
+          ? '🔒 Şifreli mesaj'
+          : replyToText;
       try {
         await FirestoreService.sendMessage(
           id: msg.id,
@@ -3006,7 +3081,7 @@ class AppDataService extends ChangeNotifier {
           audioDataUri: audioDataUri,
           audioDurationSec: audioDurationSec,
           replyToId: replyToId,
-          replyToText: replyToText,
+          replyToText: wireReplyToText,
           replyToSender: replyToSender,
           senderUid: currentUser.uid,
           senderUsername: currentUser.username,
@@ -3023,8 +3098,10 @@ class AppDataService extends ChangeNotifier {
                   ? '🎤 Sesli mesaj gönderdi'
                   : (hasImage ? '📷 Fotoğraf gönderdi' : '🔒 Yeni şifreli mesaj')),
         );
+        return true;
       } catch (e) {
         debugPrint('Mesaj gönderim hatası: $e');
+        return false;
       }
     }();
 
@@ -3058,11 +3135,27 @@ class AppDataService extends ChangeNotifier {
     if (otherUid != null) markMessagesAsRead(otherUid);
   }
 
-  /// Mesaj düzenleme (E2EE ile yeniden şifreler).
+  /// Mesaj düzenleme (E2EE ile yeniden şifreler; E2EE hatasında düz metne düşmez).
   Future<void> editDirectMessage(
       String otherUid, String messageId, String newText) async {
     final sanitized = InputSanitizer.sanitizeMessage(newText);
     if (sanitized.isEmpty) return;
+
+    String wireText = sanitized;
+    if (E2EEService.instance.isReady) {
+      try {
+        wireText = await E2EEService.instance.encryptFor(
+          otherUid,
+          sanitized,
+          allowPlaintextIfPeerUnregistered: true,
+        );
+      } catch (e) {
+        debugPrint('🚨 E2EE düzenleme engellendi: $e');
+        _emitDirectMessageError(
+            e is E2EEException ? e.message : 'E2EE şifreleme hatası: $e');
+        return;
+      }
+    }
 
     final list = _chatMessages[otherUid];
     if (list != null) {
@@ -3074,16 +3167,6 @@ class AppDataService extends ChangeNotifier {
       }
     }
 
-    String wireText = sanitized;
-    if (E2EEService.instance.isReady) {
-      try {
-        wireText = await E2EEService.instance.encryptFor(
-          otherUid,
-          sanitized,
-          allowPlaintextIfPeerUnregistered: true,
-        );
-      } catch (_) {}
-    }
     await FirestoreService.editMessage(messageId, wireText);
   }
 

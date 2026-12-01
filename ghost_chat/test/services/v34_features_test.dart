@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_chat/core/services/cloud_sync_helper.dart';
 import 'package:ghost_chat/core/services/livekit_bridge_service.dart';
 import 'package:ghost_chat/core/services/voice_fx_service.dart';
+import 'package:ghost_chat/core/services/voice_room_policy.dart';
 import 'package:ghost_chat/features/admin/presentation/pages/admin_panel_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -43,6 +44,14 @@ void main() {
       );
       LiveKitBridgeService.instance.disconnect();
       expect(LiveKitBridgeService.instance.state, LiveKitConnectionState.idle);
+    });
+
+    test('VoiceRoomPolicy supports 500 participants when LiveKit SFU is active', () {
+      expect(VoiceRoomPolicy.sfuMaxParticipants, 500);
+      expect(VoiceRoomPolicy.canJoin(498, sfuActive: true), isTrue);
+      expect(VoiceRoomPolicy.canJoin(499, sfuActive: true), isFalse);
+      expect(VoiceRoomPolicy.allowVideo(24, sfuActive: true), isTrue);
+      expect(VoiceRoomPolicy.allowVideo(25, sfuActive: true), isFalse);
     });
 
     test('VoiceFxService exposes pitch/preset DSP constraints', () {

@@ -19,6 +19,23 @@ class E2EEException implements Exception {
   String toString() => 'E2EEException: $message';
 }
 
+/// TOFU (Trust On First Use) anahtar değişikliği veya sabitlenmiş anahtarın
+/// kaybolması (olası downgrade saldırısı) durumunda fırlatılır.
+class E2EETofuException extends E2EEException {
+  final String peerUid;
+  const E2EETofuException(this.peerUid, super.message);
+  @override
+  String toString() => 'E2EETofuException($peerUid): $message';
+}
+
+/// Karşı tarafın E2EE açık anahtarı henüz sunucuda bulunmadığında fırlatılır.
+class E2EEKeyMissingException extends E2EEException {
+  final String peerUid;
+  const E2EEKeyMissingException(this.peerUid, super.message);
+  @override
+  String toString() => 'E2EEKeyMissingException($peerUid): $message';
+}
+
 /// Birebir DM'ler ve WebRTC aramaları için uçtan uca şifreleme (E2EE).
 ///
 /// Kriptografik yapı:
@@ -161,6 +178,17 @@ class E2EEService {
   bool hasUnverifiedKeyChange(String peerUid) =>
       _pendingKeyChanges.containsKey(peerUid);
 
+  @visibleForTesting
+  void expirePeerKeyCacheForTesting([String? peerUid]) {
+    if (peerUid == null) {
+      _peerKeys.clear();
+      _peerFetchedAt.clear();
+    } else {
+      _peerKeys.remove(peerUid);
+      _peerFetchedAt.remove(peerUid);
+    }
+  }
+
   Future<String?> _peerKey(String peerUid) async {
     final cached = _peerKeys[peerUid];
     final at = _peerFetchedAt[peerUid];
@@ -180,14 +208,17 @@ class E2EEService {
       // Daha önce sabitlenmiş bir anahtar varken uzak anahtar silindiyse
       // olası downgrade saldırısını engelle.
       if (pinned != null) {
-        throw E2EEException(
-            'Karşı tarafın ($peerUid) kayıtlı E2EE anahtarı sunucuda bulunamadı (olası downgrade saldırısı).');
+        throw E2EETofuException(
+          peerUid,
+          'Karşı tarafın ($peerUid) kayıtlı E2EE anahtarı sunucuda bulunamadı (olası downgrade saldırısı).',
+        );
       }
       return cached;
     }
 
     // TOFU (Trust On First Use): ilk görülen anahtarı kasaya sabitle.
     // Değişirse sessizce üzerine YAZMA; kullanıcı onayı bekle.
+    _decodeX25519PublicKey(remote);
     if (pinned == null) {
       await _writePinned(pinKey, remote);
       _peerKeys[peerUid] = remote;
@@ -199,13 +230,30 @@ class E2EEService {
       debugPrint(
           '⚠️ E2EE TOFU uyarısı: $peerUid güvenlik anahtarı değişti! Onay bekleniyor.');
       // Yeni anahtarı kullanmadan önce doğrulama/onay bekle.
-      throw E2EEException(
-          'Karşı tarafın ($peerUid) güvenlik anahtarı değişti. Güvenlik numarasını doğrulayıp onaylayın.');
+      throw E2EETofuException(
+        peerUid,
+        'Karşı tarafın ($peerUid) güvenlik anahtarı değişti. Güvenlik numarasını doğrulayıp onaylayın.',
+      );
     }
 
     _peerKeys[peerUid] = remote;
     _peerFetchedAt[peerUid] = DateTime.now();
     return remote;
+  }
+
+  List<int> _decodeX25519PublicKey(String pubB64) {
+    final List<int> bytes;
+    try {
+      bytes = base64Decode(pubB64.trim());
+    } catch (e) {
+      throw E2EEException('Geçersiz eş açık anahtarı (base64): $e');
+    }
+    if (bytes.length != 32) {
+      throw E2EEException(
+        'Geçersiz eş açık anahtarı uzunluğu (${bytes.length} bayt, 32 bekleniyordu).',
+      );
+    }
+    return bytes;
   }
 
   Future<SecretKey> _deriveKey(
@@ -215,13 +263,19 @@ class E2EEService {
     String? saltPrefix,
     String? infoLabel,
   }) async {
-    final shared = await _x25519.sharedSecretKey(
-      keyPair: _keyPair!,
-      remotePublicKey: SimplePublicKey(
-        base64Decode(otherPubB64),
-        type: KeyPairType.x25519,
-      ),
-    );
+    final pubBytes = _decodeX25519PublicKey(otherPubB64);
+    final SecretKey shared;
+    try {
+      shared = await _x25519.sharedSecretKey(
+        keyPair: _keyPair!,
+        remotePublicKey: SimplePublicKey(
+          pubBytes,
+          type: KeyPairType.x25519,
+        ),
+      );
+    } catch (e) {
+      throw E2EEException('X25519 anahtar anlaşması başarısız: $e');
+    }
     final ids = [uidA, uidB]..sort();
     final salt = '${saltPrefix ?? 'ghost-e2ee-salt'}|${ids[0]}|${ids[1]}';
     return _hkdf.deriveKey(
@@ -248,7 +302,10 @@ class E2EEService {
     }
     final peerPub = await _peerKey(peerUid);
     if (peerPub == null) {
-      throw E2EEException('Karşı tarafın ($peerUid) E2EE açık anahtarı yok.');
+      throw E2EEKeyMissingException(
+        peerUid,
+        'Karşı tarafın ($peerUid) E2EE açık anahtarı yok.',
+      );
     }
     final callKey = await _deriveKey(
       peerPub,
@@ -280,8 +337,10 @@ class E2EEService {
       if (allowPlaintextIfPeerUnregistered) {
         return plaintext;
       }
-      throw E2EEException(
-          'Karşı tarafın ($peerUid) E2EE anahtarı bulunamadı; şifresiz gönderim engellendi.');
+      throw E2EEKeyMissingException(
+        peerUid,
+        'Karşı tarafın ($peerUid) E2EE anahtarı bulunamadı; şifresiz gönderim engellendi.',
+      );
     }
 
     final key = await _deriveKey(peerPub, _uid!, peerUid);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,7 @@ class DeviceUnlockPage extends StatefulWidget {
 
 class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
   final _pin = TextEditingController();
+  Timer? _lockoutTimer;
   bool _needBio = false;
   bool _needKey = false;
   bool _bioOk = false;
@@ -44,6 +47,7 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
 
   @override
   void dispose() {
+    _lockoutTimer?.cancel();
     _pin.dispose();
     super.dispose();
   }
@@ -51,15 +55,47 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
   Future<void> _load() async {
     final hardware = await HardwareKeyService.instance.isEnabled();
     final biometric = await BiometricService.instance.isBiometricEnabled();
+    await HardwareKeyService.instance.syncLockoutState();
     if (!mounted) return;
     setState(() {
       _needKey = hardware;
       _needBio = biometric;
       _bioOk = !biometric;
     });
+    if (HardwareKeyService.instance.isLockedOut) {
+      _startLockoutTimer();
+    }
     if (biometric) {
       await _runBiometric();
     }
+  }
+
+  void _startLockoutTimer() {
+    _lockoutTimer?.cancel();
+    _updateLockoutFeedback();
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _lockoutTimer?.cancel();
+        return;
+      }
+      if (!HardwareKeyService.instance.isLockedOut) {
+        _lockoutTimer?.cancel();
+        setState(() => _error = null);
+      } else {
+        _updateLockoutFeedback();
+      }
+    });
+  }
+
+  void _updateLockoutFeedback() {
+    final l10n = AppL10n.of(context);
+    final secs = HardwareKeyService.instance.remainingLockout.inSeconds.clamp(1, 60);
+    setState(() {
+      _error = l10n.tr(
+        'Çok fazla hatalı deneme. Lütfen $secs sn sonra tekrar deneyin.',
+        'Too many failed attempts. Please try again in ${secs}s.',
+      );
+    });
   }
 
   Future<void> _runBiometric() async {
@@ -77,6 +113,10 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
       setState(() => _error = l10n.s('Önce biyometriyi doğrula.'));
       return;
     }
+    if (HardwareKeyService.instance.isLockedOut) {
+      _startLockoutTimer();
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -84,10 +124,19 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
     final ok = await HardwareKeyService.instance.unlock(_pin.text.trim());
     if (!mounted) return;
     if (!ok) {
-      setState(() {
-        _busy = false;
-        _error = l10n.s('PIN veya cihaz anahtarı doğrulanamadı.');
-      });
+      _pin.clear();
+      setState(() => _busy = false);
+      if (HardwareKeyService.instance.isLockedOut) {
+        _startLockoutTimer();
+      } else {
+        final remaining = HardwareKeyService.instance.remainingAttempts;
+        setState(() {
+          _error = l10n.tr(
+            'PIN veya cihaz anahtarı doğrulanamadı. ($remaining deneme hakkı kaldı)',
+            'PIN or device key verification failed. ($remaining attempts left)',
+          );
+        });
+      }
       return;
     }
     _goHome();
@@ -102,6 +151,7 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppL10n.of(context);
+    final lockedOut = HardwareKeyService.instance.isLockedOut;
     return Scaffold(
       backgroundColor: AppColors.background,
       body: Center(
@@ -142,6 +192,7 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
                   const SizedBox(height: 16),
                   TextField(
                     controller: _pin,
+                    enabled: !_busy && !lockedOut,
                     keyboardType: TextInputType.number,
                     obscureText: true,
                     maxLength: 6,
@@ -149,13 +200,13 @@ class _DeviceUnlockPageState extends State<DeviceUnlockPage> {
                     decoration: InputDecoration(
                       labelText: l10n.s('6 haneli cihaz PIN’i'),
                     ),
-                    onSubmitted: (_) => _busy ? null : _submitPin(),
+                    onSubmitted: (_) => (_busy || lockedOut) ? null : _submitPin(),
                   ),
                   const SizedBox(height: 8),
                   GhostButton(
                     label: l10n.s('Anahtarı doğrula'),
                     loading: _busy,
-                    onPressed: _busy ? null : _submitPin,
+                    onPressed: (_busy || lockedOut) ? null : _submitPin,
                   ),
                 ],
                 if (_error != null) ...[

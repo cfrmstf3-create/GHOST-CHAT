@@ -35,6 +35,8 @@ service firebase.storage {
     match /uploads/{fileName} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated()
+                    && request.resource.metadata != null
+                    && request.resource.metadata.uploadedBy == request.auth.uid
                     && (isAllowedImage() || isAllowedVideo() || isAllowedDocument());
       allow delete: if isAuthenticated()
                     && resource.metadata.uploadedBy == request.auth.uid;

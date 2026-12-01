@@ -40,6 +40,197 @@ class ChatPage extends StatefulWidget {
 
   const ChatPage({super.key, required this.otherUser});
 
+  /// E2EE aktifken Firestore `notifications.body` alanında düz metin mesaj
+  /// içeriğinin sızmasını önler.
+  static String buildMessageNotificationBody({
+    required String currentUsername,
+    required String text,
+    required bool hasGhostLife,
+    required bool isE2eeReady,
+  }) {
+    if (hasGhostLife) {
+      return '$currentUsername tek bakışlık bir gönderi yolladı';
+    }
+    if (text.isNotEmpty) {
+      return isE2eeReady
+          ? '$currentUsername: 🔒 Yeni şifreli mesaj'
+          : '$currentUsername: $text';
+    }
+    return '$currentUsername sana bir fotoğraf gönderdi';
+  }
+
+  static const String encryptedPendingPlaceholder = '🔒 Şifreli mesaj...';
+  static const String encryptedFailedPlaceholder = '🔒 Şifreli mesaj çözülemedi';
+
+  /// Uzak Firestore belgesindeki E2EE şifreli metni çözer.
+  /// Şifreli metin asla ham `e2ee:v1:...` olarak UI'ya sızdırılmaz.
+  static Future<String> decryptRemotePayload({
+    required String payload,
+    required String senderUid,
+    required String receiverUid,
+  }) async {
+    if (!E2EEService.isEncrypted(payload)) return payload;
+    try {
+      final clear = await E2EEService.instance.decrypt(
+        payload,
+        senderUid: senderUid,
+        receiverUid: receiverUid,
+      );
+      if (E2EEService.isEncrypted(clear) || clear.isEmpty) {
+        return encryptedFailedPlaceholder;
+      }
+      return clear;
+    } catch (_) {
+      return encryptedFailedPlaceholder;
+    }
+  }
+
+  /// Masaüstü ve mobil sohbetlerde ortak güvenlik/TOFU onay penceresi.
+  static void showEncryptionSecurityModal(
+    BuildContext context, {
+    required String otherUid,
+    required String otherName,
+  }) {
+    final safetyFuture =
+        GhostGuardService.instance.getCryptographicSafetyNumber(otherUid);
+    final keyChanged = E2EEService.instance.hasUnverifiedKeyChange(otherUid);
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppColors.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const _SheetHandle(),
+                const SizedBox(height: 12),
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    color: (keyChanged
+                            ? AppColors.warningColor
+                            : AppColors.successColor)
+                        .withOpacity(0.14),
+                  ),
+                  child: Icon(
+                    keyChanged
+                        ? Icons.warning_amber_rounded
+                        : Icons.lock_rounded,
+                    color: keyChanged
+                        ? AppColors.warningColor
+                        : AppColors.successColor,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  keyChanged
+                      ? 'Güvenlik Anahtarı Değişti!'
+                      : 'X25519 + AES-256-GCM Uçtan Uca Şifreleme',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.primaryText,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 17,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  keyChanged
+                      ? '$otherName cihazını değiştirmiş olabilir. Güvenlik numarasını karşı tarafla doğruladıktan sonra yeni anahtarı onaylayın.'
+                      : 'Bu sohbetteki mesajlar ve WebRTC aramaları X25519 ECDH + AES-256-GCM ile cihazınızda şifrelenir. Aşağıdaki 60 haneli güvenlik numarasını karşı tarafla doğrulayabilirsiniz.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: AppColors.secondaryText,
+                      fontSize: 13.5,
+                      height: 1.45),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.cardColor,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                    border: Border.all(color: AppColors.borderColor),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Kriptografik Güvenlik Numarası ($otherName)',
+                        style: TextStyle(
+                            color: AppColors.secondaryText, fontSize: 12),
+                      ),
+                      const SizedBox(height: 6),
+                      FutureBuilder<String?>(
+                        future: safetyFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState ==
+                              ConnectionState.waiting) {
+                            return const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            );
+                          }
+                          final code = snapshot.data ??
+                              'Karşı taraf henüz E2EE anahtarı yayımlamadı';
+                          return SelectableText(
+                            code,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: snapshot.data != null
+                                  ? AppColors.successColor
+                                  : AppColors.textMuted,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              letterSpacing: 1.5,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+                if (keyChanged) ...[
+                  GhostButton(
+                    label: 'Yeni Anahtarı Onayla',
+                    icon: Icons.verified_user_rounded,
+                    expand: true,
+                    onPressed: () async {
+                      await E2EEService.instance.acceptKeyChange(otherUid);
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                GhostButton(
+                  label: 'Anladım',
+                  expand: true,
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -62,6 +253,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   ChatMessageItem? _replyingTo;
   ChatMessageItem? _editingItem;
 
+  // Canlı Firestore akışından gelen E2EE mesajlar için yerel çözümleme önbelleği
+  final Map<String, String> _decryptedCache = {};
+  final Set<String> _decryptingKeys = {};
+
   Stream<DocumentSnapshot>? _userStream;
   late final Stream<QuerySnapshot> _messagesStream;
 
@@ -82,6 +277,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AppDataService.instance.addListener(_onChatPrefs);
+    AppDataService.instance.lastDirectMessageError
+        .addListener(_onDirectMessageError);
     final otherUid = _otherUid;
     if (otherUid.isNotEmpty) {
       AppDataService.instance.markMessagesAsRead(otherUid);
@@ -117,8 +314,34 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  void _onDirectMessageError() {
+    final err = AppDataService.instance.lastDirectMessageError.value;
+    if (err == null || err.isEmpty || !mounted) return;
+    AppDataService.instance.clearDirectMessageError();
+    if (E2EEService.instance.hasUnverifiedKeyChange(_otherUid)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err),
+          backgroundColor: AppColors.errorColor,
+          duration: const Duration(seconds: 5),
+          action: SnackBarAction(
+            label: AppL10n.instance.tr('Anahtarı Doğrula', 'Verify Key'),
+            textColor: Colors.white,
+            onPressed: () {
+              if (mounted) _showEncryptionSecurityModal(context);
+            },
+          ),
+        ),
+      );
+    } else {
+      showGhostToast(context, err, type: GhostToastType.error);
+    }
+  }
+
   @override
   void dispose() {
+    AppDataService.instance.lastDirectMessageError
+        .removeListener(_onDirectMessageError);
     AppDataService.instance.removeListener(_onChatPrefs);
     WidgetsBinding.instance.removeObserver(this);
     // Screenshot protection'ı devre dışı bırak
@@ -227,7 +450,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             : null,
         ghostLife: _ghostLife,
       );
-      if (mounted) setState(() => _replyingTo = null);
+      final sendFuture = AppDataService.instance.lastSendFuture;
+      final sentOk = sendFuture == null ? true : await sendFuture;
+      if (sentOk && mounted) setState(() => _replyingTo = null);
     } else {
       final ok = await VoiceNoteService.instance.startRecording();
       if (ok && mounted) {
@@ -319,6 +544,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         replyToSender: replySenderLabel,
         ghostLife: _ghostLife,
       );
+
+      final sendFuture = AppDataService.instance.lastSendFuture;
+      final sentOk = sendFuture == null ? true : await sendFuture;
+      if (!sentOk) return;
+
       _messageController.clear();
       if (_sentTypingTrue) {
         _sentTypingTrue = false;
@@ -341,18 +571,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   'Birisi');
 
       if (FirestoreService.isAvailable) {
-        // Create notification
-        await FirestoreService.createNotification(
-          userUid: widget.otherUser['uid'],
-          type: 'message',
-          title: 'Yeni Mesaj',
-          body: _ghostLife.isNotEmpty
-              ? '$currentUsername tek bakışlık bir gönderi yolladı'
-              : (text.isNotEmpty
-                  ? '$currentUsername: $text'
-                  : '$currentUsername sana bir fotoğraf gönderdi'),
-          relatedUserUid: currentUid,
-        );
+        try {
+          await FirestoreService.createNotification(
+            userUid: widget.otherUser['uid'],
+            type: 'message',
+            title: 'Yeni Mesaj',
+            body: ChatPage.buildMessageNotificationBody(
+              currentUsername: currentUsername,
+              text: text,
+              hasGhostLife: _ghostLife.isNotEmpty,
+              isE2eeReady: E2EEService.instance.isReady,
+            ),
+            relatedUserUid: currentUid,
+            sendPush: false,
+          );
+        } catch (_) {}
       }
 
       if (_scrollController.hasClients) {
@@ -368,14 +601,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         });
       }
     } catch (e) {
-      AppDataService.instance.sendDirectMessage(
-        widget.otherUser['uid'],
-        text,
-        imageUrl: imageUrl,
-        ghostLife: _ghostLife,
-      );
-      _messageController.clear();
-      if (mounted) setState(() => _selectedImage = null);
+      if (mounted) {
+        showGhostToast(context, e.toString(), type: GhostToastType.error);
+      }
     }
   }
 
@@ -414,6 +642,46 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (raw is String) seen = DateTime.tryParse(raw);
     if (seen == null) return false;
     return DateTime.now().difference(seen) <= const Duration(seconds: 90);
+  }
+
+  String _resolveRemoteTextSync({
+    required String rawText,
+    required String messageId,
+    required String senderUid,
+    required String receiverUid,
+    required List<GhostChatMessage> localMessages,
+  }) {
+    if (!E2EEService.isEncrypted(rawText)) return rawText;
+    final cacheKey = '$senderUid|$receiverUid|$rawText';
+    final cached = _decryptedCache[cacheKey];
+    if (cached != null) return cached;
+
+    for (final m in localMessages) {
+      if (m.id == messageId &&
+          m.text.isNotEmpty &&
+          !E2EEService.isEncrypted(m.text)) {
+        _decryptedCache[cacheKey] = m.text;
+        return m.text;
+      }
+    }
+
+    if (_decryptingKeys.add(cacheKey)) {
+      ChatPage.decryptRemotePayload(
+        payload: rawText,
+        senderUid: senderUid,
+        receiverUid: receiverUid,
+      ).then((clear) {
+        _decryptingKeys.remove(cacheKey);
+        if (!mounted) return;
+        if (_decryptedCache[cacheKey] != clear) {
+          setState(() {
+            _decryptedCache[cacheKey] = clear;
+          });
+        }
+      });
+    }
+
+    return ChatPage.encryptedPendingPlaceholder;
   }
 
   /// Firestore akışı yoksa yerel veriden çevrimiçi bilgisini çıkarır.
@@ -483,6 +751,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             (doc.data() as Map<String, dynamic>?) ?? const {};
                         final ts = message['createdAt'];
                         final sender = message['senderUid']?.toString() ?? '';
+                        final receiver =
+                            message['receiverUid']?.toString() ??
+                                (sender == myUid ? _otherUid : (myUid ?? ''));
                         if (sender == _otherUid && message['isRead'] != true) {
                           FirestoreService.markMessageAsRead(doc.id);
                         }
@@ -490,16 +761,35 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         final reacts = rawReacts is Map
                             ? rawReacts.map((k, v) => MapEntry('$k', '$v'))
                             : const <String, String>{};
+                        final rawText =
+                            (message['messageText'] ?? '').toString();
+                        final resolvedText = _resolveRemoteTextSync(
+                          rawText: rawText,
+                          messageId: doc.id,
+                          senderUid: sender,
+                          receiverUid: receiver,
+                          localMessages: localMessages,
+                        );
+                        final rawReply = message['replyToText'] as String?;
+                        final resolvedReply = rawReply == null
+                            ? null
+                            : _resolveRemoteTextSync(
+                                rawText: rawReply,
+                                messageId: '${doc.id}_reply',
+                                senderUid: sender,
+                                receiverUid: receiver,
+                                localMessages: localMessages,
+                              );
                         return ChatMessageItem(
                           id: doc.id,
                           senderUid: sender,
-                          text: (message['messageText'] ?? '').toString(),
+                          text: resolvedText,
                           imageUrl: message['imageUrl'] as String? ??
                               message['mediaUrl'] as String?,
                           audioDataUri: message['audioDataUri'] as String?,
                           audioDurationSec:
                               (message['audioDurationSec'] as num?)?.toInt(),
-                          replyToText: message['replyToText'] as String?,
+                          replyToText: resolvedReply,
                           replyToSender: message['replyToSender'] as String?,
                           isEdited: message['isEdited'] == true,
                           reactions: reacts,
@@ -516,9 +806,49 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     } else {
                       // Yerel (masaüstü) mesajlara geri dönüş
                       final myUid = AppDataService.instance.currentUser.uid;
-                      items = localMessages
-                          .map((msg) => ChatMessageItem.fromLocal(msg, myUid))
-                          .toList();
+                      items = localMessages.map((msg) {
+                        final item = ChatMessageItem.fromLocal(msg, myUid);
+                        if (!E2EEService.isEncrypted(item.text) &&
+                            (item.replyToText == null ||
+                                !E2EEService.isEncrypted(item.replyToText!))) {
+                          return item;
+                        }
+                        final resolvedText = _resolveRemoteTextSync(
+                          rawText: item.text,
+                          messageId: item.id,
+                          senderUid: msg.senderUid,
+                          receiverUid: msg.receiverUid,
+                          localMessages: localMessages,
+                        );
+                        final resolvedReply = item.replyToText == null
+                            ? null
+                            : _resolveRemoteTextSync(
+                                rawText: item.replyToText!,
+                                messageId: '${item.id}_reply',
+                                senderUid: msg.senderUid,
+                                receiverUid: msg.receiverUid,
+                                localMessages: localMessages,
+                              );
+                        return ChatMessageItem(
+                          id: item.id,
+                          senderUid: item.senderUid,
+                          text: resolvedText,
+                          imageUrl: item.imageUrl,
+                          audioDataUri: item.audioDataUri,
+                          audioDurationSec: item.audioDurationSec,
+                          replyToText: resolvedReply,
+                          replyToSender: item.replyToSender,
+                          isEdited: item.isEdited,
+                          reactions: item.reactions,
+                          isMe: item.isMe,
+                          time: item.time,
+                          isRead: item.isRead,
+                          ghostLife: item.ghostLife,
+                          ghostExpiresAt: item.ghostExpiresAt,
+                          ghostOpenedAt: item.ghostOpenedAt,
+                          source: item.source,
+                        );
+                      }).toList();
                     }
 
                     return ChatMessageList(
@@ -786,6 +1116,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _showMobileMessageActions(ChatMessageItem item) {
     const quickEmojis = ['❤️', '👍', '😂', '🔥', '😮', '👏'];
     final l10n = AppL10n.instance;
+    final hasDecryptedText = item.text.isNotEmpty &&
+        !E2EEService.isEncrypted(item.text) &&
+        item.text != ChatPage.encryptedPendingPlaceholder &&
+        item.text != ChatPage.encryptedFailedPlaceholder;
 
     showModalBottomSheet(
       context: context,
@@ -837,7 +1171,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   _inputFocusNode.requestFocus();
                 },
               ),
-              if (item.isMe && item.text.isNotEmpty)
+              if (item.isMe && hasDecryptedText)
                 GhostListTile(
                   icon: Icons.edit_outlined,
                   title: l10n.tr('Mesajı düzenle', 'Edit message'),
@@ -854,7 +1188,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     _inputFocusNode.requestFocus();
                   },
                 ),
-              if (item.text.isNotEmpty)
+              if (hasDecryptedText)
                 GhostListTile(
                   icon: Icons.copy_rounded,
                   title: l10n.tr('Metni kopyala', 'Copy text'),
@@ -897,147 +1231,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showEncryptionSecurityModal(BuildContext context) {
-    final otherUid = widget.otherUser['uid']?.toString() ?? '';
-    final otherName = widget.otherUser['fullName'] ??
-        widget.otherUser['username'] ??
-        'Kullanıcı';
-    final safetyFuture =
-        GhostGuardService.instance.getCryptographicSafetyNumber(otherUid);
-    final keyChanged = E2EEService.instance.hasUnverifiedKeyChange(otherUid);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surfaceColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-      ),
-      builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const _SheetHandle(),
-                const SizedBox(height: 12),
-                Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppRadius.lg),
-                    color: (keyChanged
-                            ? AppColors.warningColor
-                            : AppColors.successColor)
-                        .withOpacity(0.14),
-                  ),
-                  child: Icon(
-                    keyChanged
-                        ? Icons.warning_amber_rounded
-                        : Icons.lock_rounded,
-                    color: keyChanged
-                        ? AppColors.warningColor
-                        : AppColors.successColor,
-                    size: 28,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  keyChanged
-                      ? 'Güvenlik Anahtarı Değişti!'
-                      : 'X25519 + AES-256-GCM Uçtan Uca Şifreleme',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: AppColors.primaryText,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 17,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  keyChanged
-                      ? '$otherName cihazını değiştirmiş olabilir. Güvenlik numarasını karşı tarafla doğruladıktan sonra yeni anahtarı onaylayın.'
-                      : 'Bu sohbetteki mesajlar ve WebRTC aramaları X25519 ECDH + AES-256-GCM ile cihazınızda şifrelenir. Aşağıdaki 60 haneli güvenlik numarasını karşı tarafla doğrulayabilirsiniz.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: AppColors.secondaryText,
-                      fontSize: 13.5,
-                      height: 1.45),
-                ),
-                const SizedBox(height: 18),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: AppColors.cardColor,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: AppColors.borderColor),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        'Kriptografik Güvenlik Numarası ($otherName)',
-                        style: TextStyle(
-                            color: AppColors.secondaryText, fontSize: 12),
-                      ),
-                      const SizedBox(height: 6),
-                      FutureBuilder<String?>(
-                        future: safetyFuture,
-                        builder: (context, snapshot) {
-                          if (snapshot.connectionState ==
-                              ConnectionState.waiting) {
-                            return const Padding(
-                              padding: EdgeInsets.all(8),
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            );
-                          }
-                          final code = snapshot.data ??
-                              'Karşı taraf henüz E2EE anahtarı yayımlamadı';
-                          return SelectableText(
-                            code,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: snapshot.data != null
-                                  ? AppColors.successColor
-                                  : AppColors.textMuted,
-                              fontFamily: 'monospace',
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                              letterSpacing: 1.5,
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 18),
-                if (keyChanged) ...[
-                  GhostButton(
-                    label: 'Yeni Anahtarı Onayla',
-                    icon: Icons.verified_user_rounded,
-                    expand: true,
-                    onPressed: () async {
-                      await E2EEService.instance.acceptKeyChange(otherUid);
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                GhostButton(
-                  label: 'Anladım',
-                  expand: true,
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    ChatPage.showEncryptionSecurityModal(
+      context,
+      otherUid: widget.otherUser['uid']?.toString() ?? '',
+      otherName: widget.otherUser['fullName']?.toString() ??
+          widget.otherUser['username']?.toString() ??
+          'Kullanıcı',
     );
   }
 }
@@ -1108,8 +1307,11 @@ String chatDateLabel(DateTime dt) {
 
 /// Sohbet listesinde gösterilecek son mesaj özeti.
 String chatPreviewText(GhostChatMessage msg, String myUid) {
-  final body = msg.text.trim().isNotEmpty
-      ? msg.text.trim().replaceAll(RegExp(r'\s+'), ' ')
+  final trimmed = msg.text.trim();
+  final body = trimmed.isNotEmpty
+      ? (E2EEService.isEncrypted(trimmed)
+          ? '🔒 Şifreli mesaj'
+          : trimmed.replaceAll(RegExp(r'\s+'), ' '))
       : ((msg.audioDataUri != null && msg.audioDataUri!.isNotEmpty)
           ? '🎤 Sesli mesaj'
           : ((msg.imageUrl != null && msg.imageUrl!.isNotEmpty)

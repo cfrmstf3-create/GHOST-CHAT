@@ -6,7 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'firestore_rest.dart';
 import 'push_notification_service.dart';
 
@@ -85,6 +85,34 @@ class FirestoreService {
 
   // ========== USER OPERATIONS ==========
 
+  @visibleForTesting
+  static Map<String, dynamic> buildCreateUserPayload({
+    required String uid,
+    required String username,
+    required String email,
+    String? profileImageUrl,
+    String? bio,
+    String? fullName,
+    String? badge,
+    dynamic lastSeen,
+    dynamic createdAt,
+  }) {
+    return <String, dynamic>{
+      'uid': uid,
+      'username': username,
+      'username_lower': username.toLowerCase(),
+      'fullName': fullName ?? username,
+      'fullName_lower': (fullName ?? username).toLowerCase(),
+      'email': email,
+      if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
+      'bio': bio ?? '',
+      if (badge != null) 'badge': badge,
+      'isOnline': true,
+      if (lastSeen != null) 'lastSeen': lastSeen,
+      if (createdAt != null) 'createdAt': createdAt,
+    };
+  }
+
   static Future<void> createUser({
     required String uid,
     required String username,
@@ -98,39 +126,36 @@ class FirestoreService {
       await FirestoreRest.setDoc(
           _usersCollection,
           uid,
-          {
-            'uid': uid,
-            'username': username,
-            'username_lower': username.toLowerCase(),
-            'fullName': fullName ?? username,
-            'fullName_lower': (fullName ?? username).toLowerCase(),
-            'email': email,
-            if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
-            'bio': bio ?? '',
-            'badge': badge ?? '',
-            'isOnline': true,
-            'lastSeen': DateTime.now(),
-          },
+          buildCreateUserPayload(
+            uid: uid,
+            username: username,
+            email: email,
+            profileImageUrl: profileImageUrl,
+            bio: bio,
+            fullName: fullName,
+            badge: badge,
+            lastSeen: DateTime.now(),
+          ),
           merge: true);
       return;
     }
     final db = _db;
     if (db == null) return;
     try {
-      await db.collection(_usersCollection).doc(uid).set({
-        'uid': uid,
-        'username': username,
-        'username_lower': username.toLowerCase(),
-        'fullName': fullName ?? username,
-        'fullName_lower': (fullName ?? username).toLowerCase(),
-        'email': email,
-        'profileImageUrl': profileImageUrl,
-        'bio': bio ?? '',
-        'badge': badge ?? '',
-        'isOnline': true,
-        'lastSeen': FieldValue.serverTimestamp(),
-        'createdAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await db.collection(_usersCollection).doc(uid).set(
+            buildCreateUserPayload(
+              uid: uid,
+              username: username,
+              email: email,
+              profileImageUrl: profileImageUrl,
+              bio: bio,
+              fullName: fullName,
+              badge: badge,
+              lastSeen: FieldValue.serverTimestamp(),
+              createdAt: FieldValue.serverTimestamp(),
+            ),
+            SetOptions(merge: true),
+          );
     } catch (_) {}
   }
 
@@ -1437,6 +1462,14 @@ class FirestoreService {
 
   // ========== CHAT OPERATIONS (DIRECT MESSAGING) ==========
 
+  @visibleForTesting
+  static Future<String> Function(Map<String, dynamic> payload)?
+      sendMessageOverrideForTesting;
+
+  @visibleForTesting
+  static Future<void> Function(String messageId, String newMessageText)?
+      editMessageOverrideForTesting;
+
   static Future<String> sendMessage({
     required String receiverUid,
     required String messageText,
@@ -1477,6 +1510,10 @@ class FirestoreService {
       if (ghostExpiresAt != null)
         'ghostExpiresAt': ghostExpiresAt.toIso8601String(),
     };
+    final testOverride = sendMessageOverrideForTesting;
+    if (testOverride != null) {
+      return testOverride(msgData);
+    }
     if (_rest) {
       await FirestoreRest.setDoc(_messagesCollection, defaultId,
           {...msgData, 'createdAt': DateTime.now()});
@@ -1525,6 +1562,11 @@ class FirestoreService {
   static Future<void> editMessage(
       String messageId, String newMessageText) async {
     if (messageId.isEmpty) return;
+    final testOverride = editMessageOverrideForTesting;
+    if (testOverride != null) {
+      await testOverride(messageId, newMessageText);
+      return;
+    }
     if (_rest) {
       await FirestoreRest.setDoc(
         _messagesCollection,
@@ -1778,6 +1820,7 @@ class FirestoreService {
     String? body,
     String? relatedUserUid,
     String? relatedEntityId,
+    bool sendPush = true,
   }) async {
     final fromUid = _auth?.currentUser?.uid ?? restUid ?? '';
     final payload = <String, dynamic>{
@@ -1803,7 +1846,7 @@ class FirestoreService {
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
-    if (fromUid.isNotEmpty && fromUid != userUid) {
+    if (sendPush && fromUid.isNotEmpty && fromUid != userUid) {
       unawaited(PushNotificationService.instance.sendPushToUser(
         targetUid: userUid,
         title: title,

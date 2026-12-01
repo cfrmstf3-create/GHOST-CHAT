@@ -13,17 +13,21 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == uid;
     }
 
-    // Şimdilik yalnızca izin verilen yönetici e-posta adresleri yönetici sayılır
+    // Yönetici yetkisi: Firebase Custom Claim (admin == true || role == 'admin')
+    // veya doğrulanmış bootstrap e-posta izin listesi
     function isAdmin() {
       return isAuthenticated()
-             && request.auth.token.email_verified == true
-             && (request.auth.token.email == 'cfrmstf@gmail.com'
-                 || request.auth.token.email == 'cfrmstf3@gmail.com');
+             && (request.auth.token.admin == true
+                 || request.auth.token.role == 'admin'
+                 || (request.auth.token.email_verified == true
+                     && (request.auth.token.email == 'cfrmstf@gmail.com'
+                         || request.auth.token.email == 'cfrmstf3@gmail.com')));
     }
 
     // Kullanıcının kendi profilinde DEĞİŞTİREMEYECEĞİ ayrıcalıklı alanlar
+    // (Yalnızca eski istemcilerin totpSecret/backupCodes alanlarını null'a temizlemesine izin verilir.)
     function modifiesProtectedUserFields() {
-      let protected = [
+      let alwaysProtected = [
         'isVerified',
         'badge',
         'isBanned',
@@ -31,11 +35,14 @@ service cloud.firestore {
         'isAdmin',
         'role',
         'supporterSince',
-        'supporterPlan',
-        'totpSecret',
-        'backupCodes'
+        'supporterPlan'
       ];
-      return request.resource.data.diff(resource.data).affectedKeys().hasAny(protected);
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return affected.hasAny(alwaysProtected)
+             || (affected.hasAny(['totpSecret'])
+                 && request.resource.data.get('totpSecret', null) != null)
+             || (affected.hasAny(['backupCodes'])
+                 && request.resource.data.get('backupCodes', null) != null);
     }
 
     // ── KULLANICILAR (users) ──
@@ -46,8 +53,8 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isOwner(userId)
                     && !request.resource.data.keys().hasAny([
-                         'isVerified', 'isBanned', 'isAdmin', 'role',
-                         'supporterSince', 'supporterPlan', 'totpSecret', 'backupCodes'
+                         'isVerified', 'badge', 'isBanned', 'banReason', 'isAdmin',
+                         'role', 'supporterSince', 'supporterPlan', 'totpSecret', 'backupCodes'
                        ]);
       allow update: if isAdmin()
                     || (isOwner(userId) && !modifiesProtectedUserFields());
@@ -72,7 +79,22 @@ service cloud.firestore {
         allow read: if isOwner(userId) || isAdmin();
         allow create: if isOwner(userId)
                       && request.resource.data.userId == userId
-                      && request.resource.data.get('isFree', false) == true;
+                      && request.resource.data.itemId == itemId
+                      && request.resource.data.get('isFree', false) == true
+                      && request.resource.data.equipped == false
+                      && request.resource.data.get('price', 0) == 0
+                      && request.resource.data.keys().hasOnly([
+                           'itemId', 'userId', 'purchasedAt', 'equipped',
+                           'itemType', 'isFree', 'price'
+                         ])
+                      && (
+                        (exists(/databases/$(database)/documents/marketplace/$(itemId))
+                         && get(/databases/$(database)/documents/marketplace/$(itemId)).data.get('price', 0) == 0
+                         && get(/databases/$(database)/documents/marketplace/$(itemId)).data.get('isFree', false) == true)
+                        || (!exists(/databases/$(database)/documents/marketplace/$(itemId))
+                            && itemId.matches('^flag_[a-z]{2}$')
+                            && request.resource.data.get('itemType', '') == 'countryFlag')
+                      );
         allow update: if isOwner(userId)
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['equipped']);
         allow delete: if isAdmin();
@@ -143,14 +165,18 @@ service cloud.firestore {
     match /chats/{chatId} {
       allow read: if isAuthenticated()
                   && (resource == null
-                      || (resource.data.participants != null && request.auth.uid in resource.data.participants)
-                      || chatId.matches('.*' + request.auth.uid + '.*'));
+                      || (resource.data.participants != null && request.auth.uid in resource.data.participants));
       allow create: if isAuthenticated()
                     && (request.resource.data.participants != null
                         && request.auth.uid in request.resource.data.participants);
       allow update: if isAuthenticated()
-                    && ((resource.data.participants != null && request.auth.uid in resource.data.participants)
-                        || chatId.matches('.*' + request.auth.uid + '.*'));
+                    && (resource.data.participants != null
+                        && request.auth.uid in resource.data.participants)
+                    && (request.resource.data.participants is list
+                        && resource.data.participants is list
+                        && request.resource.data.participants.size() == resource.data.participants.size()
+                        && request.resource.data.participants.hasAll(resource.data.participants)
+                        && resource.data.participants.hasAll(request.resource.data.participants));
       allow delete: if isAuthenticated()
                     && (resource.data.participants != null && request.auth.uid in resource.data.participants);
     }
@@ -266,16 +292,28 @@ service cloud.firestore {
                     && messageAllowed();
       allow update: if isAuthenticated() && (
                       (resource.data.senderUid == request.auth.uid
+                        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pinned'])
                         && request.resource.data.senderUid == resource.data.senderUid
                         && request.resource.data.channelId == resource.data.channelId
                         && request.resource.data.text is string
                         && request.resource.data.text.size() > 0
                         && request.resource.data.text.size() <= 4000)
                       || (request.resource.data.diff(resource.data).affectedKeys()
-                            .hasOnly(['reactions', 'pinned'])
+                            .hasOnly(['reactions'])
                           && request.resource.data.senderUid == resource.data.senderUid
                           && request.resource.data.text == resource.data.text
                           && request.resource.data.channelId == resource.data.channelId)
+                      || (request.resource.data.diff(resource.data).affectedKeys()
+                            .hasOnly(['reactions', 'pinned'])
+                          && request.resource.data.senderUid == resource.data.senderUid
+                          && request.resource.data.text == resource.data.text
+                          && request.resource.data.channelId == resource.data.channelId
+                          && (isAdmin()
+                              || (resource.data.channelId is string
+                                  && resource.data.channelId.size() > 0
+                                  && exists(/databases/$(database)/documents/channels/$(resource.data.channelId))
+                                  && (isServerOwner(get(/databases/$(database)/documents/channels/$(resource.data.channelId)).data.serverId)
+                                      || isServerMod(get(/databases/$(database)/documents/channels/$(resource.data.channelId)).data.serverId)))))
                     );
       allow delete: if isAuthenticated()
                     && (resource.data.senderUid == request.auth.uid || isAdmin());
@@ -311,8 +349,15 @@ service cloud.firestore {
       // Kullanıcı sadece kendi üyeliğini (normal üye olarak) oluşturabilir/ayrılabilir;
       // rol değişikliği ve başkasını çıkarma yalnızca sunucu sahibine aittir.
       allow create: if isAuthenticated()
+                    && request.resource.data.serverId is string
+                    && request.resource.data.serverId.size() > 0
+                    && memberId == request.resource.data.serverId + '_' + request.auth.uid
                     && request.resource.data.userId == request.auth.uid
                     && request.resource.data.get('role', 'member') == 'member'
+                    && exists(/databases/$(database)/documents/servers/$(request.resource.data.serverId))
+                    && (request.resource.data.get('roleIds', []) == []
+                        || (isServerOwner(request.resource.data.serverId)
+                            && request.resource.data.get('roleIds', []) == ['owner']))
                     && !(request.auth.uid in get(/databases/$(database)/documents/servers/$(request.resource.data.serverId)).data.get('bannedIds', []));
       allow update: if isAuthenticated()
                     && (isServerOwner(resource.data.serverId) || isAdmin());
@@ -326,6 +371,12 @@ service cloud.firestore {
     function isServerMod(serverId) {
       return isAuthenticated()
              && request.auth.uid in get(/databases/$(database)/documents/servers/$(serverId)).data.get('moderatorIds', []);
+    }
+
+    function isServerMember(serverId) {
+      return isAuthenticated()
+             && (isServerOwner(serverId)
+                 || exists(/databases/$(database)/documents/server_members/$(serverId + '_' + request.auth.uid)));
     }
 
     match /server_desk/{serverId} {
@@ -442,12 +493,22 @@ service cloud.firestore {
     // ── ÇAĞRILAR (calls - WebRTC signaling) ──
     // Yalnızca arayan veya aranan kullanıcı erişebilir.
     match /calls/{callId} {
-      allow read, write: if isAuthenticated()
-                         && (resource == null
-                             || resource.data.callerUid == request.auth.uid
-                             || resource.data.receiverUid == request.auth.uid
-                             || request.resource.data.callerUid == request.auth.uid
-                             || request.resource.data.receiverUid == request.auth.uid);
+      allow read: if isAuthenticated()
+                  && (resource == null
+                      || resource.data.callerUid == request.auth.uid
+                      || resource.data.receiverUid == request.auth.uid);
+      allow create: if isAuthenticated()
+                    && request.resource.data.callerUid == request.auth.uid
+                    && request.resource.data.receiverUid is string
+                    && request.resource.data.receiverUid != request.auth.uid;
+      allow update: if isAuthenticated()
+                    && (resource.data.callerUid == request.auth.uid
+                        || resource.data.receiverUid == request.auth.uid)
+                    && request.resource.data.callerUid == resource.data.callerUid
+                    && request.resource.data.receiverUid == resource.data.receiverUid;
+      allow delete: if isAuthenticated()
+                    && (resource.data.callerUid == request.auth.uid
+                        || resource.data.receiverUid == request.auth.uid);
     }
 
     // ── TAKİP & ENGELLEME (follows & blocks) ──
@@ -585,20 +646,29 @@ service cloud.firestore {
       }
       match /social/{peerUid} {
         allow read: if isAuthenticated();
-        allow create, update: if isOwner(peerUid)
-                              && request.resource.data.uid == peerUid
-                              && request.resource.data.keys().hasOnly([
-                                   'uid', 'emote', 'emoteAt', 'knock', 'admitUid', 'updatedAt'
-                                 ])
-                              && (!('emote' in request.resource.data)
-                                  || (request.resource.data.emote is string
-                                      && request.resource.data.emote.size() <= 16))
-                              && (!('admitUid' in request.resource.data)
-                                  || (request.resource.data.admitUid is string
-                                      && request.resource.data.admitUid.size() <= 128))
-                              && (!('knock' in request.resource.data)
-                                  || request.resource.data.knock is bool);
-        allow delete: if isOwner(peerUid) || isAdmin();
+        allow create, update: if (peerUid == 'watch_together'
+                                  && isAuthenticated()
+                                  && exists(/databases/$(database)/documents/voice_rooms/$(channelId)/participants/$(request.auth.uid))
+                                  && request.resource.data.keys().hasOnly([
+                                       'type', 'uid', 'watchUrl', 'watchTitle', 'byUid', 'updatedAt'
+                                     ])
+                                  && request.resource.data.uid == 'watch_together'
+                                  && request.resource.data.byUid == request.auth.uid)
+                              || (peerUid != 'watch_together'
+                                  && isOwner(peerUid)
+                                  && request.resource.data.uid == peerUid
+                                  && request.resource.data.keys().hasOnly([
+                                       'uid', 'emote', 'emoteAt', 'knock', 'admitUid', 'updatedAt'
+                                     ])
+                                  && (!('emote' in request.resource.data)
+                                      || (request.resource.data.emote is string
+                                          && request.resource.data.emote.size() <= 16))
+                                  && (!('admitUid' in request.resource.data)
+                                      || (request.resource.data.admitUid is string
+                                          && request.resource.data.admitUid.size() <= 128))
+                                  && (!('knock' in request.resource.data)
+                                      || request.resource.data.knock is bool));
+        allow delete: if (peerUid != 'watch_together' && isOwner(peerUid)) || isAdmin();
       }
       match /signals/{signalId} {
         allow read: if isAuthenticated()
@@ -623,20 +693,47 @@ service cloud.firestore {
                             && request.auth.uid in resource.data.memberUids;
     }
 
-    // ── KULLANICI ÖZEL KLASÖRLERİ (v3.4 Bulut Senkronizasyonu) ──
-    match /users/{uid}/private/{docId} {
-      allow read, write: if isOwner(uid);
-    }
-
     // ── SUNUCU ETKİNLİKLERİ, YÖNETİŞİM VE BOTLAR (v3.4 Bulut Senkronizasyonu) ──
     match /servers/{serverId}/events/{eventId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow create, delete: if isServerOwner(serverId)
+                            || isServerMod(serverId)
+                            || isAdmin();
+      allow update: if isServerOwner(serverId)
+                    || isServerMod(serverId)
+                    || isAdmin()
+                    || (isServerMember(serverId)
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                             .hasOnly(['interestedUids', 'updatedAt'])
+                        && request.resource.data.interestedUids is list
+                        && request.resource.data.interestedUids.size() <= 5000
+                        && (
+                          (request.resource.data.interestedUids.hasAll(resource.data.get('interestedUids', []))
+                           && request.resource.data.interestedUids.removeAll(resource.data.get('interestedUids', [])).hasOnly([request.auth.uid]))
+                          || (resource.data.get('interestedUids', []).hasAll(request.resource.data.interestedUids)
+                              && resource.data.get('interestedUids', []).removeAll(request.resource.data.interestedUids).hasOnly([request.auth.uid]))
+                        ));
     }
     match /servers/{serverId}/governance/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow create, update: if isServerOwner(serverId)
+                            || isServerMod(serverId)
+                            || isAdmin()
+                            || (isServerMember(serverId)
+                                && docId == 'member_' + request.auth.uid
+                                && request.resource.data.keys().hasOnly([
+                                     'uid', 'nickname', 'onboardingDone', 'updatedAt'
+                                   ])
+                                && request.resource.data.get('uid', request.auth.uid) == request.auth.uid);
+      allow delete: if isServerOwner(serverId)
+                    || isServerMod(serverId)
+                    || isAdmin()
+                    || (isServerMember(serverId)
+                        && docId == 'member_' + request.auth.uid);
     }
     match /servers/{serverId}/bots/{botId} {
-      allow read, write: if isAuthenticated();
+      allow read: if isAuthenticated();
+      allow write: if isServerOwner(serverId) || isAdmin();
     }
   }
 }

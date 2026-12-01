@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -15,6 +16,23 @@ val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
+
+val allowDebugReleaseSigning =
+    (project.findProperty("allowDebugReleaseSigning") as String?)
+        ?.equals("true", ignoreCase = true) == true
+val rawStorePassword = (keystoreProperties["storePassword"] as String?) ?: ""
+val rawKeyPassword = (keystoreProperties["keyPassword"] as String?) ?: ""
+val rawKeyAlias = (keystoreProperties["keyAlias"] as String?) ?: ""
+val rawStoreFile = (keystoreProperties["storeFile"] as String?)?.takeIf { it.isNotBlank() }
+val resolvedStoreFile = rawStoreFile?.let { path ->
+    file(path).takeIf { it.isFile } ?: rootProject.file(path).takeIf { it.isFile }
+}
+val hasValidReleaseKeystore = keystorePropertiesFile.exists() &&
+    rawStorePassword.isNotBlank() &&
+    rawStorePassword != "YOUR_STORE_PASSWORD" &&
+    rawKeyAlias.isNotBlank() &&
+    rawKeyPassword.isNotBlank() &&
+    resolvedStoreFile != null
 
 android {
     namespace = "com.ghostech.ghoschat"
@@ -35,28 +53,21 @@ android {
         multiDexEnabled = true
     }
 
-    val rawStorePassword = keystoreProperties["storePassword"] as String? ?: ""
-    val rawStoreFile = keystoreProperties["storeFile"] as String?
-    val hasValidReleaseKeystore = rawStorePassword.isNotBlank() &&
-        rawStorePassword != "YOUR_STORE_PASSWORD" &&
-        rawStoreFile != null &&
-        file(rawStoreFile).exists()
-
     signingConfigs {
         create("release") {
-            keyAlias = keystoreProperties["keyAlias"] as String? ?: "upload"
-            keyPassword = keystoreProperties["keyPassword"] as String? ?: ""
-            storeFile = rawStoreFile?.let { file(it) }
+            keyAlias = rawKeyAlias.ifBlank { "upload" }
+            keyPassword = rawKeyPassword
+            storeFile = resolvedStoreFile
             storePassword = rawStorePassword
         }
     }
 
     buildTypes {
         release {
-            signingConfig = if (hasValidReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                hasValidReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugReleaseSigning -> signingConfigs.getByName("debug")
+                else -> null
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -89,4 +100,20 @@ flutter {
 
 dependencies {
     implementation("androidx.multidex:multidex:2.0.1")
+}
+
+gradle.taskGraph.whenReady {
+    val hasReleaseBuildTask = allTasks.any { task ->
+        task.project.path == project.path &&
+            task.name.contains("Release", ignoreCase = false) &&
+            !task.name.contains("Test", ignoreCase = true) &&
+            !task.name.contains("Lint", ignoreCase = true)
+    }
+    if (hasReleaseBuildTask && !hasValidReleaseKeystore && !allowDebugReleaseSigning) {
+        throw GradleException(
+            "Release signing keystore is missing or invalid (${keystorePropertiesFile.path}). " +
+                "Provide a valid android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword) " +
+                "or pass -PallowDebugReleaseSigning=true for local non-production testing."
+        )
+    }
 }

@@ -178,7 +178,7 @@ class ServerGovernanceService extends ChangeNotifier {
     }
     notifyListeners();
     await _persist();
-    await syncServerToCloud(serverId);
+    await syncMemberToCloud(serverId, uid);
   }
 
   // ── 3. KANAL BAZLI İZİN MATRİSİ ──
@@ -218,7 +218,7 @@ class ServerGovernanceService extends ChangeNotifier {
     _onboardingDone.add('$serverId:$uid');
     notifyListeners();
     await _persist();
-    await syncServerToCloud(serverId);
+    await syncMemberToCloud(serverId, uid);
   }
 
   // ── 5. SUNUCU ŞABLONLARI (EXPORT / IMPORT) ──
@@ -275,6 +275,24 @@ class ServerGovernanceService extends ChangeNotifier {
     );
   }
 
+  /// Üye bazlı yönetişim belgesi (`servers/$serverId/governance/member_$uid`) için
+  /// yalnızca üyenin kendi alanlarını içeren bulut payload'unu üretir.
+  Map<String, dynamic> buildMemberCloudPayload(String serverId, String uid) => {
+        'uid': uid,
+        'nickname': _nicknames['$serverId:$uid'] ?? '',
+        'onboardingDone': _onboardingDone.contains('$serverId:$uid'),
+      };
+
+  /// Üyenin yalnızca kendi `member_$uid` belgesini Firestore'a yazar;
+  /// paylaşılan `config` belgesindeki `timeouts`/`onboarding` alanlarına dokunmaz.
+  Future<void> syncMemberToCloud(String serverId, String uid) async {
+    if (serverId.isEmpty || uid.isEmpty) return;
+    await CloudSyncHelper.setDoc(
+      'servers/$serverId/governance/member_$uid',
+      buildMemberCloudPayload(serverId, uid),
+    );
+  }
+
   /// Belirli bir sunucunun yönetişim (timeout, takma ad, izin, onboarding)
   /// verilerini Firestore'a yazar.
   Future<void> syncServerToCloud(String serverId) async {
@@ -302,29 +320,66 @@ class ServerGovernanceService extends ChangeNotifier {
     });
   }
 
+  /// Firestore'dan gelen `config` belgesi ile `member_*` belgelerini yerel
+  /// önbelleğe birleştirir.
+  void applyCloudGovernance(
+    String serverId, {
+    Map<String, dynamic>? configDoc,
+    List<Map<String, dynamic>> governanceDocs = const [],
+  }) {
+    if (configDoc != null) {
+      for (final e in (configDoc['timeouts'] as Map? ?? const {}).entries) {
+        final dt = DateTime.tryParse('${e.value}');
+        if (dt != null && dt.isAfter(DateTime.now())) {
+          _timeouts['${e.key}'] = dt;
+        }
+      }
+      for (final e in (configDoc['nicknames'] as Map? ?? const {}).entries) {
+        _nicknames['${e.key}'] = '${e.value}';
+      }
+      if (configDoc['onboarding'] is Map) {
+        _onboarding[serverId] = ServerOnboardingConfig.fromMap(
+          Map<String, dynamic>.from(configDoc['onboarding'] as Map),
+        );
+      }
+      for (final id in (configDoc['onboardingDone'] as List? ?? const [])) {
+        _onboardingDone.add('$id');
+      }
+    }
+
+    for (final doc in governanceDocs) {
+      final uid = doc['uid'];
+      if (uid is! String || uid.isEmpty) continue;
+      final key = '$serverId:$uid';
+      if (doc.containsKey('nickname')) {
+        final nick = '${doc['nickname'] ?? ''}'.trim();
+        if (nick.isEmpty) {
+          _nicknames.remove(key);
+        } else {
+          _nicknames[key] = nick;
+        }
+      }
+      if (doc['onboardingDone'] == true) {
+        _onboardingDone.add(key);
+      }
+    }
+  }
+
   /// Sunucunun yönetişim verilerini Firestore'dan çekip yerel önbellekle birleştirir.
   Future<void> syncServerFromCloud(String serverId) async {
     if (serverId.isEmpty) return;
-    final data =
+    final configDoc =
         await CloudSyncHelper.getDoc('servers/$serverId/governance/config');
-    if (data == null) return;
-    for (final e in (data['timeouts'] as Map? ?? const {}).entries) {
-      final dt = DateTime.tryParse('${e.value}');
-      if (dt != null && dt.isAfter(DateTime.now())) {
-        _timeouts['${e.key}'] = dt;
-      }
-    }
-    for (final e in (data['nicknames'] as Map? ?? const {}).entries) {
-      _nicknames['${e.key}'] = '${e.value}';
-    }
-    if (data['onboarding'] is Map) {
-      _onboarding[serverId] = ServerOnboardingConfig.fromMap(
-        Map<String, dynamic>.from(data['onboarding'] as Map),
-      );
-    }
-    for (final id in (data['onboardingDone'] as List? ?? const [])) {
-      _onboardingDone.add('$id');
-    }
+    final governanceDocs = await CloudSyncHelper.queryCollection(
+      'servers/$serverId/governance',
+      limit: 200,
+    );
+    if (configDoc == null && governanceDocs.isEmpty) return;
+    applyCloudGovernance(
+      serverId,
+      configDoc: configDoc,
+      governanceDocs: governanceDocs,
+    );
     notifyListeners();
     await _persist();
   }

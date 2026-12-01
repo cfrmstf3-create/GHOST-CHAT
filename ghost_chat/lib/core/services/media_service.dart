@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:mime/mime.dart';
+import '../../firebase_options.dart';
 import '../security/auth_token_manager.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
@@ -12,7 +13,58 @@ import 'app_data_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 class MediaService {
-  static const String _storageBucket = 'ghost-chat-ae9f9.appspot.com';
+  static String get storageBucket =>
+      DefaultFirebaseOptions.currentPlatform.storageBucket ??
+      'ghost-chat-ae9f9.firebasestorage.app';
+
+  static String get _storageBucket => storageBucket;
+
+  /// Kimliği doğrulanmış kullanıcı UID'sini güvenli biçimde çözer.
+  static String? _resolveAuthenticatedUid() {
+    try {
+      final fbUid = FirebaseAuth.instance.currentUser?.uid;
+      if (fbUid != null && fbUid.isNotEmpty) return fbUid;
+    } catch (_) {}
+    final mgrUid = AuthTokenManager.instance.uid;
+    if (mgrUid != null && mgrUid.isNotEmpty) return mgrUid;
+    final appUid = AppDataService.instance.currentUser.uid;
+    if (appUid.isNotEmpty) return appUid;
+    return null;
+  }
+
+  /// Firebase Storage yükleme yolunu oluşturur; boş/oturumsuz UID kabul edilmez.
+  @visibleForTesting
+  static String buildUploadObjectPath(String? uid, String safeFileName) {
+    final trimmedUid = uid?.trim() ?? '';
+    if (trimmedUid.isEmpty) {
+      throw StateError(
+          'Firebase Storage yüklemesi için kimliği doğrulanmış UID gereklidir.');
+    }
+    return 'uploads/$trimmedUid/$safeFileName';
+  }
+
+  /// Virgülle ayrılmış `downloadTokens` yanıtından ilk geçerli jetonu çıkarır.
+  @visibleForTesting
+  static String? extractDownloadToken(dynamic rawTokens) {
+    if (rawTokens == null) return null;
+    final tokens = rawTokens
+        .toString()
+        .split(',')
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty);
+    return tokens.isEmpty ? null : tokens.first;
+  }
+
+  /// Firebase Storage indirme URL'sini oluşturur; jeton boşsa `?token=` eklemez.
+  @visibleForTesting
+  static String buildDownloadUrl(String encodedObjectPath, dynamic rawTokens) {
+    final token = extractDownloadToken(rawTokens);
+    final base =
+        'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedObjectPath?alt=media';
+    return token == null
+        ? base
+        : '$base&token=${Uri.encodeQueryComponent(token)}';
+  }
   // Blaze olmadan ücretsiz Cloudinary unsigned upload desteği (opsiyonel)
   static const String _cloudinaryCloud =
       String.fromEnvironment('GHOST_CLOUDINARY_CLOUD', defaultValue: '');
@@ -128,10 +180,10 @@ class MediaService {
       // Watermarking: Eğer ayarları açıksa filigran gömülür
       File fileToUpload = file;
       if (AppDataService.instance.watermarkingEnabled) {
-        final currentUser = FirebaseAuth.instance.currentUser;
-        if (currentUser != null) {
+        final watermarkUid = _resolveAuthenticatedUid();
+        if (watermarkUid != null && watermarkUid.isNotEmpty) {
           final watermarkData =
-              '${currentUser.uid}|${DateTime.now().millisecondsSinceEpoch}';
+              '$watermarkUid|${DateTime.now().millisecondsSinceEpoch}';
           final watermarkedFile = await WatermarkService.instance
               .embedWatermark(file, watermarkData);
           if (watermarkedFile != null) {
@@ -156,14 +208,10 @@ class MediaService {
             lookupMimeType(fileToUpload.path) ??
             'application/octet-stream';
 
-        final uid = FirebaseAuth.instance.currentUser?.uid ??
-            AuthTokenManager.instance.uid ??
-            AppDataService.instance.currentUser.uid;
+        final uid = _resolveAuthenticatedUid();
         final safeFileName =
             fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-        final objectPath = uid.isNotEmpty
-            ? 'uploads/$uid/$safeFileName'
-            : 'uploads/$safeFileName';
+        final objectPath = buildUploadObjectPath(uid, safeFileName);
         final encodedObjectPath = Uri.encodeComponent(objectPath);
 
         final idToken = await AuthTokenManager.instance.getValidIdToken();
@@ -187,9 +235,10 @@ class MediaService {
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           final data = jsonDecode(response.body);
-          final downloadToken = data['downloadTokens'] ?? '';
-          final publicUrl =
-              'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedObjectPath?alt=media&token=$downloadToken';
+          final publicUrl = buildDownloadUrl(
+            encodedObjectPath,
+            data is Map ? data['downloadTokens'] : null,
+          );
 
           // Watermarked geçici dosyayı temizle
           if (fileToUpload != file) {
@@ -290,18 +339,15 @@ class MediaService {
       final bytes = await file.readAsBytes();
       final ext = FileSecurity.extensionOf(file.path);
       final contentType = lookupMimeType(file.path) ?? 'video/mp4';
-      final uid = FirebaseAuth.instance.currentUser?.uid ??
-          AuthTokenManager.instance.uid ??
-          AppDataService.instance.currentUser.uid;
-      final safeName =
-          'video_${DateTime.now().millisecondsSinceEpoch}.$ext'
-              .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-      final objectPath =
-          uid.isNotEmpty ? 'uploads/$uid/$safeName' : 'uploads/$safeName';
-      final encodedPath = Uri.encodeComponent(objectPath);
 
       // 1. Firebase Storage REST dene
       try {
+        final uid = _resolveAuthenticatedUid();
+        final safeName =
+            'video_${DateTime.now().millisecondsSinceEpoch}.$ext'
+                .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final objectPath = buildUploadObjectPath(uid, safeName);
+        final encodedPath = Uri.encodeComponent(objectPath);
         final idToken = await AuthTokenManager.instance.getValidIdToken();
         final uri = Uri.parse(
           'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedPath',
@@ -319,8 +365,10 @@ class MediaService {
             .timeout(const Duration(seconds: 30));
         if (res.statusCode == 200 || res.statusCode == 201) {
           final data = jsonDecode(res.body);
-          final token = data['downloadTokens'] ?? '';
-          return 'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedPath?alt=media&token=$token';
+          return buildDownloadUrl(
+            encodedPath,
+            data is Map ? data['downloadTokens'] : null,
+          );
         }
       } catch (_) {}
 
@@ -367,13 +415,11 @@ class MediaService {
       if (err != null) throw Exception(err);
       final bytes = await file.readAsBytes();
       final contentType = lookupMimeType(file.path) ?? 'application/octet-stream';
-      final uid = FirebaseAuth.instance.currentUser?.uid ??
-          AuthTokenManager.instance.uid ??
-          AppDataService.instance.currentUser.uid;
+      final uid = _resolveAuthenticatedUid();
       final base = file.path.split(RegExp(r'[\\/]')).last;
       final safeName =
           '${DateTime.now().millisecondsSinceEpoch}_$base'.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-      final objectPath = uid.isNotEmpty ? 'uploads/$uid/$safeName' : 'uploads/$safeName';
+      final objectPath = buildUploadObjectPath(uid, safeName);
       final encodedPath = Uri.encodeComponent(objectPath);
       final idToken = await AuthTokenManager.instance.getValidIdToken();
       final uri = Uri.parse(
@@ -391,8 +437,10 @@ class MediaService {
           .timeout(const Duration(seconds: 30));
       if (res.statusCode == 200 || res.statusCode == 201) {
         final data = jsonDecode(res.body);
-        final token = data['downloadTokens'] ?? '';
-        return 'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o/$encodedPath?alt=media&token=$token';
+        return buildDownloadUrl(
+          encodedPath,
+          data is Map ? data['downloadTokens'] : null,
+        );
       }
       debugPrint('Doküman yüklenemedi: ${res.statusCode}');
       return null;
