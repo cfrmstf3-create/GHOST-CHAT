@@ -5,9 +5,11 @@ import '../../../../core/chat/slash_commands.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/bot_api_service.dart';
 import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/screen_share_capture.dart';
+import '../../../../core/services/server_governance_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
 import '../../../../core/services/voice_room_policy.dart';
 import '../../../../core/algorithms/trending_algorithm_service.dart';
@@ -207,6 +209,20 @@ class _ServersViewState extends State<ServersView>
     if (text.isEmpty || _selectedChannelId == null) return;
     final desk = CommunityDesk.instance;
     final serverId = _selectedServerId;
+    final meUid = AppDataService.instance.currentUser.uid;
+    if (serverId != null &&
+        ServerGovernanceService.instance.isTimedOut(serverId, meUid)) {
+      final rem =
+          ServerGovernanceService.instance.timeoutRemaining(serverId, meUid);
+      if (mounted) {
+        showGhostToast(
+          context,
+          'Zaman aşımındasın (${rem.inMinutes + 1} dk kaldı).',
+          type: GhostToastType.error,
+        );
+      }
+      return;
+    }
 
     // Slash Komutları (/) yorumla
     if (SlashCommands.isCommand(text)) {
@@ -279,6 +295,18 @@ class _ServersViewState extends State<ServersView>
     }
     _msgController.clear();
     Future.delayed(const Duration(milliseconds: 80), _scrollToBottom);
+
+    // 3. Parti Bot otomatik yanıtlayıcı kontrolü
+    if (serverId != null) {
+      final botHit = BotApiService.instance.matchAutoReply(serverId, text);
+      if (botHit != null) {
+        await AppDataService.instance.sendChannelMessage(
+          _selectedChannelId!,
+          '🤖 [${botHit.botName}] ${botHit.reply}',
+          threadId: threadId,
+        );
+      }
+    }
 
     // Madde 7: Rol etiketi ile atılan mesajlarda role sahip kullanıcılara bildirim gönderme
     if (_selectedServerId != null && text.contains('@')) {

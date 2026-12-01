@@ -16,12 +16,14 @@ import 'core/performance/memory_manager.dart';
 import 'core/services/market_service.dart';
 import 'core/security/root_detection_service.dart';
 import 'core/security/screenshot_service.dart';
+import 'core/services/bot_api_service.dart';
 import 'core/services/channel_mute_service.dart';
 import 'core/services/custom_status_service.dart';
 import 'core/services/ghost_error_log.dart';
 import 'core/services/group_dm_service.dart';
 import 'core/services/scheduled_event_service.dart';
 import 'core/services/server_folder_service.dart';
+import 'core/services/server_governance_service.dart';
 import 'core/services/push_notification_service.dart';
 
 void main() async {
@@ -66,6 +68,8 @@ void main() async {
     ServerFolderService.instance.load(),
     ScheduledEventService.instance.load(),
     GroupDmService.instance.load(),
+    ServerGovernanceService.instance.load(),
+    BotApiService.instance.load(),
   ]);
   RootDetectionService.instance.isRooted().then((rooted) {
     if (rooted) {

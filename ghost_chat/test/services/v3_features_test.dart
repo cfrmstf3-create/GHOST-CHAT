@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ghost_chat/core/chat/slash_commands.dart';
 import 'package:ghost_chat/core/services/burner_room_service.dart';
 import 'package:ghost_chat/core/services/voice_mesh_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues({});
 
   group('SlashCommands', () {
     test('suggests matching commands and executes /zar, /yazıtura, /anket, /oda', () {

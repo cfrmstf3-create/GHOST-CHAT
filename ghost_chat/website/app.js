@@ -37,8 +37,8 @@ function detectUserOS() {
 
   if (ua.includes('android')) {
     target = 'android';
-    labelTr = 'Android APK İstemcisi — v3.1.0 (45 MB)';
-    labelEn = 'Android APK Client — v3.1.0 (45 MB)';
+    labelTr = 'Android APK İstemcisi — v3.2.0 (45 MB)';
+    labelEn = 'Android APK Client — v3.2.0 (45 MB)';
     href = 'https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true';
   } else if (ua.includes('win')) {
     target = 'windows';

@@ -1,7 +1,7 @@
 {
-  "version": "3.1.0",
-  "build": 12,
+  "version": "3.2.0",
+  "build": 13,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.1: Grup DM & Grup Araması, Yüzen Mini Arama (PiP), Sunucu Klasörleri, Planlı Etkinlikler, Gelişmiş Arama & @Bahsedilenler, Süreli Susturma, Ses Değiştirici & Komik Sesler."
+  "notes": "v3.2: Üye Timeout, Onboarding, Kanal İzin Matrisi, Sunucu Şablonları, İstatistikler, GIF Seçici, Sunucu Takma Adı, Otomatik Oyun Algılama, Game Overlay HUD ve Bot API."
 }

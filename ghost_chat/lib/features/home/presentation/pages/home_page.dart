@@ -8,6 +8,7 @@ import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/update_check_service.dart';
 import '../../../../core/widgets/floating_call_pip.dart';
+import '../../../../core/widgets/game_overlay_hud.dart';
 import '../../../../core/widgets/ghost_logo.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
@@ -304,6 +305,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         FloatingCallPip(
                           onReturnToCall: () => _navigateToIndex(2),
                         ),
+                        const GameOverlayHud(),
                       ],
                     ),
                   ),
@@ -412,6 +414,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           FloatingCallPip(
             onReturnToCall: () => _navigateToIndex(2),
           ),
+          const GameOverlayHud(),
         ],
       ),
       bottomNavigationBar: DecoratedBox(

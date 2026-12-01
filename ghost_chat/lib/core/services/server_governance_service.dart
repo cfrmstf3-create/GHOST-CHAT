@@ -1,0 +1,286 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ChannelPermissionOverride {
+  final bool canSend;
+  final bool canAttach;
+  final bool canSpeak;
+
+  const ChannelPermissionOverride({
+    this.canSend = true,
+    this.canAttach = true,
+    this.canSpeak = true,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'canSend': canSend,
+        'canAttach': canAttach,
+        'canSpeak': canSpeak,
+      };
+
+  factory ChannelPermissionOverride.fromMap(Map<String, dynamic> map) =>
+      ChannelPermissionOverride(
+        canSend: map['canSend'] != false,
+        canAttach: map['canAttach'] != false,
+        canSpeak: map['canSpeak'] != false,
+      );
+}
+
+class ServerOnboardingConfig {
+  final String rulesText;
+  final List<String> selfAssignableRoles;
+
+  const ServerOnboardingConfig({
+    this.rulesText = 'Saygılı ol, spam yapma ve gizliliğe özen göster.',
+    this.selfAssignableRoles = const ['Oyuncu', 'Yazılımcı', 'Tasarımcı', 'Müzik'],
+  });
+
+  Map<String, dynamic> toMap() => {
+        'rulesText': rulesText,
+        'selfAssignableRoles': selfAssignableRoles,
+      };
+
+  factory ServerOnboardingConfig.fromMap(Map<String, dynamic> map) =>
+      ServerOnboardingConfig(
+        rulesText: '${map['rulesText'] ?? ''}',
+        selfAssignableRoles: List<String>.from(
+            map['selfAssignableRoles'] as List? ?? const []),
+      );
+}
+
+class ServerInsights {
+  final int totalMessages;
+  final int uniqueAuthors;
+  final Map<String, int> messagesPerChannel;
+  final String? mostActiveChannelId;
+
+  const ServerInsights({
+    required this.totalMessages,
+    required this.uniqueAuthors,
+    required this.messagesPerChannel,
+    this.mostActiveChannelId,
+  });
+}
+
+/// Sunucu yönetimi: Timeout, Onboarding, Kanal İzin Matrisi,
+/// Sunucu Şablonları (Export/Import), Sunucu Takma Adları ve İstatistikler.
+class ServerGovernanceService extends ChangeNotifier {
+  ServerGovernanceService._();
+  static final ServerGovernanceService instance = ServerGovernanceService._();
+
+  static const _prefsKey = 'ghost_server_governance_v1';
+
+  /// "$serverId:$uid" -> timeout bitiş zamanı
+  final Map<String, DateTime> _timeouts = {};
+
+  /// "$serverId:$uid" -> sunucu içi takma ad
+  final Map<String, String> _nicknames = {};
+
+  /// "$channelId:$roleName" -> kanal izin geçersiz kılma
+  final Map<String, ChannelPermissionOverride> _channelOverrides = {};
+
+  /// serverId -> Onboarding ayarları
+  final Map<String, ServerOnboardingConfig> _onboarding = {};
+
+  /// "$serverId:$uid" -> onboarding tamamlandı mı
+  final Set<String> _onboardingDone = {};
+
+  Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefsKey);
+      if (raw == null || raw.isEmpty) return;
+      final data = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+
+      _timeouts.clear();
+      for (final e in (data['timeouts'] as Map? ?? const {}).entries) {
+        final dt = DateTime.tryParse('${e.value}');
+        if (dt != null && dt.isAfter(DateTime.now())) {
+          _timeouts['${e.key}'] = dt;
+        }
+      }
+
+      _nicknames
+        ..clear()
+        ..addAll(Map<String, String>.from(data['nicknames'] as Map? ?? const {}));
+
+      _channelOverrides.clear();
+      for (final e in (data['overrides'] as Map? ?? const {}).entries) {
+        _channelOverrides['${e.key}'] = ChannelPermissionOverride.fromMap(
+          Map<String, dynamic>.from(e.value as Map),
+        );
+      }
+
+      _onboarding.clear();
+      for (final e in (data['onboarding'] as Map? ?? const {}).entries) {
+        _onboarding['${e.key}'] = ServerOnboardingConfig.fromMap(
+          Map<String, dynamic>.from(e.value as Map),
+        );
+      }
+
+      _onboardingDone
+        ..clear()
+        ..addAll(List<String>.from(data['onboardingDone'] as List? ?? const []));
+
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  // ── 1. ÜYE ZAMAN AŞIMI (TIMEOUT) ──
+  Future<void> timeoutMember(
+    String serverId,
+    String uid,
+    Duration duration,
+  ) async {
+    _timeouts['$serverId:$uid'] = DateTime.now().add(duration);
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> clearTimeout(String serverId, String uid) async {
+    _timeouts.remove('$serverId:$uid');
+    notifyListeners();
+    await _persist();
+  }
+
+  bool isTimedOut(String serverId, String uid) {
+    final until = _timeouts['$serverId:$uid'];
+    if (until == null) return false;
+    if (DateTime.now().isAfter(until)) {
+      _timeouts.remove('$serverId:$uid');
+      return false;
+    }
+    return true;
+  }
+
+  Duration timeoutRemaining(String serverId, String uid) {
+    final until = _timeouts['$serverId:$uid'];
+    if (until == null) return Duration.zero;
+    final diff = until.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  // ── 2. SUNUCU TAKMA ADI (SERVER NICKNAME) ──
+  String? nicknameOf(String serverId, String uid) => _nicknames['$serverId:$uid'];
+
+  Future<void> setNickname(String serverId, String uid, String nickname) async {
+    final clean = nickname.trim();
+    if (clean.isEmpty) {
+      _nicknames.remove('$serverId:$uid');
+    } else {
+      _nicknames['$serverId:$uid'] = clean;
+    }
+    notifyListeners();
+    await _persist();
+  }
+
+  // ── 3. KANAL BAZLI İZİN MATRİSİ ──
+  ChannelPermissionOverride overrideFor(String channelId, String roleName) {
+    return _channelOverrides['$channelId:${roleName.toLowerCase()}'] ??
+        const ChannelPermissionOverride();
+  }
+
+  Future<void> setChannelOverride(
+    String channelId,
+    String roleName,
+    ChannelPermissionOverride override,
+  ) async {
+    _channelOverrides['$channelId:${roleName.toLowerCase()}'] = override;
+    notifyListeners();
+    await _persist();
+  }
+
+  // ── 4. ONBOARDING / KURAL ONAYI ──
+  ServerOnboardingConfig onboardingFor(String serverId) =>
+      _onboarding[serverId] ?? const ServerOnboardingConfig();
+
+  Future<void> setOnboardingConfig(
+    String serverId,
+    ServerOnboardingConfig config,
+  ) async {
+    _onboarding[serverId] = config;
+    notifyListeners();
+    await _persist();
+  }
+
+  bool hasCompletedOnboarding(String serverId, String uid) =>
+      _onboardingDone.contains('$serverId:$uid');
+
+  Future<void> completeOnboarding(String serverId, String uid) async {
+    _onboardingDone.add('$serverId:$uid');
+    notifyListeners();
+    await _persist();
+  }
+
+  // ── 5. SUNUCU ŞABLONLARI (EXPORT / IMPORT) ──
+  static String exportTemplate({
+    required String serverName,
+    required List<Map<String, String>> channels,
+    List<String> roles = const ['Üye', 'Moderatör', 'Yönetici'],
+  }) {
+    final payload = jsonEncode({
+      'v': 1,
+      'name': serverName,
+      'channels': channels,
+      'roles': roles,
+    });
+    return 'GHOST-TPL-${base64Url.encode(utf8.encode(payload))}';
+  }
+
+  static Map<String, dynamic>? importTemplate(String code) {
+    final trimmed = code.trim();
+    if (!trimmed.startsWith('GHOST-TPL-')) return null;
+    try {
+      final raw = utf8.decode(base64Url.decode(trimmed.substring(10)));
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic> && decoded['channels'] is List) {
+        return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // ── 6. SUNUCU İSTATİSTİKLERİ (INSIGHTS) ──
+  static ServerInsights computeInsights(
+    List<({String channelId, String senderUid})> messages,
+  ) {
+    final authors = <String>{};
+    final perChannel = <String, int>{};
+    for (final m in messages) {
+      if (m.senderUid.isNotEmpty) authors.add(m.senderUid);
+      perChannel[m.channelId] = (perChannel[m.channelId] ?? 0) + 1;
+    }
+    String? topChannel;
+    var topCount = 0;
+    for (final entry in perChannel.entries) {
+      if (entry.value > topCount) {
+        topCount = entry.value;
+        topChannel = entry.key;
+      }
+    }
+    return ServerInsights(
+      totalMessages: messages.length,
+      uniqueAuthors: authors.length,
+      messagesPerChannel: perChannel,
+      mostActiveChannelId: topChannel,
+    );
+  }
+
+  Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _prefsKey,
+        jsonEncode({
+          'timeouts': _timeouts.map((k, v) => MapEntry(k, v.toIso8601String())),
+          'nicknames': _nicknames,
+          'overrides': _channelOverrides.map((k, v) => MapEntry(k, v.toMap())),
+          'onboarding': _onboarding.map((k, v) => MapEntry(k, v.toMap())),
+          'onboardingDone': _onboardingDone.toList(),
+        }),
+      );
+    } catch (_) {}
+  }
+}

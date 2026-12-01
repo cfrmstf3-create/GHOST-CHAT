@@ -12,10 +12,12 @@ import '../../../../core/widgets/ghost_rich_text.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../chat/presentation/widgets/group_dm_dialog.dart';
 import 'community_hub.dart';
+import 'gif_picker_dialog.dart';
 import 'mention_suggest_bar.dart';
 import 'mentions_and_search_dialog.dart';
 import 'scheduled_events_dialog.dart';
 import 'server_common.dart';
+import 'server_v32_hub_dialog.dart';
 import 'slash_command_bar.dart';
 
 /// Metin kanalı: başlık, mesaj akışı ve mesaj yazma alanı.
@@ -185,6 +187,17 @@ class _ServerTextChannelState extends State<ServerTextChannel> {
                 size: 34,
                 tooltip: 'Grup DM & Grup Araması',
                 onPressed: () => showGroupDmDialog(context),
+              ),
+              GhostIconButton(
+                icon: Icons.tune_rounded,
+                size: 34,
+                tooltip: 'Sunucu Yönetimi, Şablon, İstatistik & Botlar',
+                onPressed: () => showServerV32HubDialog(
+                  context,
+                  server: server,
+                  channel: channel,
+                  messages: widget.messages,
+                ),
               ),
               SizedBox(
                 width: 110,
@@ -638,6 +651,13 @@ class _MessageRow extends StatelessWidget {
                             'text': message.text,
                           });
                         }),
+                        _mini('Okunmadı', () {
+                          ChannelMuteService.instance.markRead(
+                            message.channelId,
+                            at: message.timestamp
+                                .subtract(const Duration(seconds: 1)),
+                          );
+                        }),
                         _mini('Anket', () => _askPoll(context, serverId, message.channelId)),
                         if (kind == 'announcement' && isMine)
                           _mini('Yayınla', () {
@@ -708,6 +728,18 @@ class _Composer extends StatelessWidget {
                 size: 38,
                 tooltip: 'Dosya / Medya',
                 onPressed: onAttach,
+              ),
+              GhostIconButton(
+                icon: Icons.gif_box_outlined,
+                size: 36,
+                tooltip: 'GIF Gönder',
+                onPressed: () async {
+                  final gifMd = await showGifPickerDialog(context);
+                  if (gifMd != null && gifMd.isNotEmpty) {
+                    controller.text = gifMd;
+                    onSend();
+                  }
+                },
               ),
               Expanded(
                 child: TextField(

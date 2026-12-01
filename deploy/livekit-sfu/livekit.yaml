@@ -1,0 +1,10 @@
+port: 7880
+rtc:
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+keys:
+  # Üretimde güçlü rastgele API Key / Secret ile değiştirin
+  GHOST_API_KEY: CHANGE_ME_32_CHAR_SECRET_KEY_HERE
+logging:
+  level: info
