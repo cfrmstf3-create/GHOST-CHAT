@@ -141,12 +141,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           '';
 
       if (status != 'ringing') return;
-      if (!AppDataService.instance.alertsEnabled) {
-        if (callId.isNotEmpty) {
-          CallSignalingService.instance.rejectCall(callId);
-        }
-        return;
-      }
 
       if (_isCallScreenPushed ||
           (_activeIncomingCallId == callId && callId.isNotEmpty)) {

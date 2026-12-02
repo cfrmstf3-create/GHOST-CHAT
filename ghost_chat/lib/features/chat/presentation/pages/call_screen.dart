@@ -14,6 +14,7 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/call_signaling_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/livekit_bridge_service.dart';
+import '../../../../core/services/push_notification_service.dart';
 import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
@@ -63,6 +64,9 @@ class _CallScreenState extends State<CallScreen>
   bool _cleanedUp = false;
   bool _sfuFallbackActive = false;
   bool _sfuConnecting = false;
+  bool _sfuCameraOn = false;
+  bool _sfuScreenSharing = false;
+  Map<String, dynamic>? _pendingAnswer;
 
   Duration _duration = Duration.zero;
   Timer? _durationTimer;
@@ -207,7 +211,15 @@ class _CallScreenState extends State<CallScreen>
       }
 
       if (_isCaller && data['answer'] is Map) {
-        _rtc.handleAnswer(Map<String, dynamic>.from(data['answer'] as Map));
+        _applyOrQueueAnswer(Map<String, dynamic>.from(data['answer'] as Map));
+      }
+
+      if (data['sfuRelay'] is Map &&
+          (data['sfuRelay'] as Map)['active'] == true &&
+          !_sfuFallbackActive &&
+          !_sfuConnecting &&
+          _state != CallState.ringing) {
+        unawaited(_activateSfuRelay(notifyPeer: false));
       }
 
       final remoteMedia =
@@ -260,6 +272,7 @@ class _CallScreenState extends State<CallScreen>
       if (!mounted) return;
       setState(() => _remoteRenderer.srcObject = stream);
       _rtc.setSpeakerphoneOn(_speakerOn);
+      _rtc.refreshAudioGain(); // re-apply volume on new remote stream
     }));
     _subs.add(_rtc.remoteStateUpdates.listen((_) {
       if (mounted) setState(() {});
@@ -270,6 +283,15 @@ class _CallScreenState extends State<CallScreen>
     }));
     _subs.add(_rtc.connectionStateUpdates.listen(_onConnectionState));
     return true;
+  }
+
+  void _applyOrQueueAnswer(Map<String, dynamic> answer) {
+    if (answer.isEmpty) return;
+    _rtc.handleAnswer(answer).then((applied) {
+      if (!applied && !_sfuFallbackActive) {
+        _pendingAnswer = answer;
+      }
+    });
   }
 
   Future<void> _startOutgoing() async {
@@ -286,21 +308,31 @@ class _CallScreenState extends State<CallScreen>
         setState(() => _state = CallState.connecting);
         _armConnectTimeout();
       }
-      _rtc.handleAnswer(answer);
+      _applyOrQueueAnswer(answer);
     }));
     _subs.add(CallSignalingService.instance
         .listenToIceCandidates(_callId, isCaller: false)
         .listen((c) => c.isNotEmpty ? _rtc.addRemoteIce(c) : null));
 
     final me = AppDataService.instance.currentUser;
+    final callerDisplay =
+        me.fullName.isNotEmpty ? me.fullName : me.username;
     await CallSignalingService.instance.initiateCall(
       callId: _callId,
       callerUid: me.uid,
-      callerName: me.fullName.isNotEmpty ? me.fullName : me.username,
+      callerName: callerDisplay,
       callerAvatar: me.profileImageUrl,
       callerEmail: me.email,
       receiverUid: widget.remoteUser.uid,
       callType: _isVideoCall ? 'video' : 'voice',
+    );
+    unawaited(
+      PushNotificationService.instance.sendPushToUser(
+        targetUid: widget.remoteUser.uid,
+        fromUid: me.uid,
+        title: _isVideoCall ? '📹 Gelen Görüntülü Arama' : '📞 Gelen Sesli Arama',
+        body: '$callerDisplay seni arıyor...',
+      ),
     );
     if (!mounted || _state == CallState.ended) return;
 
@@ -325,6 +357,11 @@ class _CallScreenState extends State<CallScreen>
             E2EEService.instance.isReady && WebRTCE2EEService.isSupported,
       );
       await _rtc.makeOffer();
+      final queued = _pendingAnswer;
+      if (queued != null) {
+        _pendingAnswer = null;
+        await _rtc.handleAnswer(queued);
+      }
     } catch (e) {
       debugPrint('Offer oluşturulamadı: $e');
       _hangUp(reason: 'Bağlantı başlatılamadı');
@@ -402,7 +439,8 @@ class _CallScreenState extends State<CallScreen>
     final lk = LiveKitBridgeService.instance;
     final local = lk.localVideoStream;
     final remote = lk.remoteVideoStreamOf(widget.remoteUser.uid);
-    if (_localRenderer.srcObject != local || _remoteRenderer.srcObject != remote) {
+    if (_localRenderer.srcObject != local ||
+        _remoteRenderer.srcObject != remote) {
       setState(() {
         if (local != null) _localRenderer.srcObject = local;
         if (remote != null) _remoteRenderer.srcObject = remote;
@@ -410,7 +448,7 @@ class _CallScreenState extends State<CallScreen>
     }
   }
 
-  Future<void> _activateSfuRelay() async {
+  Future<void> _activateSfuRelay({bool notifyPeer = true}) async {
     if (!mounted ||
         _state == CallState.ended ||
         _sfuFallbackActive ||
@@ -420,20 +458,38 @@ class _CallScreenState extends State<CallScreen>
     }
     _sfuConnecting = true;
     try {
+      final wantMic = _rtc.isMicEnabled;
+      final wantCam = _rtc.isCameraEnabled;
+      final wantScreen = _rtc.isScreenSharing;
+      // P2P mikrofon/kamera donanımını serbest bırak ki LiveKit çakışmasız açabilsin.
+      await _rtc.releaseLocalMediaForSfu();
+      if (!mounted || _state == CallState.ended) return;
+
       final me = AppDataService.instance.currentUser;
       final ok = await LiveKitBridgeService.instance.connectToRoom(
         roomName: 'call_$_callId',
         displayName: me.fullName.isNotEmpty ? me.fullName : me.username,
-        enableMic: _rtc.isMicEnabled,
-        enableCamera: _rtc.isCameraEnabled,
-        enableScreenShare: _rtc.isScreenSharing,
+        enableMic: wantMic,
+        enableCamera: wantCam,
+        enableScreenShare: wantScreen,
       );
       if (!mounted || _state == CallState.ended || !ok) return;
 
       _sfuFallbackActive = true;
+      _sfuCameraOn = wantCam;
+      _sfuScreenSharing = wantScreen;
       _connectTimeout?.cancel();
       _reconnectTimer?.cancel();
       _ringTimeout?.cancel();
+      if (notifyPeer) {
+        unawaited(
+          FirestoreService.writeCallSignal(
+            _callId,
+            'sfuRelay',
+            {'active': true, 'room': 'call_$_callId'},
+          ),
+        );
+      }
       LiveKitBridgeService.instance.addListener(_onSfuUpdated);
       _onSfuUpdated();
 
@@ -559,11 +615,19 @@ class _CallScreenState extends State<CallScreen>
       }
     }
     setState(() => _busy = true);
+    if (_sfuFallbackActive) {
+      final next = !_sfuCameraOn;
+      await LiveKitBridgeService.instance.setCameraEnabled(next);
+      if (mounted) {
+        setState(() {
+          _sfuCameraOn = next;
+          _busy = false;
+        });
+      }
+      return;
+    }
     final next = !_rtc.isCameraEnabled;
     final ok = await _rtc.setCameraEnabled(next);
-    if (_sfuFallbackActive) {
-      await LiveKitBridgeService.instance.setCameraEnabled(next);
-    }
     if (!mounted) return;
     setState(() => _busy = false);
     if (!ok) {
@@ -573,6 +637,18 @@ class _CallScreenState extends State<CallScreen>
 
   Future<void> _toggleScreenShare() async {
     if (_busy) return;
+    if (_sfuFallbackActive) {
+      setState(() => _busy = true);
+      final next = !_sfuScreenSharing;
+      await LiveKitBridgeService.instance.setScreenShareEnabled(next);
+      if (mounted) {
+        setState(() {
+          _sfuScreenSharing = next;
+          _busy = false;
+        });
+      }
+      return;
+    }
     if (_rtc.isScreenSharing) {
       setState(() => _busy = true);
       await _rtc.stopScreenShare();
@@ -894,9 +970,8 @@ class _CallScreenState extends State<CallScreen>
     final isFrameE2EE = WebRTCE2EEService.instance.isE2EEActive(_callId);
     final isConnected = _state == CallState.inCall;
     final label = isFrameE2EE ? 'Uçtan Uca Şifreli' : 'Şifreli Arama';
-    final color = isConnected
-        ? const Color(0xFF4ADE80)
-        : Colors.white.withOpacity(0.88);
+    final color =
+        isConnected ? const Color(0xFF4ADE80) : Colors.white.withOpacity(0.88);
 
     return GestureDetector(
       onTap: _showCallSecuritySheet,

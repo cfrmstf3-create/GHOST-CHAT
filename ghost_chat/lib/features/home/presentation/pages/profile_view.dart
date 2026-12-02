@@ -7,6 +7,7 @@ import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/custom_status_service.dart';
 import '../../../../core/services/market_service.dart';
+import '../../../../core/services/payment_service.dart';
 import '../../../../core/models/market_item_model.dart';
 import '../../../../core/widgets/custom_status_dialog.dart';
 import '../../../../core/widgets/ghost_donation_dialog.dart';
@@ -256,8 +257,8 @@ class ProfileView extends StatelessWidget {
         ListenableBuilder(
           listenable: CustomStatusService.instance,
           builder: (context, _) => GhostButton.secondary(
-            label:
-                CustomStatusService.instance.current?.formatted ?? 'Durum Ayarla',
+            label: CustomStatusService.instance.current?.formatted ??
+                'Durum Ayarla',
             icon: Icons.mood_rounded,
             compact: true,
             onPressed: () => showCustomStatusDialog(context),
@@ -663,9 +664,13 @@ class ProfileView extends StatelessWidget {
                   onPressed: () => GhostDonationDialog.show(context),
                 )
               : GhostButton(
-                  label: 'Bağış Yap',
+                  label: PaymentService.isEnabled ? 'Bağış Yap' : 'Yakında',
                   compact: true,
-                  onPressed: () => GhostDonationDialog.show(context),
+                  icon:
+                      PaymentService.isEnabled ? null : Icons.schedule_rounded,
+                  onPressed: PaymentService.isEnabled
+                      ? () => GhostDonationDialog.show(context)
+                      : null,
                 ),
         ],
       ),

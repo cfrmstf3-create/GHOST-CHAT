@@ -1,7 +1,7 @@
 {
-  "version": "3.6.3",
-  "build": 21,
+  "version": "3.7.0",
+  "build": 22,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.6.3: Sesli arama başlatan telefon çökmesi giderildi, ses kanalı/oluşturma admin yetkisi, canlı kanal/paylaşım/durum senkronizasyonu, Linux pencere kapatma ve mobil geri tuşu koruması."
+  "notes": "v3.7.0: Arama motoru baştan sona düzeltildi (giden arama answer yarış durumu, gelen arama push bildirimi, bildirim kapalıyken otomatik reddetme kaldırıldı, arama içi kamera/ekran E2EE, iki taraflı senkronize LiveKit SFU 4.5G kurtarma ve mikrofon devri, RTDB sızıntı düzeltmesi)."
 }
