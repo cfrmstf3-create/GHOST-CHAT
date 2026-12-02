@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -8,6 +9,9 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import '../../firebase_options.dart';
+import '../security/auth_token_manager.dart';
+import '../security/pinned_http_client.dart';
 import 'firestore_rest.dart';
 import 'push_notification_service.dart';
 
@@ -518,8 +522,9 @@ class FirestoreService {
     } else {
       try {
         final snap = await _db?.collection('user_desk').doc(uid).get();
-        if (snap != null && snap.exists)
+        if (snap != null && snap.exists) {
           doc = Map<String, dynamic>.from(snap.data() ?? {});
+        }
       } catch (_) {}
     }
     final raw = doc?['blob'];
@@ -1001,8 +1006,33 @@ class FirestoreService {
     }
   }
 
+  static DateTime _parseCreatedAt(dynamic raw) {
+    if (raw is DateTime) return raw;
+    if (raw is Timestamp) return raw.toDate();
+    if (raw is String) return DateTime.tryParse(raw) ?? DateTime(1970);
+    if (raw is int) return DateTime.fromMillisecondsSinceEpoch(raw);
+    return DateTime(1970);
+  }
+
   static Future<List<Map<String, dynamic>>> getUserPosts(String uid,
       {int limit = 20}) async {
+    if (uid.isEmpty) return [];
+    if (_rest || _db == null) {
+      final rows = await FirestoreRest.query(
+        _postsCollection,
+        where: [
+          ['authorUid', '==', uid],
+        ],
+      );
+      final mapped = rows.map((row) {
+        final copy = Map<String, dynamic>.from(row);
+        copy['id'] ??= copy['_docId'];
+        return copy;
+      }).toList()
+        ..sort((a, b) => _parseCreatedAt(b['createdAt'])
+            .compareTo(_parseCreatedAt(a['createdAt'])));
+      return mapped.take(limit).toList();
+    }
     final db = _db;
     if (db == null) return [];
     try {
@@ -1088,6 +1118,12 @@ class FirestoreService {
   }
 
   static Future<bool> isPostLiked(String postId) async {
+    if (_rest) {
+      final uid = _myUid;
+      if (uid == null || uid.isEmpty) return false;
+      final doc = await FirestoreRest.getDoc(_likesCollection, '${uid}_$postId');
+      return doc != null;
+    }
     final db = _db;
     final auth = _auth;
     if (db == null || auth == null) return false;
@@ -1105,6 +1141,46 @@ class FirestoreService {
 
   // ========== COMMENT OPERATIONS ==========
 
+  @visibleForTesting
+  static Map<String, dynamic> buildCommentPayload({
+    required String authorUid,
+    required String postId,
+    required String content,
+    String? username,
+    dynamic createdAt,
+  }) {
+    return <String, dynamic>{
+      'authorUid': authorUid,
+      'username': username ?? 'hayalet',
+      'postId': postId,
+      'content': content,
+      if (createdAt != null) 'createdAt': createdAt,
+    };
+  }
+
+  @visibleForTesting
+  static Map<String, dynamic> normalizeCommentDoc(
+    Map<String, dynamic> raw, [
+    String? docId,
+  ]) {
+    final out = Map<String, dynamic>.from(raw);
+    if (docId != null && docId.isNotEmpty) {
+      out['id'] ??= docId;
+      out['_docId'] ??= docId;
+    } else if (out['_docId'] != null) {
+      out['id'] ??= out['_docId'];
+    }
+    final author = '${out['authorUid'] ?? out['userUid'] ?? ''}';
+    final content = '${out['content'] ?? out['text'] ?? ''}';
+    if (author.isNotEmpty) {
+      out['authorUid'] = author;
+      out['userUid'] = author;
+    }
+    out['content'] = content;
+    out['text'] = content;
+    return out;
+  }
+
   static Future<String> addComment({
     required String postId,
     required String text,
@@ -1113,13 +1189,16 @@ class FirestoreService {
     if (_rest) {
       final uid = _myUid;
       if (uid == null) return '';
-      final id = await FirestoreRest.addDoc(_commentsCollection, {
-        'userUid': uid,
-        'username': username ?? 'hayalet',
-        'postId': postId,
-        'text': text,
-        'createdAt': DateTime.now(),
-      });
+      final id = await FirestoreRest.addDoc(
+        _commentsCollection,
+        buildCommentPayload(
+          authorUid: uid,
+          postId: postId,
+          content: text,
+          username: username,
+          createdAt: DateTime.now(),
+        ),
+      );
       await FirestoreRest.increment(
           _postsCollection, postId, 'commentsCount', 1);
       return id ?? '';
@@ -1131,13 +1210,15 @@ class FirestoreService {
     if (uid == null) return '';
 
     try {
-      final docRef = await db.collection(_commentsCollection).add({
-        'userUid': uid,
-        'username': username ?? 'hayalet',
-        'postId': postId,
-        'text': text,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+      final docRef = await db.collection(_commentsCollection).add(
+            buildCommentPayload(
+              authorUid: uid,
+              postId: postId,
+              content: text,
+              username: username,
+              createdAt: FieldValue.serverTimestamp(),
+            ),
+          );
 
       await db.collection(_postsCollection).doc(postId).update({
         'commentsCount': FieldValue.increment(1),
@@ -1151,6 +1232,20 @@ class FirestoreService {
 
   static Future<List<Map<String, dynamic>>> getPostComments(
       String postId) async {
+    if (postId.isEmpty) return [];
+    if (_rest || _db == null) {
+      final rows = await FirestoreRest.query(
+        _commentsCollection,
+        where: [
+          ['postId', '==', postId],
+        ],
+      );
+      final normalized =
+          rows.map((r) => normalizeCommentDoc(r)).toList()
+            ..sort((a, b) => _parseCreatedAt(a['createdAt'])
+                .compareTo(_parseCreatedAt(b['createdAt'])));
+      return normalized;
+    }
     final db = _db;
     if (db == null) return [];
     try {
@@ -1160,11 +1255,9 @@ class FirestoreService {
           .orderBy('createdAt', descending: false)
           .get();
 
-      return snapshot.docs.map((doc) {
-        final data = doc.data();
-        data['id'] = doc.id;
-        return data;
-      }).toList();
+      return snapshot.docs
+          .map((doc) => normalizeCommentDoc(doc.data(), doc.id))
+          .toList();
     } catch (_) {
       return [];
     }
@@ -1452,14 +1545,21 @@ class FirestoreService {
   // ========== BLOCK OPERATIONS ==========
 
   static Future<void> blockUser(String blockedUid) async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty || blockedUid.isEmpty) return;
+    final blockId = '${uid}_$blockedUid';
+    if (_rest) {
+      await FirestoreRest.setDoc(_blocksCollection, blockId, {
+        'blockerUid': uid,
+        'blockedUid': blockedUid,
+        'createdAt': DateTime.now(),
+      });
+      return;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return;
+    if (db == null) return;
 
     try {
-      final blockId = '${uid}_$blockedUid';
       await db.collection(_blocksCollection).doc(blockId).set({
         'blockerUid': uid,
         'blockedUid': blockedUid,
@@ -1469,27 +1569,33 @@ class FirestoreService {
   }
 
   static Future<void> unblockUser(String blockedUid) async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty || blockedUid.isEmpty) return;
+    final blockId = '${uid}_$blockedUid';
+    if (_rest) {
+      await FirestoreRest.deleteDoc(_blocksCollection, blockId);
+      return;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return;
+    if (db == null) return;
 
     try {
-      final blockId = '${uid}_$blockedUid';
       await db.collection(_blocksCollection).doc(blockId).delete();
     } catch (_) {}
   }
 
   static Future<bool> isBlocked(String otherUid) async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty || otherUid.isEmpty) return false;
+    final blockId = '${uid}_$otherUid';
+    if (_rest) {
+      final doc = await FirestoreRest.getDoc(_blocksCollection, blockId);
+      return doc != null;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return false;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return false;
+    if (db == null) return false;
 
     try {
-      final blockId = '${uid}_$otherUid';
       final doc = await db.collection(_blocksCollection).doc(blockId).get();
       return doc.exists;
     } catch (_) {
@@ -1498,11 +1604,20 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> getBlockedUsers() async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty) return [];
+    if (_rest) {
+      final docs = await FirestoreRest.query(_blocksCollection, where: [
+        ['blockerUid', '==', uid],
+      ]);
+      final uids = docs
+          .map((d) => '${d['blockedUid'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toList();
+      return await fetchUsersByIds(uids);
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return [];
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return [];
+    if (db == null) return [];
 
     try {
       final snapshot = await db
@@ -1549,6 +1664,7 @@ class FirestoreService {
     String? id,
     String ghostLife = '',
     DateTime? ghostExpiresAt,
+    bool? isEncrypted,
   }) async {
     final defaultId = id ?? 'msg_${DateTime.now().millisecondsSinceEpoch}';
     final currentUidAny = senderUid ?? _myUid;
@@ -1574,6 +1690,7 @@ class FirestoreService {
       if (ghostLife.isNotEmpty) 'ghostLife': ghostLife,
       if (ghostExpiresAt != null)
         'ghostExpiresAt': ghostExpiresAt.toIso8601String(),
+      if (isEncrypted != null) 'isEncrypted': isEncrypted,
     };
     final testOverride = sendMessageOverrideForTesting;
     if (testOverride != null) {
@@ -1626,7 +1743,10 @@ class FirestoreService {
 
   /// Mesajı düzenler ve `isEdited: true` işaretler.
   static Future<void> editMessage(
-      String messageId, String newMessageText) async {
+    String messageId,
+    String newMessageText, {
+    bool? isEncrypted,
+  }) async {
     if (messageId.isEmpty) return;
     final testOverride = editMessageOverrideForTesting;
     if (testOverride != null) {
@@ -1641,6 +1761,7 @@ class FirestoreService {
           'messageText': newMessageText,
           'isEdited': true,
           'editedAt': DateTime.now().toIso8601String(),
+          if (isEncrypted != null) 'isEncrypted': isEncrypted,
         },
         merge: true,
       );
@@ -1651,6 +1772,7 @@ class FirestoreService {
         'messageText': newMessageText,
         'isEdited': true,
         'editedAt': FieldValue.serverTimestamp(),
+        if (isEncrypted != null) 'isEncrypted': isEncrypted,
       });
     } catch (_) {}
   }
@@ -1845,6 +1967,13 @@ class FirestoreService {
   }
 
   static Future<void> markMessageAsRead(String messageId) async {
+    if (messageId.isEmpty) return;
+    if (_rest) {
+      await FirestoreRest.setDoc(
+          _messagesCollection, messageId, {'isRead': true},
+          merge: true);
+      return;
+    }
     final db = _db;
     if (db == null) return;
     try {
@@ -1855,11 +1984,18 @@ class FirestoreService {
   }
 
   static Future<int> getUnreadMessageCount(String otherUid) async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty || otherUid.isEmpty) return 0;
+    if (_rest) {
+      final docs = await FirestoreRest.query(_messagesCollection, where: [
+        ['senderUid', '==', otherUid],
+        ['receiverUid', '==', uid],
+        ['isRead', '==', false],
+      ]);
+      return docs.length;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return 0;
-    final uid = auth.currentUser?.uid;
-    if (uid == null) return 0;
+    if (db == null) return 0;
 
     try {
       final snapshot = await db
@@ -1955,12 +2091,18 @@ class FirestoreService {
   }
 
   static Future<int> getUnreadNotificationCount() async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty) return 0;
+    if (_rest) {
+      final docs = await FirestoreRest.query(_notificationsCollection, where: [
+        ['userUid', '==', uid],
+        ['isRead', '==', false],
+      ]);
+      return docs.length;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return 0;
+    if (db == null) return 0;
     try {
-      final uid = auth.currentUser?.uid;
-      if (uid == null) return 0;
       final snapshot = await db
           .collection(_notificationsCollection)
           .where('userUid', isEqualTo: uid)
@@ -1989,12 +2131,34 @@ class FirestoreService {
   }
 
   static Future<void> markAllNotificationsAsRead() async {
+    final uid = _myUid;
+    if (uid == null || uid.isEmpty) return;
+    if (_rest) {
+      try {
+        final docs = await FirestoreRest.query(
+          _notificationsCollection,
+          where: [
+            ['userUid', '==', uid],
+            ['isRead', '==', false],
+          ],
+        );
+        for (final doc in docs) {
+          final id = '${doc['_docId'] ?? doc['id'] ?? ''}';
+          if (id.isNotEmpty) {
+            await FirestoreRest.setDoc(
+              _notificationsCollection,
+              id,
+              {'isRead': true},
+              merge: true,
+            );
+          }
+        }
+      } catch (_) {}
+      return;
+    }
     final db = _db;
-    final auth = _auth;
-    if (db == null || auth == null) return;
+    if (db == null) return;
     try {
-      final uid = auth.currentUser?.uid;
-      if (uid == null) return;
       final snapshot = await db
           .collection(_notificationsCollection)
           .where('userUid', isEqualTo: uid)
@@ -2170,8 +2334,74 @@ class FirestoreService {
     } catch (_) {}
   }
 
+  static Future<String?> _uploadServerAssetViaRest({
+    required String objectPath,
+    required Uint8List bytes,
+    required String contentType,
+    required String uid,
+  }) async {
+    try {
+      final idToken = await AuthTokenManager.instance.getValidIdToken();
+      if (idToken == null || idToken.isEmpty) return null;
+
+      final bucket = DefaultFirebaseOptions.currentPlatform.storageBucket ??
+          'ghost-chat-ae9f9.firebasestorage.app';
+      final boundary =
+          'ghost_srv_${DateTime.now().microsecondsSinceEpoch}';
+      final metaJson = jsonEncode({
+        'name': objectPath,
+        'contentType': contentType,
+        'metadata': {'uploadedBy': uid},
+      });
+
+      final bodyBuilder = BytesBuilder(copy: false)
+        ..add(utf8.encode(
+          '--$boundary\r\n'
+          'Content-Type: application/json; charset=UTF-8\r\n\r\n'
+          '$metaJson\r\n'
+          '--$boundary\r\n'
+          'Content-Type: $contentType\r\n\r\n',
+        ))
+        ..add(bytes)
+        ..add(utf8.encode('\r\n--$boundary--\r\n'));
+
+      final uri = Uri.parse(
+        'https://firebasestorage.googleapis.com/v0/b/$bucket/o?uploadType=multipart',
+      );
+      final resp = await SecureHttp.client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'multipart/related; boundary=$boundary',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: bodyBuilder.takeBytes(),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      if (resp.statusCode != 200 && resp.statusCode != 201) {
+        return null;
+      }
+      final data = jsonDecode(resp.body);
+      final encodedPath = Uri.encodeComponent(objectPath);
+      final rawTokens = data is Map ? data['downloadTokens']?.toString() : null;
+      final token = rawTokens
+          ?.split(',')
+          .map((t) => t.trim())
+          .firstWhere((t) => t.isNotEmpty, orElse: () => '');
+      final base =
+          'https://firebasestorage.googleapis.com/v0/b/$bucket/o/$encodedPath?alt=media';
+      return (token != null && token.isNotEmpty)
+          ? '$base&token=${Uri.encodeQueryComponent(token)}'
+          : base;
+    } catch (e) {
+      debugPrint('FirestoreService._uploadServerAssetViaRest error: $e');
+      return null;
+    }
+  }
+
   /// Upload server banner image to Firebase Storage.
-  /// Returns the download URL on success, null on failure.
+  /// Returns the download URL on success, null on failure/offline.
   static Future<String?> uploadServerBanner(
       String serverId, File imageFile) async {
     try {
@@ -2189,25 +2419,43 @@ class FirestoreService {
             'Banner görseli yatay ve 3:1 ile 5:1 oranında olmalıdır. Yüklenen: ${width}x$height');
       }
 
-      final storage = FirebaseStorage.instance;
+      final uid = _myUid ?? AuthTokenManager.instance.uid;
+      if (uid == null || uid.isEmpty) return null;
+
       final path = 'servers/$serverId/banner.jpg';
-      final ref = storage.ref().child(path);
+      if (!_rest && isAvailable) {
+        try {
+          final storage = FirebaseStorage.instance;
+          final ref = storage.ref().child(path);
+          final uploadTask = await ref.putFile(
+            imageFile,
+            SettableMetadata(
+              contentType: 'image/jpeg',
+              customMetadata: {'uploadedBy': uid},
+            ),
+          );
+          return await uploadTask.ref.getDownloadURL();
+        } catch (e) {
+          debugPrint('Native uploadServerBanner failed, trying REST: $e');
+        }
+      }
 
-      final uploadTask = await ref.putFile(
-        imageFile,
-        SettableMetadata(contentType: 'image/jpeg'),
+      return await _uploadServerAssetViaRest(
+        objectPath: path,
+        bytes: bytes,
+        contentType: 'image/jpeg',
+        uid: uid,
       );
-
-      final downloadUrl = await uploadTask.ref.getDownloadURL();
-      return downloadUrl;
+    } on ArgumentError {
+      rethrow;
     } catch (e) {
       debugPrint('FirestoreService.uploadServerBanner error: $e');
-      rethrow;
+      return null;
     }
   }
 
   /// Upload server logo image to Firebase Storage.
-  /// Returns the download URL on success, null on failure.
+  /// Returns the download URL on success, null on failure/offline.
   static Future<String?> uploadServerLogo(
       String serverId, File imageFile) async {
     try {
@@ -2225,20 +2473,38 @@ class FirestoreService {
             'Logo görseli kare (yaklaşık 1:1 oran) olmalıdır. Yüklenen: ${width}x$height');
       }
 
-      final storage = FirebaseStorage.instance;
+      final uid = _myUid ?? AuthTokenManager.instance.uid;
+      if (uid == null || uid.isEmpty) return null;
+
       final path = 'servers/$serverId/logo.png';
-      final ref = storage.ref().child(path);
+      if (!_rest && isAvailable) {
+        try {
+          final storage = FirebaseStorage.instance;
+          final ref = storage.ref().child(path);
+          final uploadTask = await ref.putFile(
+            imageFile,
+            SettableMetadata(
+              contentType: 'image/png',
+              customMetadata: {'uploadedBy': uid},
+            ),
+          );
+          return await uploadTask.ref.getDownloadURL();
+        } catch (e) {
+          debugPrint('Native uploadServerLogo failed, trying REST: $e');
+        }
+      }
 
-      final uploadTask = await ref.putFile(
-        imageFile,
-        SettableMetadata(contentType: 'image/png'),
+      return await _uploadServerAssetViaRest(
+        objectPath: path,
+        bytes: bytes,
+        contentType: 'image/png',
+        uid: uid,
       );
-
-      final downloadUrl = await uploadTask.ref.getDownloadURL();
-      return downloadUrl;
+    } on ArgumentError {
+      rethrow;
     } catch (e) {
       debugPrint('FirestoreService.uploadServerLogo error: $e');
-      rethrow;
+      return null;
     }
   }
 
@@ -2434,36 +2700,49 @@ class FirestoreService {
 
   // ========== CALL & SIGNALING OPERATIONS ==========
 
-  /// Eski / askıda kalmış 'ringing' çağrıları temizle
+  /// Eski / askıda kalmış 'ringing' çağrıları temizle (yalnızca arayan kendi çağrılarını iptal eder)
   static Future<void> cancelOldRingingCalls({
     required String callerUid,
     required String receiverUid,
   }) async {
+    final currentUid = _myUid;
+    final effectiveCallerUid =
+        (currentUid != null && currentUid.isNotEmpty) ? currentUid : callerUid;
+    if (effectiveCallerUid.isEmpty) return;
+
     final db = _db;
-    if (db != null) {
+    if (!_rest && db != null) {
       try {
-        final snap1 = await db
+        final snap = await db
             .collection(_callsCollection)
-            .where('callerUid', isEqualTo: callerUid)
+            .where('callerUid', isEqualTo: effectiveCallerUid)
             .where('status', isEqualTo: 'ringing')
             .get();
-        for (final doc in snap1.docs) {
+        for (final doc in snap.docs) {
           await doc.reference
               .set({'status': 'cancelled'}, SetOptions(merge: true));
         }
-      } catch (_) {}
-      try {
-        final snap2 = await db
-            .collection(_callsCollection)
-            .where('receiverUid', isEqualTo: receiverUid)
-            .where('status', isEqualTo: 'ringing')
-            .get();
-        for (final doc in snap2.docs) {
-          await doc.reference
-              .set({'status': 'cancelled'}, SetOptions(merge: true));
-        }
+        return;
       } catch (_) {}
     }
+
+    try {
+      final docs = await FirestoreRest.query(_callsCollection, where: [
+        ['callerUid', '==', effectiveCallerUid],
+        ['status', '==', 'ringing'],
+      ]);
+      for (final d in docs) {
+        final id = '${d['callId'] ?? d['_docId'] ?? d['id'] ?? ''}';
+        if (id.isNotEmpty) {
+          await FirestoreRest.setDoc(
+            _callsCollection,
+            id,
+            {'status': 'cancelled'},
+            merge: true,
+          );
+        }
+      }
+    } catch (_) {}
   }
 
   static Future<String> initiateCall({
@@ -2758,8 +3037,11 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> fetchCommentsForPosts(
-          List<String> postIds) =>
-      FirestoreRest.queryIn(_commentsCollection, 'postId', postIds);
+      List<String> postIds) async {
+    final rows =
+        await FirestoreRest.queryIn(_commentsCollection, 'postId', postIds);
+    return rows.map((r) => normalizeCommentDoc(r)).toList();
+  }
 
   static Future<List<Map<String, dynamic>>> fetchUserMessages(String uid) =>
       FirestoreRest.query(_messagesCollection, where: [
@@ -3309,11 +3591,36 @@ class FirestoreService {
     if (uid.isEmpty) return;
     final db = _db;
     if (!_rest && db != null) {
+      for (final privDoc in const ['mfa', 'e2ee_backup', 'push', 'server_folders']) {
+        try {
+          await db.collection('users/$uid/private').doc(privDoc).delete();
+        } catch (_) {}
+      }
+      for (final subCol in const ['sessions', 'inventory']) {
+        try {
+          final snap = await db.collection('users/$uid/$subCol').get();
+          for (final doc in snap.docs) {
+            await doc.reference.delete();
+          }
+        } catch (_) {}
+      }
+      for (final querySpec in <({String col, String field})>[
+        (col: _contactsCollection, field: 'ownerUid'),
+        (col: _followsCollection, field: 'followerUid'),
+        (col: _blocksCollection, field: 'blockerUid'),
+      ]) {
+        try {
+          final snap = await db
+              .collection(querySpec.col)
+              .where(querySpec.field, isEqualTo: uid)
+              .get();
+          for (final doc in snap.docs) {
+            await doc.reference.delete();
+          }
+        } catch (_) {}
+      }
       try {
-        await db.collection('users/$uid/private').doc('mfa').delete();
-      } catch (_) {}
-      try {
-        await db.collection('users/$uid/private').doc('e2ee_backup').delete();
+        await db.collection('user_desk').doc(uid).delete();
       } catch (_) {}
       try {
         final posts = await db
@@ -3331,11 +3638,46 @@ class FirestoreService {
       } catch (_) {}
     }
 
+    for (final privDoc in const ['mfa', 'e2ee_backup', 'push', 'server_folders']) {
+      try {
+        await FirestoreRest.deleteDoc('users/$uid/private', privDoc);
+      } catch (_) {}
+    }
+    for (final subCol in const ['sessions', 'inventory']) {
+      try {
+        final docs = await FirestoreRest.queryUnder('users/$uid', subCol);
+        for (final doc in docs) {
+          final id = '${doc['_docId'] ?? doc['id'] ?? doc['itemId'] ?? ''}';
+          if (id.isNotEmpty) {
+            await FirestoreRest.deleteDoc('users/$uid/$subCol', id);
+          }
+        }
+      } catch (_) {}
+    }
+    for (final querySpec in <({String col, String field})>[
+      (col: _contactsCollection, field: 'ownerUid'),
+      (col: _followsCollection, field: 'followerUid'),
+      (col: _blocksCollection, field: 'blockerUid'),
+      (col: _postsCollection, field: 'authorUid'),
+    ]) {
+      try {
+        final docs = await FirestoreRest.query(
+          querySpec.col,
+          where: [
+            [querySpec.field, '==', uid],
+          ],
+          limit: 50,
+        );
+        for (final doc in docs) {
+          final id = '${doc['_docId'] ?? doc['id'] ?? ''}';
+          if (id.isNotEmpty) {
+            await FirestoreRest.deleteDoc(querySpec.col, id);
+          }
+        }
+      } catch (_) {}
+    }
     try {
-      await FirestoreRest.deleteDoc('users/$uid/private', 'mfa');
-    } catch (_) {}
-    try {
-      await FirestoreRest.deleteDoc('users/$uid/private', 'e2ee_backup');
+      await FirestoreRest.deleteDoc('user_desk', uid);
     } catch (_) {}
     try {
       await FirestoreRest.deleteDoc(_usersCollection, uid);

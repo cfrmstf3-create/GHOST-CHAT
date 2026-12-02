@@ -9,6 +9,7 @@ import '../../../../core/services/community_desk.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
 import 'server_common.dart';
 
 /// Diyalog başlığı: ikon + başlık + kapatma.
@@ -162,7 +163,9 @@ class CodeBox extends StatelessWidget {
 
 /// Kanal oluşturma diyaloğu. Onaylanırsa `(ad, tür)` döner.
 class CreateChannelDialog extends StatefulWidget {
-  const CreateChannelDialog({super.key});
+  final Future<bool> Function()? adminCheck;
+
+  const CreateChannelDialog({super.key, this.adminCheck});
 
   @override
   State<CreateChannelDialog> createState() => _CreateChannelDialogState();
@@ -172,6 +175,8 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
   final TextEditingController _nameCtrl = TextEditingController();
   String _kind = 'text';
   String _world = 'fish';
+  bool _isAdmin = false;
+  bool _checkingAdmin = true;
 
   static const _worlds = <(String, String)>[
     ('fish', 'Balık iskelesi'),
@@ -182,6 +187,29 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _loadAdminStatus();
+  }
+
+  Future<void> _loadAdminStatus() async {
+    var ok = false;
+    try {
+      ok = await (widget.adminCheck ?? AdminPanelView.isCurrentUserAdmin)();
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isAdmin = ok;
+      _checkingAdmin = false;
+      if (!ok && _kind == 'world') {
+        _kind = 'text';
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _nameCtrl.dispose();
     super.dispose();
@@ -190,6 +218,7 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
   void _submit() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
+    if (_kind == 'world' && !_isAdmin) return;
     final voice = _kind == 'voice' || _kind == 'stage' || _kind == 'world';
     final type = voice ? 'voice' : 'text';
     final world = _kind == 'world' ? _world : '';
@@ -260,11 +289,17 @@ class _CreateChannelDialogState extends State<CreateChannelDialog> {
           _TypeOption(
             icon: Icons.view_in_ar_rounded,
             title: '3D oda',
-            subtitle: 'Yürü, otur, yakınındakini daha yüksek duy',
-            selected: _kind == 'world',
+            badge: 'Yakında (Admin Önizleme)',
+            subtitle: _isAdmin
+                ? 'Yürü, otur, yakınındakini daha yüksek duy'
+                : (_checkingAdmin
+                    ? 'Yönetici yetkisi kontrol ediliyor...'
+                    : 'Yakında açılacak — şimdilik yalnızca admin önizlemesine açık'),
+            selected: _isAdmin && _kind == 'world',
+            enabled: _isAdmin,
             onTap: () => setState(() => _kind = 'world'),
           ),
-          if (_kind == 'world') ...[
+          if (_isAdmin && _kind == 'world') ...[
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -317,58 +352,110 @@ class _TypeOption extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+  final String? badge;
   final bool selected;
+  final bool enabled;
   final VoidCallback onTap;
 
   const _TypeOption({
     required this.icon,
     required this.title,
     required this.subtitle,
+    this.badge,
     required this.selected,
+    this.enabled = true,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: selected ? AppColors.accentSoft : AppColors.surfaceAlt,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        side:
-            BorderSide(color: selected ? AppColors.accent : Colors.transparent),
-      ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              Icon(icon, size: 22, color: AppColors.textSecondary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
+    final activeSelected = enabled && selected;
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.62,
+      child: Material(
+        color: activeSelected ? AppColors.accentSoft : AppColors.surfaceAlt,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          side: BorderSide(
+            color: activeSelected ? AppColors.accent : Colors.transparent,
+          ),
+        ),
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(icon, size: 22, color: AppColors.textSecondary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: TextStyle(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                          if (badge != null)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primaryNeonPurple
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: AppColors.primaryNeonPurple
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Text(
+                                badge!,
+                                style: TextStyle(
+                                  color: AppColors.primaryNeonPurple,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
                         style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14)),
-                    Text(subtitle,
-                        style: TextStyle(
-                            color: AppColors.textSecondary, fontSize: 12.5)),
-                  ],
+                          color: AppColors.textSecondary,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Icon(
-                selected
-                    ? Icons.radio_button_checked_rounded
-                    : Icons.radio_button_off_rounded,
-                size: 20,
-                color: selected ? AppColors.accent : AppColors.textMuted,
-              ),
-            ],
+                const SizedBox(width: 8),
+                Icon(
+                  !enabled
+                      ? Icons.lock_outline_rounded
+                      : (activeSelected
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded),
+                  size: 20,
+                  color:
+                      activeSelected ? AppColors.accent : AppColors.textMuted,
+                ),
+              ],
+            ),
           ),
         ),
       ),

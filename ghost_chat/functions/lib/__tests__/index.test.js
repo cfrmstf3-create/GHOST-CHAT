@@ -388,4 +388,111 @@ function signBody(rawBody, secret) {
     strict_1.default.equal(store.get(`channel_messages/${id1}`)?.channelId, 'ch_valid');
     strict_1.default.equal(store.get(`channel_messages/${id2}`)?.text, 'Deploy #2');
 });
+(0, node_test_1.default)('signLivekitJwt produces valid HS256 JWT with LiveKit video grants', () => {
+    const token = (0, index_1.signLivekitJwt)({
+        apiKey: 'lk_key_test',
+        apiSecret: 'lk_secret_test',
+        identity: 'user_42',
+        name: 'Ada Lovelace',
+        room: 'call_room_99',
+        ttlSeconds: 1800,
+        nowSec: 1700000000,
+    });
+    const parts = token.split('.');
+    strict_1.default.equal(parts.length, 3);
+    const decodeB64Url = (s) => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+    const header = decodeB64Url(parts[0]);
+    strict_1.default.equal(header.alg, 'HS256');
+    strict_1.default.equal(header.typ, 'JWT');
+    const payload = decodeB64Url(parts[1]);
+    strict_1.default.equal(payload.iss, 'lk_key_test');
+    strict_1.default.equal(payload.sub, 'user_42');
+    strict_1.default.equal(payload.jti, 'user_42');
+    strict_1.default.equal(payload.name, 'Ada Lovelace');
+    strict_1.default.equal(payload.iat, 1700000000);
+    strict_1.default.equal(payload.nbf, 1700000000);
+    strict_1.default.equal(payload.exp, 1700001800);
+    strict_1.default.deepEqual(payload.video, {
+        roomJoin: true,
+        room: 'call_room_99',
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+    });
+    const expectedSig = crypto
+        .createHmac('sha256', 'lk_secret_test')
+        .update(`${parts[0]}.${parts[1]}`, 'utf8')
+        .digest('base64url');
+    strict_1.default.equal(parts[2], expectedSig);
+});
+(0, node_test_1.default)('verifyLivekitRoomAccess enforces call participant, server membership, and admin-only world rooms', async () => {
+    const { db } = createFakeFirestore({
+        'calls/c_1': { callerUid: 'u_alice', receiverUid: 'u_bob' },
+        'servers/srv_1': { ownerId: 'u_owner', bannedIds: ['u_banned'] },
+        'server_members/srv_1_u_member': { userId: 'u_member', serverId: 'srv_1' },
+        'channels/ch_voice': { serverId: 'srv_1', type: 'voice' },
+        'channels/ch_world': { serverId: 'srv_1', type: 'voice', world: 'fish' },
+    });
+    // 1-on-1 call rooms
+    await (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_alice' }, 'call_c_1');
+    await (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_bob' }, 'call_c_1');
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_intruder' }, 'call_c_1'), (err) => err.code === 'permission-denied');
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_alice' }, 'call_missing'), (err) => err.code === 'not-found');
+    // Regular voice channel: member & owner allowed, non-member & banned rejected
+    await (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_member' }, 'ch_voice');
+    await (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_owner' }, 'ch_voice');
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_outsider' }, 'ch_voice'), (err) => err.code === 'permission-denied');
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_banned' }, 'ch_voice'), (err) => err.code === 'permission-denied');
+    // 3D world channel: non-admin owner/member rejected, admin allowed
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_owner' }, 'ch_world'), (err) => err.code === 'permission-denied');
+    await strict_1.default.rejects(() => (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_member' }, 'ch_world'), (err) => err.code === 'permission-denied');
+    await (0, index_1.verifyLivekitRoomAccess)(db, { uid: 'u_admin', token: { admin: true } }, 'ch_world');
+});
+(0, node_test_1.default)('handleCreateLivekitToken enforces auth, returns failed-precondition (503) when unconfigured, and issues signed JWT', async () => {
+    const { db } = createFakeFirestore({
+        'calls/call_ok': { callerUid: 'u1', receiverUid: 'u2' },
+        'servers/srv_1': { ownerId: 'u_owner', bannedIds: [] },
+        'channels/ch_world': { serverId: 'srv_1', type: 'voice', world: 'camp' },
+    });
+    // Unauthenticated caller rejected
+    await strict_1.default.rejects(() => (0, index_1.handleCreateLivekitToken)({ room: 'call_call_ok' }, null, {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+    }), (err) => err.code === 'unauthenticated');
+    // Invalid room name rejected
+    await strict_1.default.rejects(() => (0, index_1.handleCreateLivekitToken)({ room: 'bad/room name' }, { uid: 'u1' }, {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+    }), (err) => err.code === 'invalid-argument');
+    // Missing LIVEKIT_API_KEY / LIVEKIT_API_SECRET cleanly fails with failed-precondition (HTTP 503)
+    await strict_1.default.rejects(() => (0, index_1.handleCreateLivekitToken)({ room: 'call_call_ok' }, { uid: 'u1' }, {
+        db,
+        apiKey: '',
+        apiSecret: '',
+        sfuUrl: 'wss://lk.example.com',
+    }), (err) => err.code === 'failed-precondition');
+    // Admin-only world channel blocked for non-admin
+    await strict_1.default.rejects(() => (0, index_1.handleCreateLivekitToken)({ room: 'ch_world' }, { uid: 'u_owner' }, {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+    }), (err) => err.code === 'permission-denied');
+    // Valid authorized request returns signed JWT
+    const res = await (0, index_1.handleCreateLivekitToken)({ room: 'call_call_ok', name: 'Kullanıcı 1' }, { uid: 'u1' }, {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+        nowSec: () => 1700000100,
+    });
+    strict_1.default.equal(res.url, 'wss://lk.example.com');
+    strict_1.default.equal(res.room, 'call_call_ok');
+    strict_1.default.equal(res.identity, 'u1');
+    strict_1.default.equal(res.token.split('.').length, 3);
+});
 //# sourceMappingURL=index.test.js.map

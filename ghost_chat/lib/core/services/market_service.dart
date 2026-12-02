@@ -6,6 +6,9 @@ import '../data/country_flags_data.dart';
 import '../data/effect_data.dart';
 import '../models/market_item_model.dart';
 import '../models/user_inventory_model.dart';
+import '../security/auth_token_manager.dart';
+import 'firestore_rest.dart';
+import 'firestore_service.dart';
 import 'payment_service.dart';
 
 /// Market servisi - market ürünleri ve kullanıcı envanterini yönetir.
@@ -15,6 +18,10 @@ class MarketService extends ChangeNotifier {
 
   // Lazy: Firebase başlatılana kadar erişilmez
   FirebaseFirestore get _firestore => FirebaseFirestore.instance;
+  bool get _useRest => !FirestoreService.isAvailable;
+  bool get _canRest =>
+      (FirestoreService.restUid ?? AuthTokenManager.instance.uid ?? '')
+          .isNotEmpty;
 
   List<MarketItemModel> _allItems = [];
   Map<String, UserInventoryModel> _userInventory = {};
@@ -88,12 +95,27 @@ class MarketService extends ChangeNotifier {
 
       // Firestore'dan ek ürünler yüklenebilir (opsiyonel)
       try {
-        final snapshot = await _firestore.collection('marketplace').get();
-        for (final doc in snapshot.docs) {
-          try {
-            items.add(MarketItemModel.fromJson(doc.data()));
-          } catch (e) {
-            debugPrint('Market ürünü ayrıştırma hatası: $e');
+        if (_useRest) {
+          if (_canRest) {
+            final docs = await FirestoreRest.query('marketplace');
+            for (final doc in docs) {
+              try {
+                final mapped = Map<String, dynamic>.from(doc);
+                mapped['id'] ??= mapped['_docId'];
+                items.add(MarketItemModel.fromJson(mapped));
+              } catch (e) {
+                debugPrint('Market ürünü ayrıştırma hatası: $e');
+              }
+            }
+          }
+        } else {
+          final snapshot = await _firestore.collection('marketplace').get();
+          for (final doc in snapshot.docs) {
+            try {
+              items.add(MarketItemModel.fromJson(doc.data()));
+            } catch (e) {
+              debugPrint('Market ürünü ayrıştırma hatası: $e');
+            }
           }
         }
       } catch (e) {
@@ -113,17 +135,32 @@ class MarketService extends ChangeNotifier {
 
   /// Kullanıcı envanterini yükler.
   Future<void> loadUserInventory(String userId) async {
+    if (userId.isEmpty) return;
     try {
-      final snapshot = await _firestore
-          .collection('users')
-          .doc(userId)
-          .collection('inventory')
-          .get();
+      if (_useRest) {
+        if (_canRest) {
+          final docs =
+              await FirestoreRest.queryUnder('users/$userId', 'inventory');
+          final loaded = <String, UserInventoryModel>{};
+          for (final doc in docs) {
+            final itemId = '${doc['itemId'] ?? doc['_docId'] ?? ''}';
+            if (itemId.isEmpty) continue;
+            loaded[itemId] = UserInventoryModel.fromJson(doc);
+          }
+          _userInventory = loaded;
+        }
+      } else {
+        final snapshot = await _firestore
+            .collection('users')
+            .doc(userId)
+            .collection('inventory')
+            .get();
 
-      _userInventory = {
-        for (final doc in snapshot.docs)
-          doc.id: UserInventoryModel.fromJson(doc.data())
-      };
+        _userInventory = {
+          for (final doc in snapshot.docs)
+            doc.id: UserInventoryModel.fromJson(doc.data())
+        };
+      }
 
       // Ücretsiz ürünleri otomatik ekle (bayraklar)
       await _autoGrantFreeItems(userId);
@@ -186,6 +223,14 @@ class MarketService extends ChangeNotifier {
         final writer = freeInventoryWriterOverrideForTesting;
         if (writer != null) {
           await writer(userId, item.id, payload);
+        } else if (_useRest) {
+          if (_canRest) {
+            await FirestoreRest.setDoc(
+              'users/$userId/inventory',
+              item.id,
+              payload,
+            );
+          }
         } else {
           await _firestore
               .collection('users')
@@ -244,6 +289,10 @@ class MarketService extends ChangeNotifier {
       final fetcher = inventoryDocFetcherOverrideForTesting;
       if (fetcher != null) {
         data = await fetcher(userId, itemId);
+      } else if (_useRest) {
+        if (_canRest) {
+          data = await FirestoreRest.getDoc('users/$userId/inventory', itemId);
+        }
       } else {
         final snap = await _firestore
             .collection('users')
@@ -310,24 +359,46 @@ class MarketService extends ChangeNotifier {
       // Aynı tipteki diğer ürünleri çıkar
       for (final entry in _userInventory.entries) {
         if (entry.value.itemType == type && entry.value.equipped) {
-          await _firestore
-              .collection('users')
-              .doc(userId)
-              .collection('inventory')
-              .doc(entry.key)
-              .update({'equipped': false});
+          if (_useRest) {
+            if (_canRest) {
+              await FirestoreRest.setDoc(
+                'users/$userId/inventory',
+                entry.key,
+                {'equipped': false},
+                merge: true,
+              );
+            }
+          } else {
+            await _firestore
+                .collection('users')
+                .doc(userId)
+                .collection('inventory')
+                .doc(entry.key)
+                .update({'equipped': false});
+          }
 
           _userInventory[entry.key] = entry.value.copyWith(equipped: false);
         }
       }
 
       // Yeni ürünü kuşan
-      await _firestore
-          .collection('users')
-          .doc(userId)
-          .collection('inventory')
-          .doc(itemId)
-          .update({'equipped': true});
+      if (_useRest) {
+        if (_canRest) {
+          await FirestoreRest.setDoc(
+            'users/$userId/inventory',
+            itemId,
+            {'equipped': true},
+            merge: true,
+          );
+        }
+      } else {
+        await _firestore
+            .collection('users')
+            .doc(userId)
+            .collection('inventory')
+            .doc(itemId)
+            .update({'equipped': true});
+      }
 
       if (_userInventory.containsKey(itemId)) {
         _userInventory[itemId] =
@@ -344,12 +415,23 @@ class MarketService extends ChangeNotifier {
   /// Ürünü çıkar.
   Future<void> unequipItem(String userId, String itemId) async {
     try {
-      await _firestore
-          .collection('users')
-          .doc(userId)
-          .collection('inventory')
-          .doc(itemId)
-          .update({'equipped': false});
+      if (_useRest) {
+        if (_canRest) {
+          await FirestoreRest.setDoc(
+            'users/$userId/inventory',
+            itemId,
+            {'equipped': false},
+            merge: true,
+          );
+        }
+      } else {
+        await _firestore
+            .collection('users')
+            .doc(userId)
+            .collection('inventory')
+            .doc(itemId)
+            .update({'equipped': false});
+      }
 
       if (_userInventory.containsKey(itemId)) {
         _userInventory[itemId] =

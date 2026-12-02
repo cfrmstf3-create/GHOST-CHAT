@@ -6,6 +6,10 @@ import 'dart:ui' as ui;
 
 import '../../../../core/services/voice_mesh_service.dart';
 
+bool isFlutterTestEnvironment() =>
+    const bool.fromEnvironment('FLUTTER_TEST') ||
+    Platform.environment['FLUTTER_TEST'] == 'true';
+
 String? unityPlayerPath() {
   final env = Platform.environment['GHOST_UNITY_PLAYER'];
   if (env != null && env.isNotEmpty && _playerReady(env)) return env;
@@ -116,7 +120,7 @@ class UnityRoom {
       _send({
         'op': 'hello',
         'map': _map,
-        'name': _safe(name),
+        'name': name,
       });
       return true;
     } catch (error) {
@@ -182,19 +186,37 @@ class UnityRoom {
 
   void peers(List<VoicePeerState> people) {
     if (!live) return;
-    _send({
+    _send(buildPeersMessage(people));
+  }
+
+  static Map<String, Object?> buildPeersMessage(List<VoicePeerState> people) {
+    return {
       'op': 'peers',
       'list': [
         for (final peer in people.take(8))
           {
-            'uid': _safe(peer.uid),
-            'name': _safe(peer.name),
+            'uid': peer.uid,
+            'name': peer.name,
             'x': peer.x,
             'y': peer.y,
             'seat': peer.seat,
           },
       ],
-    });
+    };
+  }
+
+  static ({double x, double z, int seat})? parsePlaceMessage(String text) {
+    try {
+      final msg = jsonDecode(text);
+      if (msg is! Map || msg['op'] != 'place') return null;
+      final x = msg['x'];
+      final z = msg['z'];
+      final seat = msg['seat'];
+      if (x is! num || z is! num || seat is! num) return null;
+      return (x: x.toDouble(), z: z.toDouble(), seat: seat.toInt());
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> stop() async {
@@ -214,7 +236,12 @@ class UnityRoom {
   void _send(Map<String, Object?> message) {
     final socket = _socket;
     if (socket == null || _closed) return;
-    final body = utf8.encode(jsonEncode(message));
+    final List<int> body;
+    try {
+      body = utf8.encode(jsonEncode(message));
+    } catch (_) {
+      return;
+    }
     final head = ByteData(8);
     head.setUint32(0, 1);
     head.setUint32(4, body.length);
@@ -234,7 +261,7 @@ class UnityRoom {
       final view = ByteData.sublistView(bytes, offset, offset + 8);
       final type = view.getUint32(0);
       final len = view.getUint32(4);
-      if (len < 0 || len > 8 * 1024 * 1024) {
+      if (len > 8 * 1024 * 1024) {
         _drop();
         return;
       }
@@ -244,7 +271,7 @@ class UnityRoom {
       );
       offset += 8 + len;
       if (type == 1) {
-        _onJson(utf8.decode(payload));
+        _onJson(utf8.decode(payload, allowMalformed: true));
       } else if (type == 2) {
         _pendingJpeg = payload;
         if (!_decoding) unawaited(_pump());
@@ -259,15 +286,9 @@ class UnityRoom {
   }
 
   void _onJson(String text) {
-    try {
-      final msg = jsonDecode(text);
-      if (msg is! Map || msg['op'] != 'place') return;
-      onPlace(
-        (msg['x'] as num).toDouble(),
-        (msg['z'] as num).toDouble(),
-        (msg['seat'] as num).toInt(),
-      );
-    } catch (_) {}
+    final place = parsePlaceMessage(text);
+    if (place == null) return;
+    onPlace(place.x, place.z, place.seat);
   }
 
   Future<void> _pump() async {
@@ -293,9 +314,6 @@ class UnityRoom {
     live = false;
     if (!_closed) onLost();
   }
-
-  static String _safe(String value) =>
-      value.replaceAll('"', '').replaceAll('\\', '').replaceAll('\n', ' ');
 }
 
 void debugNote(String message) {

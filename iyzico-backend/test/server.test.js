@@ -7,6 +7,7 @@ const {
   app,
   isOriginAllowed,
   verifyWebhookSignature,
+  signLiveKitJwt,
 } = require('../server');
 
 function requestJson(server, method, path, { headers = {}, body = null } = {}) {
@@ -62,7 +63,14 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
   try {
     const health = await requestJson(server, 'GET', '/');
     assert.equal(health.status, 200);
-    assert.equal(JSON.parse(health.body).status, 'ok');
+    const healthJson = JSON.parse(health.body);
+    assert.equal(healthJson.status, 'ok');
+    assert.equal(typeof healthJson.services.livekit, 'boolean');
+    assert.equal(typeof healthJson.services.turn, 'boolean');
+    assert.equal(typeof healthJson.services.fcmPush, 'boolean');
+
+    const healthAlias = await requestJson(server, 'GET', '/health');
+    assert.equal(healthAlias.status, 200);
 
     // Protected endpoints reject unauthenticated requests (401 or 500 if Firebase Admin not configured)
     const payRes = await requestJson(server, 'POST', '/create-payment', {
@@ -75,6 +83,19 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
     });
     assert.ok([401, 500].includes(marketRes.status));
 
+    const livekitRes = await requestJson(server, 'POST', '/api/livekit/token', {
+      body: { room: 'test-room' },
+    });
+    assert.ok([401, 500].includes(livekitRes.status));
+
+    const turnRes = await requestJson(server, 'GET', '/api/turn/credentials');
+    assert.ok([401, 500].includes(turnRes.status));
+
+    const pushRes = await requestJson(server, 'POST', '/api/push/send', {
+      body: { targetUid: 'user_2', title: 'Hi', body: 'Test' },
+    });
+    assert.ok([401, 500].includes(pushRes.status));
+
     // Webhook rejects missing/invalid signature with 403
     const webhookRes = await requestJson(server, 'POST', '/payment-callback', {
       headers: { 'x-iyzico-signature': 'forged' },
@@ -84,4 +105,21 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('signLiveKitJwt creates a valid 3-part HS256 JWT with video grant', () => {
+  const jwt = signLiveKitJwt({
+    apiKey: 'API_TEST_KEY',
+    apiSecret: 'super-secret-value',
+    identity: 'uid-42',
+    name: 'Ghost',
+    room: 'voice-room-1',
+  });
+  const parts = jwt.split('.');
+  assert.equal(parts.length, 3);
+  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  assert.equal(payload.iss, 'API_TEST_KEY');
+  assert.equal(payload.sub, 'uid-42');
+  assert.equal(payload.video.room, 'voice-room-1');
+  assert.equal(payload.video.roomJoin, true);
 });

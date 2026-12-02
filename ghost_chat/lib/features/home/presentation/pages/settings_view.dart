@@ -227,11 +227,7 @@ class _SettingsViewState extends State<SettingsView> {
         ),
         for (final s in group.sections)
           // Admin panelini yalnızca admin kullanıcılara göster
-          if (s.id != 10 ||
-              _hasAdminClaim ||
-              (AppDataService.instance.currentUser.badge
-                  .toLowerCase()
-                  .contains('admin')))
+          if (s.id != 10 || _hasAdminClaim)
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: GhostListTile(
@@ -523,11 +519,7 @@ class _SettingsViewState extends State<SettingsView> {
           child: Column(
             children: [
               for (final s in group.sections)
-                if (s.id != 10 ||
-                    _hasAdminClaim ||
-                    (AppDataService.instance.currentUser.badge
-                        .toLowerCase()
-                        .contains('admin')))
+                if (s.id != 10 || _hasAdminClaim)
                   GhostListTile(
                     icon: s.icon,
                     title: s.title,

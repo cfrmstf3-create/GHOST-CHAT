@@ -3,6 +3,7 @@ const cors = require('cors');
 const Iyzipay = require('iyzipay');
 const { initializeApp, getApps, cert } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const { getMessaging } = require('firebase-admin/messaging');
 const { getStorage } = require('firebase-admin/storage');
 const helmet = require('helmet');
 const { body, validationResult } = require('express-validator');
@@ -154,17 +155,38 @@ const PLANS = {
   onetime: { price: '100.00', name: 'Tek Seferlik Bağış' },
 };
 
-// Health check
-app.get('/', generalLimiter, (req, res) => {
-  res.json({
+function isTurnConfigured() {
+  return Boolean(
+    (process.env.CLOUDFLARE_TURN_TOKEN_ID && process.env.CLOUDFLARE_TURN_API_TOKEN) ||
+    (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) ||
+    process.env.TURN_URL
+  );
+}
+
+function buildHealthPayload() {
+  return {
     status: 'ok',
-    message: 'Ghost Chat İyzico Backend',
+    message: 'Ghost Chat Backend',
     timestamp: new Date().toISOString(),
     security: {
       rateLimiting: 'enabled',
       authentication: hasFirebaseApp() ? 'enabled' : 'disabled',
     },
-  });
+    services: {
+      livekit: Boolean(process.env.LIVEKIT_API_SECRET),
+      turn: isTurnConfigured(),
+      fcmPush: hasFirebaseApp(),
+    },
+  };
+}
+
+// Health check
+app.get('/', generalLimiter, (req, res) => {
+  res.json(buildHealthPayload());
+});
+
+app.get('/health', generalLimiter, (req, res) => {
+  res.json(buildHealthPayload());
 });
 
 // Supporter ödeme başlat
@@ -755,14 +777,203 @@ app.post('/api/livekit/token', authMiddleware, generalLimiter, (req, res) => {
     success: true,
     url: livekitUrl,
     token,
+    room,
+    identity: req.user.uid,
   });
 });
+
+// Dinamik WebRTC TURN kimlik bilgileri (Spark planı uyumlu — Blaze gerektirmez).
+// Öncelik sırası:
+// 1. Cloudflare Calls TURN (1 TB/ay ücretsiz)
+// 2. Metered TURN API (50 GB/ay ücretsiz)
+// 3. Doğrudan TURN_URL / TURN_USERNAME / TURN_CREDENTIAL ortam değişkenleri
+app.get('/api/turn/credentials', authMiddleware, generalLimiter, async (req, res) => {
+  try {
+    const cfTokenId = (process.env.CLOUDFLARE_TURN_TOKEN_ID || '').trim();
+    const cfApiToken = (process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
+    if (cfTokenId && cfApiToken) {
+      const cfResp = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfApiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ttl: 3600 }),
+          signal: AbortSignal.timeout(6000),
+        }
+      );
+      if (cfResp.ok) {
+        const data = await cfResp.json();
+        const iceServers = Array.isArray(data?.iceServers) ? data.iceServers : [];
+        if (iceServers.length > 0) {
+          return res.json({ success: true, provider: 'cloudflare', iceServers });
+        }
+      }
+    }
+
+    const meteredDomain = (process.env.METERED_DOMAIN || '').trim();
+    const meteredApiKey = (process.env.METERED_API_KEY || '').trim();
+    if (meteredDomain && meteredApiKey) {
+      const mResp = await fetch(
+        `https://${encodeURIComponent(meteredDomain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredApiKey)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (mResp.ok) {
+        const iceServers = await mResp.json();
+        if (Array.isArray(iceServers) && iceServers.length > 0) {
+          return res.json({ success: true, provider: 'metered', iceServers });
+        }
+      }
+    }
+
+    const turnUrl = (process.env.TURN_URL || '').trim();
+    if (turnUrl) {
+      const turnUsername = (process.env.TURN_USERNAME || '').trim();
+      const turnCredential = (process.env.TURN_CREDENTIAL || '').trim();
+      const urls = turnUrl.includes('transport=')
+        ? [turnUrl]
+        : [turnUrl, `${turnUrl}?transport=tcp`];
+      const serverEntry = {
+        urls,
+        ...(turnUsername ? { username: turnUsername } : {}),
+        ...(turnCredential ? { credential: turnCredential } : {}),
+      };
+      return res.json({
+        success: true,
+        provider: 'static',
+        iceServers: [serverEntry],
+      });
+    }
+
+    return res.status(503).json({
+      success: false,
+      error: 'TURN sunucusu yapılandırılmamış (LiveKit SFU fallback aktif).',
+    });
+  } catch (error) {
+    console.error('❌ TURN credential error:', error.message);
+    return res.status(502).json({
+      success: false,
+      error: 'TURN kimlik bilgileri alınamadı.',
+    });
+  }
+});
+
+// Spark planı uyumlu FCM Push Bildirim Relay (Cloud Functions / Blaze gerektirmez).
+app.post(
+  '/api/push/send',
+  authMiddleware,
+  generalLimiter,
+  [
+    body('targetUid').isString().trim().isLength({ min: 1, max: 128 }),
+    body('title').isString().trim().isLength({ min: 1, max: 120 }),
+    body('body').isString().trim().isLength({ min: 1, max: 300 }),
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Geçersiz bildirim parametreleri',
+      });
+    }
+
+    if (!hasFirebaseApp()) {
+      return res.status(503).json({
+        success: false,
+        error: 'Firebase Admin SDK yapılandırılmamış.',
+      });
+    }
+
+    const targetUid = String(req.body.targetUid).trim();
+    const title = String(req.body.title).trim().slice(0, 120);
+    const bodyText = String(req.body.body).trim().slice(0, 300);
+
+    if (targetUid === req.user.uid) {
+      return res.json({ success: true, sent: 0 });
+    }
+
+    try {
+      const db = getFirestore();
+      const pushRef = db.doc(`users/${targetUid}/private/push`);
+      const snap = await pushRef.get();
+      const rawTokens = snap.exists ? snap.data()?.tokens : null;
+      const tokens = Array.isArray(rawTokens)
+        ? rawTokens
+            .filter((t) => typeof t === 'string' && t.trim().length > 20)
+            .slice(0, 20)
+        : [];
+
+      if (tokens.length === 0) {
+        return res.json({ success: true, sent: 0 });
+      }
+
+      const safeData = {
+        fromUid: String(req.user.uid),
+        title,
+        body: bodyText,
+      };
+      if (req.body.data && typeof req.body.data === 'object') {
+        for (const [k, v] of Object.entries(req.body.data)) {
+          if (typeof k === 'string' && k.length <= 32 && v != null) {
+            safeData[k] = String(v).slice(0, 200);
+          }
+        }
+      }
+
+      const response = await getMessaging().sendEachForMulticast({
+        tokens,
+        notification: { title, body: bodyText },
+        data: safeData,
+        android: {
+          priority: 'high',
+          notification: { channelId: 'ghost_chat_messages' },
+        },
+        apns: {
+          payload: { aps: { sound: 'default' } },
+        },
+      });
+
+      const invalidTokens = [];
+      response.responses.forEach((r, idx) => {
+        if (!r.success) {
+          const code = r.error?.code || '';
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            invalidTokens.push(tokens[idx]);
+          }
+        }
+      });
+
+      if (invalidTokens.length > 0) {
+        await pushRef.update({
+          tokens: FieldValue.arrayRemove(...invalidTokens),
+        });
+      }
+
+      return res.json({
+        success: true,
+        sent: response.successCount,
+        failed: response.failureCount,
+      });
+    } catch (error) {
+      console.error('❌ FCM push send error:', error.message);
+      return res.status(500).json({
+        success: false,
+        error: 'Bildirim gönderilemedi.',
+      });
+    }
+  }
+);
 
 let server = null;
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
   server = app.listen(PORT, () => {
-    console.log(`🚀 Ghost Chat İyzico Backend çalışıyor: ${PORT}`);
+    console.log(`🚀 Ghost Chat Backend çalışıyor: ${PORT}`);
     console.log(`📦 İyzico URI: ${iyzicoUri}`);
   });
   server.maxHeadersCount = 100;
@@ -776,4 +987,6 @@ module.exports = {
   server,
   isOriginAllowed,
   verifyWebhookSignature,
+  signLiveKitJwt,
+  isTurnConfigured,
 };

@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../security/webrtc_e2ee_service.dart';
 import 'app_data_service.dart';
 import 'livekit_bridge_service.dart';
 import 'voice_fx_service.dart';
@@ -36,6 +39,9 @@ class VoicePeerState {
   MediaStream? remoteStream;
   bool remoteDescSet = false;
   final List<RTCIceCandidate> pendingCandidates = [];
+  final List<FrameCryptor> frameCryptors = [];
+  final Set<String> attachedCryptorIds = {};
+  String? e2eeCallId;
 
   VoicePeerState({
     required this.uid,
@@ -288,6 +294,44 @@ class VoiceMeshService extends ChangeNotifier {
   MediaStream? _localVideoStream;
   bool _ownsLocalAudioStream = false;
 
+  Uint8List? _roomKeyBytes;
+  KeyProvider? _roomKeyProvider;
+  bool _enablePeerE2EE = false;
+
+  @visibleForTesting
+  FrameCryptorFactory? cryptorFactoryForTest;
+
+  bool get isRoomE2EEActive =>
+      (_roomKeyBytes != null || _enablePeerE2EE) &&
+      WebRTCE2EEService.isSupported;
+
+  /// Oda ses/video şifrelemesi için simetrik anahtar materyali veya eş bazlı
+  /// FrameCryptor E2EE ayarlar. Anahtar materyali verilmezse E2EE kapalı kalır.
+  void setRoomKeyMaterial({
+    Uint8List? roomKeyBytes,
+    String? roomKey,
+    bool enablePeerE2ee = false,
+  }) {
+    _roomKeyBytes = _normalizeRoomKey(roomKeyBytes, roomKey);
+    _enablePeerE2EE = enablePeerE2ee;
+    notifyListeners();
+  }
+
+  static Uint8List? _normalizeRoomKey(Uint8List? keyBytes, String? roomKey) {
+    if (keyBytes != null && keyBytes.isNotEmpty) {
+      if (keyBytes.length == 32) {
+        return Uint8List.fromList(keyBytes);
+      }
+      return Uint8List.fromList(crypto.sha256.convert(keyBytes).bytes);
+    }
+    if (roomKey != null && roomKey.trim().isNotEmpty) {
+      return Uint8List.fromList(
+        crypto.sha256.convert(utf8.encode(roomKey.trim())).bytes,
+      );
+    }
+    return null;
+  }
+
   final Map<String, VoicePeerState> _peers = {};
   final Set<String> _processedSignals = {};
 
@@ -315,6 +359,9 @@ class VoiceMeshService extends ChangeNotifier {
     bool muted = false,
     bool cameraOn = false,
     bool screenOn = false,
+    Uint8List? roomKeyBytes,
+    String? roomKey,
+    bool enableE2ee = false,
   }) async {
     if (uid.isEmpty || channelId.isEmpty) return;
     if (_channelId == channelId && _myUid == uid) return;
@@ -322,6 +369,9 @@ class VoiceMeshService extends ChangeNotifier {
     final session = ++_session;
     _joiningId = channelId;
     var openedMic = false;
+    final resolvedRoomKeyBytes =
+        _normalizeRoomKey(roomKeyBytes, roomKey) ?? _roomKeyBytes;
+    final resolvedPeerE2ee = enableE2ee || _enablePeerE2EE;
     try {
       final others = await _countActiveOthers(channelId, uid);
       if (session != _session) return;
@@ -334,6 +384,7 @@ class VoiceMeshService extends ChangeNotifier {
           enableMic: !muted,
           enableCamera: cameraOn,
           enableScreenShare: screenOn,
+          e2eeKeyBytes: resolvedRoomKeyBytes,
         );
         if (session != _session) {
           if (sfuConnected) {
@@ -360,6 +411,12 @@ class VoiceMeshService extends ChangeNotifier {
 
       await _dropRoom(disconnectSfu: false);
       if (session != _session) return;
+
+      _roomKeyBytes = resolvedRoomKeyBytes;
+      _enablePeerE2EE = resolvedPeerE2ee;
+      if (_roomKeyBytes != null) {
+        await _ensureRoomKeyProvider(channelId);
+      }
 
       _usingSfu = sfuConnected;
       _channelId = channelId;
@@ -514,6 +571,9 @@ class VoiceMeshService extends ChangeNotifier {
       for (final peer in _peers.values) {
         try {
           await peer.videoSender?.replaceTrack(newVideoTrack);
+          if (newVideoTrack != null && peer.videoSender != null) {
+            await _setupPeerSenderCryptor(peer, peer.videoSender!, 'video');
+          }
         } catch (e) {
           debugPrint('VoiceMesh replaceTrack error: $e');
         }
@@ -808,14 +868,145 @@ class VoiceMeshService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<KeyProvider?> _ensureRoomKeyProvider(String channelId) async {
+    final keyBytes = _roomKeyBytes;
+    if (keyBytes == null || !WebRTCE2EEService.isSupported) return null;
+    if (_roomKeyProvider != null) return _roomKeyProvider;
+    try {
+      final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+      final ratchetSalt = 'ghost-mesh-ratchet-$channelId';
+      final kp = await factory.createDefaultKeyProvider(
+        KeyProviderOptions(
+          sharedKey: true,
+          ratchetSalt: Uint8List.fromList(ratchetSalt.codeUnits),
+          ratchetWindowSize: 16,
+          failureTolerance: -1,
+        ),
+      );
+      await kp.setSharedKey(key: keyBytes);
+      _roomKeyProvider = kp;
+      return kp;
+    } catch (e) {
+      debugPrint('VoiceMesh E2EE KeyProvider oluşturulamadı: $e');
+      return null;
+    }
+  }
+
+  Future<String?> _ensurePeerE2eeCallId(VoicePeerState peer) async {
+    final ch = _channelId;
+    final myUid = _myUid;
+    if (ch == null || myUid == null || !_enablePeerE2EE) return null;
+    if (!WebRTCE2EEService.isSupported) return null;
+    if (peer.e2eeCallId != null &&
+        WebRTCE2EEService.instance.isE2EEActive(peer.e2eeCallId!)) {
+      return peer.e2eeCallId;
+    }
+    final ids = [myUid, peer.uid]..sort();
+    final callId = 'mesh_${ch}_${ids[0]}_${ids[1]}';
+    final ok = await WebRTCE2EEService.instance.initCall(callId, peer.uid);
+    if (!ok) return null;
+    peer.e2eeCallId = callId;
+    return callId;
+  }
+
+  Future<void> _setupPeerSenderCryptor(
+    VoicePeerState peer,
+    RTCRtpSender sender,
+    String trackKind,
+  ) async {
+    final ch = _channelId;
+    if (ch == null || !isRoomE2EEActive) return;
+
+    if (_roomKeyBytes != null) {
+      final kp = await _ensureRoomKeyProvider(ch);
+      if (kp == null) return;
+      final participantId = '${trackKind}_sender_${ch}_${peer.uid}';
+      if (!peer.attachedCryptorIds.add(participantId)) return;
+      try {
+        final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+        final cryptor = await factory.createFrameCryptorForRtpSender(
+          participantId: participantId,
+          sender: sender,
+          algorithm: Algorithm.kAesGcm,
+          keyProvider: kp,
+        );
+        peer.frameCryptors.add(cryptor);
+        await cryptor.setKeyIndex(0);
+        await cryptor.setEnabled(true);
+      } catch (e) {
+        peer.attachedCryptorIds.remove(participantId);
+        debugPrint('VoiceMesh E2EE sender cryptor hatası: $e');
+      }
+      return;
+    }
+
+    final callId = await _ensurePeerE2eeCallId(peer);
+    if (callId != null) {
+      final participantId = '${trackKind}_sender_$callId';
+      await WebRTCE2EEService.instance
+          .setupSenderCryptor(sender, callId, trackKind);
+      if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
+        peer.attachedCryptorIds.add(participantId);
+      } else {
+        peer.attachedCryptorIds.clear();
+      }
+    }
+  }
+
+  Future<void> _setupPeerReceiverCryptor(
+    VoicePeerState peer,
+    RTCRtpReceiver? receiver,
+    String trackKind,
+  ) async {
+    final ch = _channelId;
+    if (ch == null || receiver == null || !isRoomE2EEActive) return;
+
+    if (_roomKeyBytes != null) {
+      final kp = await _ensureRoomKeyProvider(ch);
+      if (kp == null) return;
+      final participantId = '${trackKind}_receiver_${ch}_${peer.uid}';
+      if (!peer.attachedCryptorIds.add(participantId)) return;
+      try {
+        final factory = cryptorFactoryForTest ?? frameCryptorFactory;
+        final cryptor = await factory.createFrameCryptorForRtpReceiver(
+          participantId: participantId,
+          receiver: receiver,
+          algorithm: Algorithm.kAesGcm,
+          keyProvider: kp,
+        );
+        peer.frameCryptors.add(cryptor);
+        await cryptor.setKeyIndex(0);
+        await cryptor.setEnabled(true);
+      } catch (e) {
+        peer.attachedCryptorIds.remove(participantId);
+        debugPrint('VoiceMesh E2EE receiver cryptor hatası: $e');
+      }
+      return;
+    }
+
+    final callId = await _ensurePeerE2eeCallId(peer);
+    if (callId != null) {
+      final participantId = '${trackKind}_receiver_$callId';
+      await WebRTCE2EEService.instance
+          .setupReceiverCryptor(receiver, callId, trackKind);
+      if (WebRTCE2EEService.instance.isE2EEActive(callId)) {
+        peer.attachedCryptorIds.add(participantId);
+      } else {
+        peer.attachedCryptorIds.clear();
+      }
+    }
+  }
+
   Future<RTCPeerConnection> _ensurePeerConnection(VoicePeerState peer) async {
     if (peer.pc != null) return peer.pc!;
     final ch = _channelId;
 
-    final pc = await createPeerConnection({
+    final pcConfig = <String, dynamic>{
       'iceServers': WebRTCService.iceServers,
       'sdpSemantics': 'unified-plan',
-    });
+      if (kIsWeb && isRoomE2EEActive) 'encodedInsertableStreams': true,
+    };
+    final pc = await createPeerConnection(pcConfig);
     if (_channelId != ch || _peers[peer.uid] != peer) {
       try {
         await pc.close();
@@ -868,6 +1059,15 @@ class VoiceMeshService extends ChangeNotifier {
           );
     peer.videoSender = videoTx.sender;
 
+    if (isRoomE2EEActive) {
+      if (audioTrack != null) {
+        await _setupPeerSenderCryptor(peer, peer.audioSender!, 'audio');
+      }
+      if (videoTrack != null) {
+        await _setupPeerSenderCryptor(peer, peer.videoSender!, 'video');
+      }
+    }
+
     pc.onIceCandidate = (RTCIceCandidate c) {
       if (c.candidate == null || c.candidate!.isEmpty) return;
       _sendSignal(
@@ -882,6 +1082,13 @@ class VoiceMeshService extends ChangeNotifier {
     };
 
     pc.onTrack = (RTCTrackEvent event) async {
+      if (isRoomE2EEActive) {
+        await _setupPeerReceiverCryptor(
+          peer,
+          event.receiver,
+          event.track.kind ?? 'unknown',
+        );
+      }
       MediaStream? stream =
           event.streams.isNotEmpty ? event.streams.first : peer.remoteStream;
       stream ??= await createLocalMediaStream('mesh_remote_${peer.uid}');
@@ -1065,6 +1272,21 @@ class VoiceMeshService extends ChangeNotifier {
   Future<void> _disposePeer(String uid) async {
     final peer = _peers.remove(uid);
     if (peer == null) return;
+    for (final cryptor in peer.frameCryptors) {
+      try {
+        await cryptor.setEnabled(false);
+      } catch (_) {}
+      try {
+        await cryptor.dispose();
+      } catch (_) {}
+    }
+    peer.frameCryptors.clear();
+    peer.attachedCryptorIds.clear();
+    final e2eeCallId = peer.e2eeCallId;
+    peer.e2eeCallId = null;
+    if (e2eeCallId != null) {
+      await WebRTCE2EEService.instance.cleanupCall(e2eeCallId);
+    }
     try {
       await peer.pc?.close();
     } catch (_) {}
@@ -1114,6 +1336,16 @@ class VoiceMeshService extends ChangeNotifier {
 
     for (final uid in _peers.keys.toList()) {
       await _disposePeer(uid);
+    }
+
+    final kp = _roomKeyProvider;
+    _roomKeyProvider = null;
+    _roomKeyBytes = null;
+    _enablePeerE2EE = false;
+    if (kp != null) {
+      try {
+        await kp.dispose();
+      } catch (_) {}
     }
 
     if (_ownsLocalAudioStream && _localAudioStream != null) {
@@ -1166,5 +1398,22 @@ class VoiceMeshService extends ChangeNotifier {
   MediaStream? get localAudioStreamForTest => _localAudioStream;
 
   @visibleForTesting
-  Future<void> dropRoomForTest() => _dropRoom();
+  int get attachedCryptorCountForTest {
+    var count = 0;
+    for (final peer in _peers.values) {
+      if (peer.frameCryptors.isNotEmpty) {
+        count += peer.frameCryptors.length;
+      } else if (peer.e2eeCallId != null &&
+          WebRTCE2EEService.instance.isE2EEActive(peer.e2eeCallId!)) {
+        count += peer.attachedCryptorIds.length;
+      }
+    }
+    return count;
+  }
+
+  @visibleForTesting
+  Future<void> dropRoomForTest() {
+    cryptorFactoryForTest = null;
+    return _dropRoom();
+  }
 }

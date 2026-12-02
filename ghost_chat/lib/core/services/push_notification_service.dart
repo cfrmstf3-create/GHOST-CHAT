@@ -1,12 +1,15 @@
 import 'dart:io' show Platform;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import '../../firebase_options.dart';
+import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
 import 'desktop_notification_service.dart';
 import 'firestore_rest.dart';
@@ -34,6 +37,16 @@ class PushNotificationService {
       String.fromEnvironment('GHOST_ONESIGNAL_APP_ID', defaultValue: '');
   static const String _oneSignalRestKey =
       String.fromEnvironment('GHOST_ONESIGNAL_REST_KEY', defaultValue: '');
+  static const String _pushRelayEndpoint = String.fromEnvironment(
+    'GHOST_PUSH_RELAY_ENDPOINT',
+    defaultValue: 'https://ghost-chat-backend-voae.onrender.com/api/push/send',
+  );
+
+  @visibleForTesting
+  http.Client? httpClientForTest;
+
+  @visibleForTesting
+  Future<String?> Function()? authTokenResolverForTest;
 
   static bool get isCloudPushConfigured =>
       _oneSignalAppId.isNotEmpty && _oneSignalRestKey.isNotEmpty;
@@ -96,6 +109,12 @@ class PushNotificationService {
         title: title,
         body: body,
         fromUid: fromUid,
+      );
+      await _sendViaRenderRelay(
+        targetUid: targetUid,
+        title: title,
+        body: body,
+        data: data,
       );
     }
     if (!isCloudPushConfigured) return;
@@ -219,5 +238,63 @@ class PushNotificationService {
       'fromUid': sender,
       'createdAt': DateTime.now().toUtc(),
     });
+  }
+
+  /// Firebase Spark (ücretsiz) planında Cloud Functions olmadan FCM bildirimi
+  /// iletmek için Render backend (`/api/push/send`) üzerinden bildirim yollar.
+  Future<bool> _sendViaRenderRelay({
+    required String targetUid,
+    required String title,
+    required String body,
+    Map<String, dynamic>? data,
+  }) async {
+    if (_pushRelayEndpoint.isEmpty) return false;
+    String? idToken;
+    if (authTokenResolverForTest != null) {
+      idToken = await authTokenResolverForTest!();
+    } else {
+      try {
+        if (Firebase.apps.isNotEmpty) {
+          idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+        }
+      } catch (_) {}
+      if (idToken == null || idToken.isEmpty) {
+        try {
+          idToken = await AuthTokenManager.instance.getValidIdToken();
+        } catch (_) {}
+      }
+    }
+    if (idToken == null || idToken.isEmpty) return false;
+
+    final injected = httpClientForTest;
+    final client = injected ?? http.Client();
+    final shouldClose = injected == null;
+    try {
+      final clippedTitle = title.length > 120 ? title.substring(0, 120) : title;
+      final clippedBody = body.length > 240 ? body.substring(0, 240) : body;
+      final resp = await client
+          .post(
+            Uri.parse(_pushRelayEndpoint),
+            headers: {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({
+              'targetUid': targetUid,
+              'title': clippedTitle,
+              'body': clippedBody,
+              if (data != null && data.isNotEmpty) 'data': data,
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      return resp.statusCode == 200;
+    } catch (e) {
+      debugPrint('PushNotificationService render relay: $e');
+      return false;
+    } finally {
+      if (shouldClose) {
+        client.close();
+      }
+    }
   }
 }

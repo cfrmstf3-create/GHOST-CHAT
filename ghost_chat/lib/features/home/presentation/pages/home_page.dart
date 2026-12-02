@@ -109,11 +109,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  bool _canSeeAdminButton(GhostUserModel user) {
-    if (_isAdminClaim) return true;
-    final b = user.badge.toLowerCase();
-    return b.contains('admin') || b.contains('kurucu');
-  }
+  bool _canSeeAdminButton() => _isAdminClaim;
 
   void _openMarket() {
     showGhostStoreComingSoonDialog(context);
@@ -318,7 +314,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _buildMobileShell(
       AppDataService data, int unreadNotifs, Widget currentPage) {
-    final showAdmin = _canSeeAdminButton(data.currentUser);
+    final showAdmin = _canSeeAdminButton();
     final l10n = AppL10n.instance;
     final titles = <int, String>{
       0: l10n.tr('Akış', 'Feed'),
@@ -454,7 +450,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Widget _buildDesktopRail(AppDataService data, int unreadNotifs) {
     final user = data.currentUser;
-    final showAdmin = _canSeeAdminButton(user);
+    final showAdmin = _canSeeAdminButton();
     final l10n = AppL10n.instance;
 
     return Container(

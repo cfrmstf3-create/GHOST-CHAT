@@ -24,7 +24,7 @@ class DesktopTrayService {
       await _windowChannel.invokeMethod('hide');
       return;
     } catch (_) {}
-    if (Platform.isLinux) {
+    if (!kIsWeb && Platform.isLinux) {
       try {
         await Process.run(
             'xdotool', ['search', '--name', 'GHOST CHAT', 'windowminimize']);
@@ -33,6 +33,7 @@ class DesktopTrayService {
   }
 
   Future<void> quit() async {
+    if (kIsWeb) return;
     try {
       await _windowChannel.invokeMethod('quit');
     } catch (_) {
@@ -43,7 +44,7 @@ class DesktopTrayService {
   /// Tepsiden tekrar öne getir
   void restoreFromTray() {
     _isMinimizedToTray = false;
-    if (Platform.isLinux) {
+    if (!kIsWeb && Platform.isLinux) {
       try {
         Process.run('xdotool', ['search', '--name', 'GHOST CHAT', 'windowactivate']);
       } catch (_) {}
@@ -54,13 +55,13 @@ class DesktopTrayService {
   static Future<void> flashWindow() async {
     if (kIsWeb) return;
     try {
-      if (Platform.isLinux) {
+      if (!kIsWeb && Platform.isLinux) {
         // Linux X11 pencere yöneticilerine "Urgent / Dikkat Çek" sinyali gönder
         await Process.run('sh', [
           '-c',
           'wmctrl -r "GHOST CHAT" -b add,demands_attention 2>/dev/null || xdotool search --name "GHOST CHAT" windowactivate 2>/dev/null || true'
         ]);
-      } else if (Platform.isWindows) {
+      } else if (!kIsWeb && Platform.isWindows) {
         // Windows görev çubuğunda pencere simgesini turuncu/mavi yanıp söndür
         const script = r'''
 $sig = '[DllImport("user32.dll")] public static extern bool FlashWindow(IntPtr hWnd, bool bInvert);'
@@ -81,13 +82,13 @@ if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
   static Future<void> playNotificationSound() async {
     if (kIsWeb) return;
     try {
-      if (Platform.isLinux) {
+      if (!kIsWeb && Platform.isLinux) {
         // Linux freedesktop standart bildirim sesi
         final res = await Process.run('paplay', ['/usr/share/sounds/freedesktop/stereo/message.oga']);
         if (res.exitCode != 0) {
           await Process.run('canberra-gtk-play', ['-i', 'message']);
         }
-      } else if (Platform.isWindows) {
+      } else if (!kIsWeb && Platform.isWindows) {
         // Windows yerel şık bildirim tonu
         await Process.run('powershell', [
           '-NoProfile',

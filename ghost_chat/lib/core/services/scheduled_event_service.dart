@@ -149,9 +149,21 @@ class ScheduledEventService extends ChangeNotifier {
   }
 
   Future<void> deleteEvent(String eventId) async {
+    ScheduledEvent? removed;
+    for (final ev in _events) {
+      if (ev.id == eventId) {
+        removed = ev;
+        break;
+      }
+    }
     _events.removeWhere((e) => e.id == eventId);
     notifyListeners();
     await _persist();
+    if (removed != null && removed.serverId.isNotEmpty) {
+      await CloudSyncHelper.deleteDoc(
+        'servers/${removed.serverId}/events/${removed.id}',
+      );
+    }
   }
 
   Future<void> _persist() async {

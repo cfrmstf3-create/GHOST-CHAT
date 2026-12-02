@@ -275,7 +275,7 @@ class _WorldAccessGateState extends State<_WorldAccessGate> {
                           ),
                           const SizedBox(width: 5),
                           const Text(
-                            '3D Oda · Yakında (Geliştirici Önizlemesi)',
+                            '3D Oda · Yakında (Admin Önizleme)',
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 11,
@@ -415,7 +415,7 @@ class _WorldAccessGateState extends State<_WorldAccessGate> {
               ),
               const SizedBox(height: 8),
               Text(
-                '3D oda deneyimi şu anda yalnızca geliştirici önizlemesine açık. Çok yakında tüm Ghost Chat kullanıcıları için aktif olacak!',
+                '3D oda deneyimi şu anda yalnızca admin önizlemesine açık. Çok yakında tüm Ghost Chat kullanıcıları için aktif olacak!',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: AppColors.textSecondary,

@@ -48,6 +48,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    E2EEService.instance.addListener(_onE2eeChanged);
     AppDataService.instance.lastDirectMessageError
         .addListener(_onDirectMessageError);
 
@@ -55,6 +56,14 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.enableScreenshotProtection();
     }
+  }
+
+  void _onE2eeChanged() {
+    if (!mounted) return;
+    setState(() {
+      _decryptedCache.clear();
+      _decryptingKeys.clear();
+    });
   }
 
   void _onDirectMessageError() {
@@ -118,6 +127,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   @override
   void dispose() {
+    E2EEService.instance.removeListener(_onE2eeChanged);
     AppDataService.instance.lastDirectMessageError
         .removeListener(_onDirectMessageError);
     // Screenshot protection'ı devre dışı bırak
@@ -777,6 +787,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
         isMe: m.senderUid == myUid,
         time: m.timestamp,
         isRead: m.isRead,
+        isEncrypted: m.isEncrypted,
         ghostLife: m.ghostLife,
         ghostExpiresAt: m.ghostExpiresAt,
         ghostOpenedAt: m.ghostOpenedAt,
@@ -785,10 +796,21 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     }).toList();
     final isMutual = data.isMutualFollow(selectedContact.uid);
     final name = selectedContact.fullName.trim().isNotEmpty ? selectedContact.fullName : selectedContact.username;
+    final keyChanged =
+        E2EEService.instance.hasUnverifiedKeyChange(selectedContact.uid);
 
     return Column(
       children: [
         _buildHeader(context, selectedContact, name, isMutual),
+        if (keyChanged)
+          ChatTofuWarningBanner(
+            peerName: name,
+            onVerify: () => ChatPage.showEncryptionSecurityModal(
+              context,
+              otherUid: selectedContact.uid,
+              otherName: name,
+            ),
+          ),
 
         // Mesajlar
         Expanded(
@@ -921,21 +943,36 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                       Icon(Icons.verified_rounded, size: 17, color: AppColors.primaryNeonPurple),
                     ],
                     const SizedBox(width: 8),
-                    Tooltip(
-                      message: 'Uçtan uca şifreli sohbet · Güvenlik numarası',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => ChatPage.showEncryptionSecurityModal(
-                          context,
-                          otherUid: contact.uid,
-                          otherName: name,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(3),
-                          child: Icon(Icons.lock_rounded,
-                              size: 14, color: AppColors.hintText),
-                        ),
-                      ),
+                    Builder(
+                      builder: (context) {
+                        final keyChanged = E2EEService.instance
+                            .hasUnverifiedKeyChange(contact.uid);
+                        return Tooltip(
+                          message: keyChanged
+                              ? 'Güvenlik anahtarı değişti — doğrulama gerekli'
+                              : 'Uçtan uca şifreli sohbet · Güvenlik numarası',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => ChatPage.showEncryptionSecurityModal(
+                              context,
+                              otherUid: contact.uid,
+                              otherName: name,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Icon(
+                                keyChanged
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.lock_rounded,
+                                size: keyChanged ? 16 : 14,
+                                color: keyChanged
+                                    ? AppColors.warningColor
+                                    : AppColors.hintText,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),

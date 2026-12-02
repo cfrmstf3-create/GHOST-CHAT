@@ -1,10 +1,10 @@
 // Flutter 3.50 marks material.dart deprecated; the rest of the app still uses it.
 // ignore_for_file: deprecated_member_use
 
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -14,7 +14,7 @@ import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
 import 'character_anim.dart';
 import 'space_raster.dart';
-import 'unity_room.dart';
+import 'unity_room_stub.dart' if (dart.library.io) 'unity_room.dart';
 
 class VoiceSpaceScene extends StatefulWidget {
   final String mapId;
@@ -290,7 +290,7 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
   }
 
   Future<void> _bootUnity() async {
-    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
+    if (kIsWeb || isFlutterTestEnvironment()) return;
     final player = unityPlayerPath();
     if (player == null) return;
     final room = UnityRoom(

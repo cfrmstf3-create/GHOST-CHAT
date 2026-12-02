@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,6 +12,7 @@ class GhostBotApp {
   final String serverId;
   final String name;
   final String token;
+  final String tokenHash;
   final List<String> scopes;
   final String triggerPrefix;
   final String autoReply;
@@ -21,28 +23,64 @@ class GhostBotApp {
     required this.serverId,
     required this.name,
     required this.token,
+    this.tokenHash = '',
     this.scopes = const ['read_messages', 'send_messages'],
     this.triggerPrefix = '!merhaba',
     this.autoReply = 'Merhaba! Ghost Bot hizmetinde 🤖',
     this.enabled = true,
   });
 
+  String get resolvedTokenHash => tokenHash.isNotEmpty
+      ? tokenHash
+      : (token.isNotEmpty ? BotApiService.hashToken(token) : '');
+
   Map<String, dynamic> toMap() => {
         'id': id,
         'serverId': serverId,
         'name': name,
         'token': token,
+        if (resolvedTokenHash.isNotEmpty) 'tokenHash': resolvedTokenHash,
         'scopes': scopes,
         'triggerPrefix': triggerPrefix,
         'autoReply': autoReply,
         'enabled': enabled,
       };
 
+  /// Üyelere okunabilir `servers/{serverId}/bots/{botId}` dokümanı için
+  /// düz metin `token` alanını asla içermeyen genel harita.
+  Map<String, dynamic> toPublicMap() => {
+        'id': id,
+        'serverId': serverId,
+        'name': name,
+        'tokenHash': resolvedTokenHash,
+        'scopes': scopes,
+        'triggerPrefix': triggerPrefix,
+        'autoReply': autoReply,
+        'enabled': enabled,
+      };
+
+  GhostBotApp copyWith({
+    String? token,
+    String? tokenHash,
+  }) =>
+      GhostBotApp(
+        id: id,
+        serverId: serverId,
+        name: name,
+        token: token ?? this.token,
+        tokenHash: tokenHash ?? this.tokenHash,
+        scopes: scopes,
+        triggerPrefix: triggerPrefix,
+        autoReply: autoReply,
+        enabled: enabled,
+      );
+
   factory GhostBotApp.fromMap(Map<String, dynamic> map) => GhostBotApp(
         id: '${map['id'] ?? ''}',
         serverId: '${map['serverId'] ?? ''}',
         name: '${map['name'] ?? 'Bot'}',
         token: '${map['token'] ?? ''}',
+        tokenHash: '${map['tokenHash'] ?? ''}',
         scopes: List<String>.from(map['scopes'] as List? ?? const []),
         triggerPrefix: '${map['triggerPrefix'] ?? '!merhaba'}',
         autoReply: '${map['autoReply'] ?? ''}',
@@ -86,6 +124,9 @@ class BotApiService extends ChangeNotifier {
     return 'ghbot_$body';
   }
 
+  static String hashToken(String token) =>
+      sha256.convert(utf8.encode(token)).toString();
+
   Future<GhostBotApp> createBot({
     required String serverId,
     required String name,
@@ -93,11 +134,14 @@ class BotApiService extends ChangeNotifier {
     String triggerPrefix = '!merhaba',
     String autoReply = 'Merhaba! Ghost Bot aktif 🤖',
   }) async {
+    final token = generateBotToken();
+    final tokenHash = hashToken(token);
     final bot = GhostBotApp(
       id: 'bot_${DateTime.now().microsecondsSinceEpoch}',
       serverId: serverId,
       name: name.trim().isEmpty ? 'Ghost Bot' : name.trim(),
-      token: generateBotToken(),
+      token: token,
+      tokenHash: tokenHash,
       scopes: scopes,
       triggerPrefix: triggerPrefix.trim(),
       autoReply: autoReply.trim(),
@@ -105,7 +149,19 @@ class BotApiService extends ChangeNotifier {
     _bots.add(bot);
     notifyListeners();
     await _persist();
-    await CloudSyncHelper.setDoc('servers/$serverId/bots/${bot.id}', bot.toMap());
+    await CloudSyncHelper.setDoc(
+      'servers/$serverId/bots/${bot.id}',
+      bot.toPublicMap(),
+    );
+    await CloudSyncHelper.setDoc(
+      'servers/$serverId/bot_secrets/${bot.id}',
+      {
+        'id': bot.id,
+        'serverId': serverId,
+        'token': bot.token,
+        'tokenHash': tokenHash,
+      },
+    );
     return bot;
   }
 
@@ -114,9 +170,22 @@ class BotApiService extends ChangeNotifier {
     final docs = await CloudSyncHelper.queryCollection('servers/$serverId/bots');
     if (docs.isEmpty) return;
     for (final map in docs) {
-      final remote = GhostBotApp.fromMap(map);
+      var remote = GhostBotApp.fromMap(map);
       if (remote.id.isEmpty) continue;
       final idx = _bots.indexWhere((b) => b.id == remote.id);
+      if (remote.token.isEmpty) {
+        if (idx >= 0 && _bots[idx].token.isNotEmpty) {
+          remote = remote.copyWith(token: _bots[idx].token);
+        } else {
+          final secretDoc = await CloudSyncHelper.getDoc(
+            'servers/$serverId/bot_secrets/${remote.id}',
+          );
+          final secretToken = secretDoc?['token'];
+          if (secretToken is String && secretToken.isNotEmpty) {
+            remote = remote.copyWith(token: secretToken);
+          }
+        }
+      }
       if (idx >= 0) {
         _bots[idx] = remote;
       } else {
@@ -134,6 +203,9 @@ class BotApiService extends ChangeNotifier {
     await _persist();
     if (target != null) {
       await CloudSyncHelper.deleteDoc('servers/${target.serverId}/bots/$botId');
+      await CloudSyncHelper.deleteDoc(
+        'servers/${target.serverId}/bot_secrets/$botId',
+      );
     }
   }
 

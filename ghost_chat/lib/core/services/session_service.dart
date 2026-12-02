@@ -32,13 +32,17 @@ class SessionService {
   Future<String> createSession(
     String uid, {
     bool fetchExternalIp = false,
+    String? refreshToken,
   }) async {
     try {
       final sessionId = _generateSessionId();
       final deviceInfo = await _collectDeviceInfo();
-      final refreshToken = TokenService.instance.generateRefreshToken();
+      final effectiveRefreshToken =
+          (refreshToken != null && refreshToken.isNotEmpty)
+              ? refreshToken
+              : TokenService.instance.generateRefreshToken();
       final refreshTokenHash =
-          TokenService.instance.hashRefreshToken(refreshToken);
+          TokenService.instance.hashRefreshToken(effectiveRefreshToken);
 
       final session = SessionModel(
         sessionId: sessionId,

@@ -62,6 +62,13 @@ class ChatPage extends StatefulWidget {
   static const String encryptedPendingPlaceholder = '🔒 Şifreli mesaj...';
   static const String encryptedFailedPlaceholder = '🔒 Şifreli mesaj çözülemedi';
 
+  static bool isDecryptionPlaceholder(String text) =>
+      text == encryptedPendingPlaceholder ||
+      text == encryptedFailedPlaceholder ||
+      text == '🔒 Şifreli mesaj' ||
+      text == '🔒 Bu mesaj başka bir cihazın anahtarıyla şifrelenmiş' ||
+      text == '⚠️ Mesaj doğrulanamadı (kurcalanmış olabilir)';
+
   /// Uzak Firestore belgesindeki E2EE şifreli metni çözer.
   /// Şifreli metin asla ham `e2ee:v1:...` olarak UI'ya sızdırılmaz.
   static Future<String> decryptRemotePayload({
@@ -276,6 +283,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    E2EEService.instance.addListener(_onE2eeChanged);
     AppDataService.instance.addListener(_onChatPrefs);
     AppDataService.instance.lastDirectMessageError
         .addListener(_onDirectMessageError);
@@ -314,6 +322,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  void _onE2eeChanged() {
+    if (!mounted) return;
+    setState(() {
+      _decryptedCache.clear();
+      _decryptingKeys.clear();
+    });
+  }
+
   void _onDirectMessageError() {
     final err = AppDataService.instance.lastDirectMessageError.value;
     if (err == null || err.isEmpty || !mounted) return;
@@ -340,6 +356,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    E2EEService.instance.removeListener(_onE2eeChanged);
     AppDataService.instance.lastDirectMessageError
         .removeListener(_onDirectMessageError);
     AppDataService.instance.removeListener(_onChatPrefs);
@@ -659,7 +676,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     for (final m in localMessages) {
       if (m.id == messageId &&
           m.text.isNotEmpty &&
-          !E2EEService.isEncrypted(m.text)) {
+          !E2EEService.isEncrypted(m.text) &&
+          !ChatPage.isDecryptionPlaceholder(m.text)) {
         _decryptedCache[cacheKey] = m.text;
         return m.text;
       }
@@ -695,11 +713,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final keyChanged = E2EEService.instance.hasUnverifiedKeyChange(_otherUid);
     return Scaffold(
       backgroundColor: AppColors.backgroundColor,
       appBar: _buildAppBar(context),
       body: Column(
         children: [
+          if (keyChanged)
+            ChatTofuWarningBanner(
+              peerName: _displayName,
+              onVerify: () => _showEncryptionSecurityModal(context),
+            ),
           // Mesaj listesi
           Expanded(
             child: AnimatedBuilder(
@@ -789,6 +813,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 receiverUid: receiver,
                                 localMessages: localMessages,
                               );
+                        final rawIsEncrypted = message['isEncrypted'];
+                        final bool isMsgEncrypted = rawIsEncrypted is bool
+                            ? rawIsEncrypted
+                            : (rawText.isEmpty ||
+                                rawText == GhostView.tombstone ||
+                                E2EEService.isEncrypted(rawText));
                         return ChatMessageItem(
                           id: doc.id,
                           senderUid: sender,
@@ -805,6 +835,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           isMe: sender == myUid,
                           time: ts is Timestamp ? ts.toDate() : null,
                           isRead: message['isRead'] == true,
+                          isEncrypted: isMsgEncrypted,
                           ghostLife: '${message['ghostLife'] ?? ''}',
                           ghostExpiresAt: DateTime.tryParse(
                               '${message['ghostExpiresAt'] ?? ''}'),
@@ -857,6 +888,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           isMe: item.isMe,
                           time: item.time,
                           isRead: item.isRead,
+                          isEncrypted: item.isEncrypted,
                           ghostLife: item.ghostLife,
                           ghostExpiresAt: item.ghostExpiresAt,
                           ghostOpenedAt: item.ghostOpenedAt,
@@ -1108,8 +1140,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ),
         const SizedBox(width: 2),
         GhostIconButton(
-          icon: Icons.shield_outlined,
-          tooltip: '256-Bit Şifreleme & Kalkan',
+          icon: E2EEService.instance.hasUnverifiedKeyChange(_otherUid)
+              ? Icons.warning_amber_rounded
+              : Icons.shield_outlined,
+          color: E2EEService.instance.hasUnverifiedKeyChange(_otherUid)
+              ? AppColors.warningColor
+              : null,
+          tooltip: E2EEService.instance.hasUnverifiedKeyChange(_otherUid)
+              ? 'Güvenlik anahtarı değişti — doğrulama gerekli'
+              : '256-Bit Şifreleme & Kalkan',
           onPressed: () => _showEncryptionSecurityModal(context),
         ),
         GhostIconButton(
@@ -1352,6 +1391,7 @@ class ChatMessageItem {
   final bool isMe;
   final DateTime? time;
   final bool isRead;
+  final bool isEncrypted;
   final String ghostLife;
   final DateTime? ghostExpiresAt;
   final DateTime? ghostOpenedAt;
@@ -1373,6 +1413,7 @@ class ChatMessageItem {
     required this.isMe,
     this.time,
     required this.isRead,
+    this.isEncrypted = true,
     this.ghostLife = '',
     this.ghostExpiresAt,
     this.ghostOpenedAt,
@@ -1394,6 +1435,7 @@ class ChatMessageItem {
         isMe: msg.senderUid == myUid,
         time: msg.timestamp,
         isRead: msg.isRead,
+        isEncrypted: msg.isEncrypted,
         ghostLife: msg.ghostLife,
         ghostExpiresAt: msg.ghostExpiresAt,
         ghostOpenedAt: msg.ghostOpenedAt,
@@ -1733,6 +1775,39 @@ class ChatMessageBubble extends StatelessWidget {
         final metaRow = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (!item.isEncrypted) ...[
+              Tooltip(
+                message: AppL10n.instance.tr(
+                  'Bu mesaj uçtan uca şifrelenmeden gönderildi',
+                  'This message was sent without end-to-end encryption',
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.lock_open_rounded,
+                      size: 11.5,
+                      color: isMe
+                          ? const Color(0xFFFDE68A)
+                          : AppColors.warningColor,
+                    ),
+                    const SizedBox(width: 2),
+                    Text(
+                      AppL10n.instance.tr('Şifresiz', 'Unencrypted'),
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: isMe
+                            ? const Color(0xFFFDE68A)
+                            : AppColors.warningColor,
+                        height: 1,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                ),
+              ),
+            ],
             if (item.isGhost && isMe && !item.ghostSpent)
               Text(
                 'Tek bakış',
@@ -1930,6 +2005,25 @@ class ChatMessageBubble extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (!item.isEncrypted) ...[
+                                  const Icon(
+                                    Icons.lock_open_rounded,
+                                    size: 11.5,
+                                    color: Color(0xFFFDE68A),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    AppL10n.instance
+                                        .tr('Şifresiz', 'Unencrypted'),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFFFDE68A),
+                                      height: 1,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                ],
                                 if (item.time != null)
                                   Text(
                                     chatClockTime(item.time!),
@@ -2932,6 +3026,71 @@ class _TypingIndicatorState extends State<_TypingIndicator>
           },
         );
       }),
+    );
+  }
+}
+
+/// TOFU anahtar değişikliği tespit edildiğinde sohbet üstünde gösterilen uyarı bandı.
+class ChatTofuWarningBanner extends StatelessWidget {
+  final String peerName;
+  final VoidCallback onVerify;
+
+  const ChatTofuWarningBanner({
+    super.key,
+    required this.peerName,
+    required this.onVerify,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.warningColor.withOpacity(0.14),
+        border: Border(
+          bottom: BorderSide(
+            color: AppColors.warningColor.withOpacity(0.35),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: AppColors.warningColor,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              AppL10n.instance.tr(
+                '$peerName güvenlik anahtarı değişti. Mesajlaşmadan önce anahtarı doğrulayın.',
+                '$peerName security key changed. Verify key before messaging.',
+              ),
+              style: TextStyle(
+                color: AppColors.primaryText,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: onVerify,
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.warningColor,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              AppL10n.instance.tr('Doğrula', 'Verify'),
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

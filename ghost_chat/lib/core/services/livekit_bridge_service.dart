@@ -20,6 +20,52 @@ enum LiveKitConnectionState {
   fallbackMesh,
 }
 
+enum LiveKitFailureStage {
+  invalidInput,
+  authTokenMissing,
+  tokenRequestFailed,
+  invalidCredentials,
+  e2eeSetupFailed,
+  roomConnectFailed,
+  unknown,
+}
+
+class LiveKitDiagnostic {
+  final LiveKitFailureStage stage;
+  final String message;
+  final int? httpStatusCode;
+  final Object? cause;
+  final DateTime timestamp;
+
+  const LiveKitDiagnostic({
+    required this.stage,
+    required this.message,
+    this.httpStatusCode,
+    this.cause,
+    required this.timestamp,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'stage': stage.name,
+        'message': message,
+        if (httpStatusCode != null) 'httpStatusCode': httpStatusCode,
+        if (cause != null) 'cause': '$cause',
+        'timestamp': timestamp.toIso8601String(),
+      };
+}
+
+class LiveKitConnectResult {
+  final bool connected;
+  final bool e2eeEnabled;
+  final LiveKitDiagnostic? diagnostic;
+
+  const LiveKitConnectResult({
+    required this.connected,
+    this.e2eeEnabled = false,
+    this.diagnostic,
+  });
+}
+
 class LiveKitRoomCredentials {
   final String url;
   final String token;
@@ -54,14 +100,45 @@ class LiveKitBridgeService extends ChangeNotifier {
   LiveKitConnectionState _state = LiveKitConnectionState.idle;
   LiveKitRoomCredentials? _activeCredentials;
   String? _lastError;
+  LiveKitDiagnostic? _lastDiagnostic;
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _listener;
+  lk.BaseKeyProvider? _activeKeyProvider;
   bool _deafened = false;
+  bool _e2eeActive = false;
+
+  @visibleForTesting
+  http.Client? httpClientForTest;
+
+  @visibleForTesting
+  Future<String?> Function()? authTokenResolverForTest;
+
+  @visibleForTesting
+  Future<lk.E2EEOptions> Function(Uint8List keyBytes, String? ratchetSalt)?
+      e2eeOptionsBuilderForTest;
+
+  @visibleForTesting
+  Future<bool> Function(lk.Room room, LiveKitRoomCredentials creds)?
+      roomConnectorForTest;
+
+  @visibleForTesting
+  lk.RoomOptions? lastBuiltRoomOptionsForTest;
+
+  @visibleForTesting
+  void resetTestOverrides() {
+    httpClientForTest = null;
+    authTokenResolverForTest = null;
+    e2eeOptionsBuilderForTest = null;
+    roomConnectorForTest = null;
+    lastBuiltRoomOptionsForTest = null;
+  }
 
   LiveKitConnectionState get state => _state;
   LiveKitRoomCredentials? get activeCredentials => _activeCredentials;
   String? get lastError => _lastError;
+  LiveKitDiagnostic? get lastDiagnostic => _lastDiagnostic;
   lk.Room? get room => _room;
+  bool get isE2eeEnabled => _e2eeActive && isConnected;
 
   bool get isConnected =>
       _state == LiveKitConnectionState.connected && _room != null;
@@ -70,6 +147,24 @@ class LiveKitBridgeService extends ChangeNotifier {
       (_state == LiveKitConnectionState.ready ||
           _state == LiveKitConnectionState.connected) &&
       (_activeCredentials?.isValid ?? false);
+
+  void _recordFailure(
+    LiveKitFailureStage stage,
+    String message, {
+    int? httpStatusCode,
+    Object? cause,
+  }) {
+    _state = LiveKitConnectionState.fallbackMesh;
+    _lastError = message;
+    _lastDiagnostic = LiveKitDiagnostic(
+      stage: stage,
+      message: message,
+      httpStatusCode: httpStatusCode,
+      cause: cause,
+      timestamp: DateTime.now(),
+    );
+    notifyListeners();
+  }
 
   /// Oda için imzalı LiveKit JWT token'ı ister.
   /// Başarılı olursa [LiveKitRoomCredentials] döner; aksi halde `null` döner
@@ -81,25 +176,26 @@ class LiveKitBridgeService extends ChangeNotifier {
   }) async {
     final cleanRoom = roomName.trim();
     if (cleanRoom.isEmpty) {
-      _state = LiveKitConnectionState.fallbackMesh;
-      _lastError = 'Geçersiz oda adı';
-      notifyListeners();
+      _recordFailure(LiveKitFailureStage.invalidInput, 'Geçersiz oda adı');
       return null;
     }
 
     _state = LiveKitConnectionState.fetchingToken;
     _lastError = null;
+    _lastDiagnostic = null;
     notifyListeners();
 
-    final httpClient = client ?? http.Client();
-    final shouldClose = client == null;
+    final injectedClient = client ?? httpClientForTest;
+    final httpClient = injectedClient ?? http.Client();
+    final shouldClose = injectedClient == null;
 
     try {
       final idToken = await _resolveFirebaseIdToken();
       if (idToken == null || idToken.isEmpty) {
-        _state = LiveKitConnectionState.fallbackMesh;
-        _lastError = 'Oturum jetonu bulunamadı (P2P Mesh aktif)';
-        notifyListeners();
+        _recordFailure(
+          LiveKitFailureStage.authTokenMissing,
+          'Oturum jetonu bulunamadı (P2P Mesh aktif)',
+        );
         return null;
       }
 
@@ -120,73 +216,133 @@ class LiveKitBridgeService extends ChangeNotifier {
           .timeout(const Duration(seconds: 8));
 
       if (resp.statusCode == 200) {
-        final body = jsonDecode(resp.body) as Map<String, dynamic>;
-        final creds = LiveKitRoomCredentials(
-          url: '${body['url'] ?? VoiceFxService.instance.sfuServerUrl}',
-          token: '${body['token'] ?? ''}',
-          room: '${body['room'] ?? cleanRoom}',
-          identity: '${body['identity'] ?? ''}',
-          fetchedAt: DateTime.now(),
-        );
-        if (creds.isValid) {
-          _activeCredentials = creds;
-          _state = LiveKitConnectionState.ready;
-          _lastError = null;
-          notifyListeners();
-          return creds;
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map) {
+          final body = Map<String, dynamic>.from(decoded);
+          final creds = LiveKitRoomCredentials(
+            url: '${body['url'] ?? VoiceFxService.instance.sfuServerUrl}',
+            token: '${body['token'] ?? ''}',
+            room: '${body['room'] ?? cleanRoom}',
+            identity: '${body['identity'] ?? ''}',
+            fetchedAt: DateTime.now(),
+          );
+          if (creds.isValid) {
+            _activeCredentials = creds;
+            _state = LiveKitConnectionState.ready;
+            _lastError = null;
+            _lastDiagnostic = null;
+            notifyListeners();
+            return creds;
+          }
         }
+        _recordFailure(
+          LiveKitFailureStage.invalidCredentials,
+          'SFU jeton yanıtı geçersiz',
+          httpStatusCode: resp.statusCode,
+        );
+        return null;
       }
 
-      _state = LiveKitConnectionState.fallbackMesh;
-      _lastError = 'SFU jetonu alınamadı (HTTP ${resp.statusCode})';
-      notifyListeners();
+      _recordFailure(
+        LiveKitFailureStage.tokenRequestFailed,
+        'SFU jetonu alınamadı (HTTP ${resp.statusCode})',
+        httpStatusCode: resp.statusCode,
+      );
       return null;
-    } catch (_) {
-      _state = LiveKitConnectionState.fallbackMesh;
-      _lastError = 'SFU erişilemedi, P2P Mesh devrede';
-      notifyListeners();
+    } catch (e) {
+      _recordFailure(
+        LiveKitFailureStage.tokenRequestFailed,
+        'SFU erişilemedi, P2P Mesh devrede',
+        cause: e,
+      );
       return null;
     } finally {
       if (shouldClose) httpClient.close();
     }
   }
 
-  /// LiveKit SFU odasına bağlanır ve ses/görüntü yayınını başlatır.
-  /// Başarılı olursa `true`, aksi halde `false` döner (P2P Mesh yedek olarak devam eder).
-  Future<bool> connectToRoom({
+  /// LiveKit SFU odasına bağlanır, isteğe bağlı E2EE anahtarını uygular ve
+  /// yapılandırılmış hata/durum sonucu döner.
+  Future<LiveKitConnectResult> connectToRoomDetailed({
     required String roomName,
     String? displayName,
     bool enableMic = true,
     bool enableCamera = false,
     bool enableScreenShare = false,
+    Uint8List? e2eeKeyBytes,
+    String? e2eeSharedKey,
+    lk.E2EEOptions? e2eeOptions,
+    Future<void> Function()? onConnectedBeforePublish,
   }) async {
     await disconnect();
     final creds = await requestRoomToken(
       roomName: roomName,
       displayName: displayName,
     );
-    if (creds == null || !creds.isValid) return false;
+    if (creds == null || !creds.isValid) {
+      return LiveKitConnectResult(
+        connected: false,
+        diagnostic: _lastDiagnostic,
+      );
+    }
 
     _state = LiveKitConnectionState.connecting;
     notifyListeners();
 
     lk.Room? room;
+    lk.BaseKeyProvider? createdKeyProvider;
     try {
+      lk.E2EEOptions? resolvedE2ee = e2eeOptions;
+      final hasRawKey = e2eeKeyBytes != null && e2eeKeyBytes.isNotEmpty;
+      final hasSharedKey = e2eeSharedKey != null && e2eeSharedKey.isNotEmpty;
+      if (resolvedE2ee == null && (hasRawKey || hasSharedKey)) {
+        try {
+          final keyBytes = hasRawKey
+              ? e2eeKeyBytes
+              : Uint8List.fromList(utf8.encode(e2eeSharedKey!));
+          final salt = 'ghost-lk-ratchet-${creds.room}';
+          if (e2eeOptionsBuilderForTest != null) {
+            resolvedE2ee = await e2eeOptionsBuilderForTest!(keyBytes, salt);
+          } else if (lk.lkPlatformSupportsE2EE()) {
+            createdKeyProvider = await lk.BaseKeyProvider.create(
+              sharedKey: true,
+              ratchetSalt: salt,
+            );
+            await createdKeyProvider.setRawKey(keyBytes);
+            resolvedE2ee = lk.E2EEOptions(keyProvider: createdKeyProvider);
+          }
+        } catch (e) {
+          try {
+            await createdKeyProvider?.keyProvider.dispose();
+          } catch (_) {}
+          _recordFailure(
+            LiveKitFailureStage.e2eeSetupFailed,
+            'LiveKit SFU E2EE anahtar kurulumu başarısız',
+            cause: e,
+          );
+          return LiveKitConnectResult(
+            connected: false,
+            diagnostic: _lastDiagnostic,
+          );
+        }
+      }
+
       final fx = VoiceFxService.instance;
-      room = lk.Room(
-        roomOptions: lk.RoomOptions(
-          adaptiveStream: true,
-          dynacast: true,
-          defaultAudioCaptureOptions: lk.AudioCaptureOptions(
-            echoCancellation: fx.echoCancellation,
-            noiseSuppression: fx.noiseSuppression,
-            autoGainControl: fx.autoGainControl,
-          ),
-          defaultAudioPublishOptions: const lk.AudioPublishOptions(
-            dtx: true,
-          ),
+      final roomOptions = lk.RoomOptions(
+        adaptiveStream: true,
+        dynacast: true,
+        encryption: resolvedE2ee,
+        defaultAudioCaptureOptions: lk.AudioCaptureOptions(
+          echoCancellation: fx.echoCancellation,
+          noiseSuppression: fx.noiseSuppression,
+          autoGainControl: fx.autoGainControl,
+        ),
+        defaultAudioPublishOptions: const lk.AudioPublishOptions(
+          dtx: true,
         ),
       );
+      lastBuiltRoomOptionsForTest = roomOptions;
+      room = lk.Room(roomOptions: roomOptions);
 
       _listener = room.createListener()
         ..on<lk.RoomEvent>((event) {
@@ -199,13 +355,27 @@ class LiveKitBridgeService extends ChangeNotifier {
           notifyListeners();
         });
 
-      await room
-          .connect(creds.url, creds.token)
-          .timeout(const Duration(seconds: 12));
+      if (roomConnectorForTest != null) {
+        final ok = await roomConnectorForTest!(room, creds);
+        if (!ok) {
+          throw StateError('LiveKit oda bağlantısı reddedildi');
+        }
+      } else {
+        await room
+            .connect(creds.url, creds.token)
+            .timeout(const Duration(seconds: 12));
+      }
+
+      if (onConnectedBeforePublish != null) {
+        await onConnectedBeforePublish();
+      }
 
       _room = room;
+      _activeKeyProvider = createdKeyProvider;
+      _e2eeActive = resolvedE2ee != null;
       _state = LiveKitConnectionState.connected;
       _lastError = null;
+      _lastDiagnostic = null;
 
       try {
         await room.localParticipant?.setMicrophoneEnabled(enableMic);
@@ -222,8 +392,11 @@ class LiveKitBridgeService extends ChangeNotifier {
       }
 
       notifyListeners();
-      return true;
-    } catch (_) {
+      return LiveKitConnectResult(
+        connected: true,
+        e2eeEnabled: _e2eeActive,
+      );
+    } catch (e) {
       try {
         await _listener?.dispose();
       } catch (_) {}
@@ -232,12 +405,49 @@ class LiveKitBridgeService extends ChangeNotifier {
         await room?.disconnect();
         await room?.dispose();
       } catch (_) {}
+      try {
+        await createdKeyProvider?.keyProvider.dispose();
+      } catch (_) {}
       _room = null;
-      _state = LiveKitConnectionState.fallbackMesh;
-      _lastError = 'LiveKit SFU bağlantısı kurulamadı, P2P Mesh aktif';
-      notifyListeners();
-      return false;
+      _activeKeyProvider = null;
+      _e2eeActive = false;
+      _recordFailure(
+        LiveKitFailureStage.roomConnectFailed,
+        'LiveKit SFU bağlantısı kurulamadı, P2P Mesh aktif',
+        cause: e,
+      );
+      return LiveKitConnectResult(
+        connected: false,
+        diagnostic: _lastDiagnostic,
+      );
     }
+  }
+
+  /// LiveKit SFU odasına bağlanır ve ses/görüntü yayınını başlatır.
+  /// Başarılı olursa `true`, aksi halde `false` döner (P2P Mesh yedek olarak devam eder).
+  Future<bool> connectToRoom({
+    required String roomName,
+    String? displayName,
+    bool enableMic = true,
+    bool enableCamera = false,
+    bool enableScreenShare = false,
+    Uint8List? e2eeKeyBytes,
+    String? e2eeSharedKey,
+    lk.E2EEOptions? e2eeOptions,
+    Future<void> Function()? onConnectedBeforePublish,
+  }) async {
+    final result = await connectToRoomDetailed(
+      roomName: roomName,
+      displayName: displayName,
+      enableMic: enableMic,
+      enableCamera: enableCamera,
+      enableScreenShare: enableScreenShare,
+      e2eeKeyBytes: e2eeKeyBytes,
+      e2eeSharedKey: e2eeSharedKey,
+      e2eeOptions: e2eeOptions,
+      onConnectedBeforePublish: onConnectedBeforePublish,
+    );
+    return result.connected;
   }
 
   Future<void> setMicrophoneEnabled(bool enabled) async {
@@ -248,20 +458,26 @@ class LiveKitBridgeService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> setCameraEnabled(bool enabled) async {
-    if (!isConnected) return;
+  Future<bool> setCameraEnabled(bool enabled) async {
+    if (!isConnected) return false;
     try {
       await _room?.localParticipant?.setCameraEnabled(enabled);
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
-  Future<void> setScreenShareEnabled(bool enabled) async {
-    if (!isConnected) return;
+  Future<bool> setScreenShareEnabled(bool enabled) async {
+    if (!isConnected) return false;
     try {
       await _room?.localParticipant?.setScreenShareEnabled(enabled);
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> setDeafened(bool deafened) async {
@@ -301,6 +517,23 @@ class LiveKitBridgeService extends ChangeNotifier {
     return null;
   }
 
+  /// Belirli bir katılımcının aktif olarak ekran paylaşıp paylaşmadığını döner.
+  bool isRemoteScreenSharing(String identity) {
+    final r = _room;
+    if (r == null || identity.isEmpty) return false;
+    final p = r.remoteParticipants[identity];
+    if (p == null) return false;
+    for (final pub in p.videoTrackPublications) {
+      final track = pub.track;
+      if (track is lk.RemoteVideoTrack &&
+          !pub.muted &&
+          pub.source == lk.TrackSource.screenShareVideo) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Yerel kullanıcının aktif kamera/ekran [webrtc.MediaStream] akışı.
   webrtc.MediaStream? get localVideoStream {
     final lp = _room?.localParticipant;
@@ -316,13 +549,17 @@ class LiveKitBridgeService extends ChangeNotifier {
 
   Future<void> disconnect() async {
     _deafened = false;
+    _e2eeActive = false;
     final listener = _listener;
     _listener = null;
     final room = _room;
     _room = null;
+    final keyProvider = _activeKeyProvider;
+    _activeKeyProvider = null;
     _activeCredentials = null;
     _state = LiveKitConnectionState.idle;
     _lastError = null;
+    _lastDiagnostic = null;
     try {
       await listener?.dispose();
     } catch (_) {}
@@ -332,10 +569,17 @@ class LiveKitBridgeService extends ChangeNotifier {
     try {
       await room?.dispose();
     } catch (_) {}
+    try {
+      await keyProvider?.keyProvider.dispose();
+    } catch (_) {}
     notifyListeners();
   }
 
   Future<String?> _resolveFirebaseIdToken() async {
+    final testResolver = authTokenResolverForTest;
+    if (testResolver != null) {
+      return testResolver();
+    }
     try {
       if (Firebase.apps.isNotEmpty) {
         final token = await FirebaseAuth.instance.currentUser?.getIdToken();

@@ -2,9 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:http/http.dart' as http;
 
+import '../security/auth_token_manager.dart';
 import '../security/webrtc_e2ee_service.dart';
 import 'app_data_service.dart';
 import 'call_foreground_service.dart';
@@ -94,10 +98,17 @@ class WebRTCService {
       String.fromEnvironment('GHOST_TURN_USERNAME', defaultValue: '');
   static const String _turnCredential =
       String.fromEnvironment('GHOST_TURN_CREDENTIAL', defaultValue: '');
+  static const String _turnEndpoint = String.fromEnvironment(
+    'GHOST_TURN_ENDPOINT',
+    defaultValue:
+        'https://ghost-chat-backend-voae.onrender.com/api/turn/credentials',
+  );
 
   static String _runtimeTurnUrl = '';
   static String _runtimeTurnUsername = '';
   static String _runtimeTurnCredential = '';
+  static List<Map<String, dynamic>> _runtimeIceServers = const [];
+  static DateTime? _runtimeTurnFetchedAt;
 
   /// Çalışma zamanında (ör. uzak yapılandırmadan) TURN sunucusu tanımlamak için.
   static void configureRuntimeTurn({
@@ -108,6 +119,95 @@ class WebRTCService {
     _runtimeTurnUrl = url.trim();
     _runtimeTurnUsername = username.trim();
     _runtimeTurnCredential = credential.trim();
+  }
+
+  /// Test ve sıfırlama için dinamik TURN önbelleğini temizler.
+  @visibleForTesting
+  static void resetRuntimeTurn() {
+    _runtimeTurnUrl = '';
+    _runtimeTurnUsername = '';
+    _runtimeTurnCredential = '';
+    _runtimeIceServers = const [];
+    _runtimeTurnFetchedAt = null;
+  }
+
+  /// Backend (`/api/turn/credentials`) üzerinden dinamik TURN ICE sunucularını
+  /// yükler. `--dart-define=GHOST_TURN_URL` veya manuel `configureRuntimeTurn`
+  /// tanımlıysa istek atmaz. Hata/503 durumunda sessizce STUN + LiveKit SFU
+  /// fallback yoluna devam eder.
+  static Future<bool> ensureRuntimeTurnLoaded({
+    http.Client? client,
+    Future<String?> Function()? authTokenResolver,
+  }) async {
+    if (_turnUrl.isNotEmpty || _runtimeTurnUrl.isNotEmpty) {
+      return true;
+    }
+    final fetchedAt = _runtimeTurnFetchedAt;
+    if (_runtimeIceServers.isNotEmpty &&
+        fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < const Duration(minutes: 10)) {
+      return true;
+    }
+
+    String? idToken;
+    if (authTokenResolver != null) {
+      idToken = await authTokenResolver();
+    } else {
+      try {
+        if (Firebase.apps.isNotEmpty) {
+          idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+        }
+      } catch (_) {}
+      if (idToken == null || idToken.isEmpty) {
+        try {
+          idToken = await AuthTokenManager.instance.getValidIdToken();
+        } catch (_) {}
+      }
+    }
+    if (idToken == null || idToken.isEmpty) {
+      return false;
+    }
+
+    final httpClient = client ?? http.Client();
+    final shouldClose = client == null;
+    try {
+      final resp = await httpClient
+          .get(
+            Uri.parse(_turnEndpoint),
+            headers: {'Authorization': 'Bearer $idToken'},
+          )
+          .timeout(const Duration(seconds: 3));
+      if (resp.statusCode != 200) {
+        return false;
+      }
+      final decoded = jsonDecode(resp.body);
+      if (decoded is! Map) {
+        return false;
+      }
+      final rawList = decoded['iceServers'];
+      if (rawList is! List) {
+        return false;
+      }
+      final parsed = <Map<String, dynamic>>[];
+      for (final item in rawList) {
+        if (item is Map && item['urls'] != null) {
+          parsed.add(Map<String, dynamic>.from(item));
+        }
+      }
+      if (parsed.isEmpty) {
+        return false;
+      }
+      _runtimeIceServers = parsed;
+      _runtimeTurnFetchedAt = DateTime.now();
+      return true;
+    } catch (e) {
+      debugPrint('WebRTCService.ensureRuntimeTurnLoaded: $e');
+      return false;
+    } finally {
+      if (shouldClose) {
+        httpClient.close();
+      }
+    }
   }
 
   static List<Map<String, dynamic>> get iceServers {
@@ -136,6 +236,7 @@ class WebRTCService {
           if (activeTurnUser.isNotEmpty) 'username': activeTurnUser,
           if (activeTurnCred.isNotEmpty) 'credential': activeTurnCred,
         },
+      ..._runtimeIceServers,
     ];
   }
 
@@ -194,6 +295,9 @@ class WebRTCService {
 
   @visibleForTesting
   bool get hasVideoSenderForTest => _videoSender != null;
+
+  @visibleForTesting
+  bool get hasPeerConnectionForTest => _pc != null && !_closed;
 
   static bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
   static bool get isDesktop =>
@@ -300,6 +404,11 @@ class WebRTCService {
     if (enableFrameCryptor && WebRTCE2EEService.isSupported) {
       await WebRTCE2EEService.instance.initCall(callId, peerUid);
     }
+
+    // Dinamik TURN sunucusu varsa hızlıca (en fazla 3 sn) yükle.
+    try {
+      await ensureRuntimeTurnLoaded();
+    } catch (_) {}
 
     final config = {
       'iceServers': iceServers,
@@ -480,8 +589,9 @@ class WebRTCService {
   /// Arayan taraf: offer üretir ve sinyal kanalına gönderir.
   Future<void> makeOffer() async {
     final pc = _pc;
-    if (pc == null || _callId == null)
+    if (pc == null || _callId == null) {
       throw StateError('Peer connection hazır değil');
+    }
     final offer = await pc.createOffer({});
     await pc.setLocalDescription(offer);
     await CallSignalingService.instance.sendOffer(_callId!, {
@@ -496,8 +606,9 @@ class WebRTCService {
   Future<bool> handleOffer(Map<String, dynamic> data) async {
     final pc = _pc;
     final sdp = data['sdp']?.toString() ?? '';
-    if (pc == null || _callId == null || sdp.isEmpty || _offerHandled)
+    if (pc == null || _callId == null || sdp.isEmpty || _offerHandled) {
       return false;
+    }
     _offerHandled = true;
     try {
       final offerHasFrameCryptor = data['frameCryptor'] == true;
@@ -1026,7 +1137,18 @@ class WebRTCService {
 
   /// LiveKit SFU rölesine geçilirken P2P mikrofon/kamera donanımını serbest
   /// bırakır (Android'de iki motorun aynı anda mikrofon tutmasını önler).
-  Future<void> releaseLocalMediaForSfu() async {
+  ///
+  /// [closePeerConnection] `false` olduğunda `_pc` açık tutulur ve SFU bağlantısı
+  /// başarısız olursa [reacquireLocalMedia] ile P2P akışa geri dönülebilir.
+  Future<void> releaseLocalMediaForSfu({bool closePeerConnection = true}) async {
+    if (!closePeerConnection) {
+      try {
+        await _audioSender?.replaceTrack(null);
+      } catch (_) {}
+      try {
+        await _videoSender?.replaceTrack(null);
+      } catch (_) {}
+    }
     await _disposeStream(_screenStream);
     await _disposeStream(_cameraStream);
     await _disposeStream(_micStream);
@@ -1034,10 +1156,86 @@ class WebRTCService {
     _cameraStream = null;
     _micStream = null;
     _screenSharing = false;
+    if (closePeerConnection) {
+      await finalizeSfuHandoff();
+    }
+    _emitLocal();
+  }
+
+  /// LiveKit SFU geçişi onaylandıktan sonra kalan P2P PeerConnection ve
+  /// DataChannel kaynaklarını temizler.
+  Future<void> finalizeSfuHandoff() async {
+    try {
+      await _dc?.close();
+    } catch (_) {}
     try {
       await _pc?.close();
     } catch (_) {}
-    _emitLocal();
+    try {
+      await _pc?.dispose();
+    } catch (_) {}
+    _dc = null;
+    _pc = null;
+    _audioSender = null;
+    _videoSender = null;
+    _pendingRemoteIce.clear();
+  }
+
+  /// SFU geçişi başarısız olursa P2P mikrofon/kamera akışını yeniden açıp
+  /// mevcut PeerConnection göndericilerine bağlar.
+  Future<bool> reacquireLocalMedia({
+    required bool video,
+    bool micEnabled = true,
+  }) async {
+    if (_closed) return false;
+    try {
+      _micStream ??= await _getUserMediaWithFallback(
+        primary: {
+          'audio': AppDataService.instance.microphoneConstraints,
+          'video': false,
+        },
+        fallback: {'audio': true, 'video': false},
+      );
+      _micEnabled = micEnabled;
+      for (final track in _micStream!.getAudioTracks()) {
+        track.enabled = micEnabled;
+      }
+      final audioTrack = _micStream?.getAudioTracks().firstOrNull;
+      if (audioTrack != null) {
+        try {
+          await _audioSender?.replaceTrack(audioTrack);
+        } catch (_) {}
+      }
+      if (video && _cameraStream == null) {
+        try {
+          _cameraStream = await _openCamera();
+          final camTrack = _cameraStream?.getVideoTracks().firstOrNull;
+          if (camTrack != null) {
+            try {
+              await _videoSender?.replaceTrack(camTrack);
+            } catch (_) {}
+          }
+        } catch (e) {
+          debugPrint('WebRTC: SFU geri dönüşünde kamera açılamadı: $e');
+          _cameraStream = null;
+        }
+      }
+      if (_closed) {
+        await _disposeStream(_micStream);
+        await _disposeStream(_cameraStream);
+        _micStream = null;
+        _cameraStream = null;
+        return false;
+      }
+      _applyAudioPrefs();
+      _sendMediaState();
+      _emitLocal();
+      return true;
+    } catch (e) {
+      debugPrint('WebRTC: SFU geri dönüşünde medya yeniden açılamadı: $e');
+      _emitLocal();
+      return false;
+    }
   }
 
   /// Tüm kaynakları serbest bırakır. Birden fazla kez çağrılması güvenlidir.

@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as crypto from 'crypto';
 import {
+  handleCreateLivekitToken,
   handleCreateMarketPayment,
   handleGhostWebhook,
   handleIyzicoWebhook,
   isCallerAdmin,
+  signLivekitJwt,
+  verifyLivekitRoomAccess,
   verifyWebhookSignature,
 } from '../index';
 
@@ -480,4 +483,182 @@ test('handleGhostWebhook validates channel existence and generates unique UUID m
   assert.notEqual(id1, id2);
   assert.equal(store.get(`channel_messages/${id1}`)?.channelId, 'ch_valid');
   assert.equal(store.get(`channel_messages/${id2}`)?.text, 'Deploy #2');
+});
+
+test('signLivekitJwt produces valid HS256 JWT with LiveKit video grants', () => {
+  const token = signLivekitJwt({
+    apiKey: 'lk_key_test',
+    apiSecret: 'lk_secret_test',
+    identity: 'user_42',
+    name: 'Ada Lovelace',
+    room: 'call_room_99',
+    ttlSeconds: 1800,
+    nowSec: 1700000000,
+  });
+
+  const parts = token.split('.');
+  assert.equal(parts.length, 3);
+
+  const decodeB64Url = (s: string) =>
+    JSON.parse(Buffer.from(s, 'base64url').toString('utf8'));
+
+  const header = decodeB64Url(parts[0]);
+  assert.equal(header.alg, 'HS256');
+  assert.equal(header.typ, 'JWT');
+
+  const payload = decodeB64Url(parts[1]);
+  assert.equal(payload.iss, 'lk_key_test');
+  assert.equal(payload.sub, 'user_42');
+  assert.equal(payload.jti, 'user_42');
+  assert.equal(payload.name, 'Ada Lovelace');
+  assert.equal(payload.iat, 1700000000);
+  assert.equal(payload.nbf, 1700000000);
+  assert.equal(payload.exp, 1700001800);
+  assert.deepEqual(payload.video, {
+    roomJoin: true,
+    room: 'call_room_99',
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: true,
+  });
+
+  const expectedSig = crypto
+    .createHmac('sha256', 'lk_secret_test')
+    .update(`${parts[0]}.${parts[1]}`, 'utf8')
+    .digest('base64url');
+  assert.equal(parts[2], expectedSig);
+});
+
+test('verifyLivekitRoomAccess enforces call participant, server membership, and admin-only world rooms', async () => {
+  const { db } = createFakeFirestore({
+    'calls/c_1': { callerUid: 'u_alice', receiverUid: 'u_bob' },
+    'servers/srv_1': { ownerId: 'u_owner', bannedIds: ['u_banned'] },
+    'server_members/srv_1_u_member': { userId: 'u_member', serverId: 'srv_1' },
+    'channels/ch_voice': { serverId: 'srv_1', type: 'voice' },
+    'channels/ch_world': { serverId: 'srv_1', type: 'voice', world: 'fish' },
+  });
+
+  // 1-on-1 call rooms
+  await verifyLivekitRoomAccess(db, { uid: 'u_alice' }, 'call_c_1');
+  await verifyLivekitRoomAccess(db, { uid: 'u_bob' }, 'call_c_1');
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_intruder' }, 'call_c_1'),
+    (err: any) => err.code === 'permission-denied',
+  );
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_alice' }, 'call_missing'),
+    (err: any) => err.code === 'not-found',
+  );
+
+  // Regular voice channel: member & owner allowed, non-member & banned rejected
+  await verifyLivekitRoomAccess(db, { uid: 'u_member' }, 'ch_voice');
+  await verifyLivekitRoomAccess(db, { uid: 'u_owner' }, 'ch_voice');
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_outsider' }, 'ch_voice'),
+    (err: any) => err.code === 'permission-denied',
+  );
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_banned' }, 'ch_voice'),
+    (err: any) => err.code === 'permission-denied',
+  );
+
+  // 3D world channel: non-admin owner/member rejected, admin allowed
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_owner' }, 'ch_world'),
+    (err: any) => err.code === 'permission-denied',
+  );
+  await assert.rejects(
+    () => verifyLivekitRoomAccess(db, { uid: 'u_member' }, 'ch_world'),
+    (err: any) => err.code === 'permission-denied',
+  );
+  await verifyLivekitRoomAccess(
+    db,
+    { uid: 'u_admin', token: { admin: true } },
+    'ch_world',
+  );
+});
+
+test('handleCreateLivekitToken enforces auth, returns failed-precondition (503) when unconfigured, and issues signed JWT', async () => {
+  const { db } = createFakeFirestore({
+    'calls/call_ok': { callerUid: 'u1', receiverUid: 'u2' },
+    'servers/srv_1': { ownerId: 'u_owner', bannedIds: [] },
+    'channels/ch_world': { serverId: 'srv_1', type: 'voice', world: 'camp' },
+  });
+
+  // Unauthenticated caller rejected
+  await assert.rejects(
+    () => handleCreateLivekitToken(
+      { room: 'call_call_ok' },
+      null,
+      {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+      },
+    ),
+    (err: any) => err.code === 'unauthenticated',
+  );
+
+  // Invalid room name rejected
+  await assert.rejects(
+    () => handleCreateLivekitToken(
+      { room: 'bad/room name' },
+      { uid: 'u1' },
+      {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+      },
+    ),
+    (err: any) => err.code === 'invalid-argument',
+  );
+
+  // Missing LIVEKIT_API_KEY / LIVEKIT_API_SECRET cleanly fails with failed-precondition (HTTP 503)
+  await assert.rejects(
+    () => handleCreateLivekitToken(
+      { room: 'call_call_ok' },
+      { uid: 'u1' },
+      {
+        db,
+        apiKey: '',
+        apiSecret: '',
+        sfuUrl: 'wss://lk.example.com',
+      },
+    ),
+    (err: any) => err.code === 'failed-precondition',
+  );
+
+  // Admin-only world channel blocked for non-admin
+  await assert.rejects(
+    () => handleCreateLivekitToken(
+      { room: 'ch_world' },
+      { uid: 'u_owner' },
+      {
+        db,
+        apiKey: 'lk_key',
+        apiSecret: 'lk_secret',
+        sfuUrl: 'wss://lk.example.com',
+      },
+    ),
+    (err: any) => err.code === 'permission-denied',
+  );
+
+  // Valid authorized request returns signed JWT
+  const res = await handleCreateLivekitToken(
+    { room: 'call_call_ok', name: 'Kullanıcı 1' },
+    { uid: 'u1' },
+    {
+      db,
+      apiKey: 'lk_key',
+      apiSecret: 'lk_secret',
+      sfuUrl: 'wss://lk.example.com',
+      nowSec: () => 1700000100,
+    },
+  );
+  assert.equal(res.url, 'wss://lk.example.com');
+  assert.equal(res.room, 'call_call_ok');
+  assert.equal(res.identity, 'u1');
+  assert.equal(res.token.split('.').length, 3);
 });

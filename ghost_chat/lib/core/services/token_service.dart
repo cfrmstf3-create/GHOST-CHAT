@@ -213,8 +213,11 @@ class TokenService {
           DateTime.now().add(_accessTokenDuration).toIso8601String(),
         ),
       ];
-      if (uid != null && uid.isNotEmpty) {
-        futures.add(storage.write(_uidKey, uid));
+      final effectiveUid = (uid != null && uid.isNotEmpty)
+          ? uid
+          : verifyAccessToken(accessToken)?['uid'] as String?;
+      if (effectiveUid != null && effectiveUid.isNotEmpty) {
+        futures.add(storage.write(_uidKey, effectiveUid));
       }
       await Future.wait(futures);
       debugPrint('✅ Tokens stored successfully');

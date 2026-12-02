@@ -14,7 +14,7 @@ class GhostDonationCard extends StatefulWidget {
 
 class _GhostDonationCardState extends State<GhostDonationCard> {
   static const Color _gold = Color(0xFFE0B341);
-  
+
   // Ödeme planları
   static const List<Map<String, dynamic>> _donationPlans = [
     {
@@ -48,16 +48,16 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
   Future<void> _proceedToPayment(BuildContext context, String planId) async {
     final userId = AppDataService.instance.currentUser.uid;
     final userEmail = AppDataService.instance.currentUser.email;
-    final userName = AppDataService.instance.currentUser.fullName.isNotEmpty 
-        ? AppDataService.instance.currentUser.fullName 
+    final userName = AppDataService.instance.currentUser.fullName.isNotEmpty
+        ? AppDataService.instance.currentUser.fullName
         : AppDataService.instance.currentUser.username;
-    
+
     showGhostToast(
       context,
       'Ödeme sayfası hazırlanıyor...',
       type: GhostToastType.info,
     );
-    
+
     try {
       // PaymentService ile İyzico ödeme başlat
       final success = await PaymentService.initiatePayment(
@@ -74,16 +74,15 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
           type: GhostToastType.warning,
         );
       }
-      
     } catch (e) {
       debugPrint('Ödeme hatası: $e');
       if (context.mounted) {
         final errorMessage = e.toString().contains('unauthenticated')
             ? 'Lütfen önce giriş yapın.'
             : e.toString().contains('Ödeme sistemi şu an hazırlanıyor')
-            ? 'Ödeme sistemi şu an hazırlanıyor. Lütfen daha sonra tekrar deneyin.\n\nTest için: İyzico sandbox API keys\'leri henüz yapılandırılmadı.'
-            : 'Ödeme işlemi başlatılamadı: ${e.toString()}';
-            
+                ? 'Ödeme sistemi şu an hazırlanıyor. Lütfen daha sonra tekrar deneyin.\n\nTest için: İyzico sandbox API keys\'leri henüz yapılandırılmadı.'
+                : 'Ödeme işlemi başlatılamadı: ${e.toString()}';
+
         showGhostToast(
           context,
           errorMessage,
@@ -119,7 +118,8 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                       color: AppColors.accentSoft,
                       borderRadius: BorderRadius.circular(AppRadius.md),
                     ),
-                    child: Icon(Icons.volunteer_activism_outlined, color: AppColors.accent, size: 22),
+                    child: Icon(Icons.volunteer_activism_outlined,
+                        color: AppColors.accent, size: 22),
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
@@ -140,13 +140,19 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                               ),
                             ),
                             if (isSupporter)
-                              const GhostChip(label: 'Destekçi', icon: Icons.star_rounded, color: _gold),
+                              const GhostChip(
+                                  label: 'Destekçi',
+                                  icon: Icons.star_rounded,
+                                  color: _gold),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Projeyi bağımsız ve reklamsız tutmamıza yardımcı olun. Tüm bağışlar geliştirme ve sunucu masraflarına harcanır.',
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 13, height: 1.45),
+                          style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 13,
+                              height: 1.45),
                         ),
                       ],
                     ),
@@ -174,12 +180,12 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
-              
+
               // Plan seçenekleri
               ..._donationPlans.map((plan) {
                 final isSelected = _selectedPlan == plan['id'];
                 final isPopular = plan['popular'] as bool;
-                
+
                 return Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                   child: GestureDetector(
@@ -187,10 +193,14 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                     child: Container(
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       decoration: BoxDecoration(
-                        color: isSelected ? AppColors.primaryNeonPurple.withOpacity(0.1) : AppColors.surfaceAlt,
+                        color: isSelected
+                            ? AppColors.primaryNeonPurple.withOpacity(0.1)
+                            : AppColors.surfaceAlt,
                         borderRadius: BorderRadius.circular(AppRadius.md),
                         border: Border.all(
-                          color: isSelected ? AppColors.primaryNeonPurple : AppColors.border,
+                          color: isSelected
+                              ? AppColors.primaryNeonPurple
+                              : AppColors.border,
                           width: isSelected ? 2 : 1,
                         ),
                       ),
@@ -203,7 +213,9 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: isSelected ? AppColors.primaryNeonPurple : AppColors.border,
+                                color: isSelected
+                                    ? AppColors.primaryNeonPurple
+                                    : AppColors.border,
                                 width: 2,
                               ),
                             ),
@@ -221,7 +233,7 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                                 : null,
                           ),
                           const SizedBox(width: AppSpacing.md),
-                          
+
                           // Plan detayları
                           Expanded(
                             child: Column(
@@ -240,10 +252,12 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                                     if (isPopular) ...[
                                       const SizedBox(width: 8),
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 2),
                                         decoration: BoxDecoration(
                                           color: _gold.withOpacity(0.2),
-                                          borderRadius: BorderRadius.circular(12),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
                                         ),
                                         child: Text(
                                           'POPÜLER',
@@ -268,7 +282,7 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                               ],
                             ),
                           ),
-                          
+
                           // Fiyat
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
@@ -297,18 +311,20 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                   ),
                 );
               }),
-              
+
               const SizedBox(height: AppSpacing.xl),
-              
+
               // Ödemeye geç butonu
               GhostButton(
-                label: 'Ödemeye Geç',
-                icon: Icons.arrow_forward_rounded,
-                onPressed: _selectedPlan != null 
+                label: PaymentService.isEnabled ? 'Ödemeye Geç' : 'Yakında',
+                icon: PaymentService.isEnabled
+                    ? Icons.arrow_forward_rounded
+                    : Icons.schedule_rounded,
+                onPressed: (PaymentService.isEnabled && _selectedPlan != null)
                     ? () => _proceedToPayment(context, _selectedPlan!)
                     : null,
               ),
-              
+
               const SizedBox(height: AppSpacing.xl),
 
               // Destekçi rozeti
@@ -317,14 +333,19 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                 decoration: BoxDecoration(
                   color: AppColors.surfaceAlt,
                   borderRadius: BorderRadius.circular(AppRadius.md),
-                  border: Border.all(color: isSupporter ? _gold.withOpacity(0.5) : AppColors.border),
+                  border: Border.all(
+                      color: isSupporter
+                          ? _gold.withOpacity(0.5)
+                          : AppColors.border),
                 ),
                 child: LayoutBuilder(
                   builder: (context, c) {
                     final info = Row(
                       children: [
                         Icon(
-                          isSupporter ? Icons.workspace_premium_rounded : Icons.workspace_premium_outlined,
+                          isSupporter
+                              ? Icons.workspace_premium_rounded
+                              : Icons.workspace_premium_outlined,
                           color: isSupporter ? _gold : AppColors.textSecondary,
                           size: 26,
                         ),
@@ -334,7 +355,9 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isSupporter ? 'Destekçi rozetin aktif' : 'Ghost Supporter rozeti',
+                                isSupporter
+                                    ? 'Destekçi rozetin aktif'
+                                    : 'Ghost Supporter rozeti',
                                 style: TextStyle(
                                   color: AppColors.textPrimary,
                                   fontWeight: FontWeight.w600,
@@ -346,7 +369,9 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                                 isSupporter
                                     ? 'Rozetin profilinde, mesajlarında ve gönderilerinde görünüyor.'
                                     : 'Bağış yaptıktan sonra rozetini profiline ekleyebilirsin.',
-                                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+                                style: TextStyle(
+                                    color: AppColors.textSecondary,
+                                    fontSize: 12.5),
                               ),
                             ],
                           ),
@@ -366,7 +391,8 @@ class _GhostDonationCardState extends State<GhostDonationCard> {
                         children: [
                           info,
                           const SizedBox(height: AppSpacing.md),
-                          Align(alignment: Alignment.centerRight, child: button),
+                          Align(
+                              alignment: Alignment.centerRight, child: button),
                         ],
                       );
                     }

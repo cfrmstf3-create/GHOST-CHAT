@@ -42,6 +42,19 @@ service firebase.storage {
                     && resource.metadata.uploadedBy == request.auth.uid;
     }
 
+    // Sunucu görselleri (banner ve logo)
+    match /servers/{serverId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated()
+                            && fileName in ['banner.jpg', 'logo.png']
+                            && request.resource.metadata != null
+                            && request.resource.metadata.uploadedBy == request.auth.uid
+                            && isAllowedImage();
+      allow delete: if isAuthenticated()
+                    && resource.metadata != null
+                    && resource.metadata.uploadedBy == request.auth.uid;
+    }
+
     // Varsayılan: diğer tüm yolları reddet
     match /{allPaths=**} {
       allow read, write: if false;

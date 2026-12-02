@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart'
-    show debugPrint, compute, visibleForTesting;
+    show ChangeNotifier, compute, debugPrint, visibleForTesting;
 
 import 'dart:math';
 
@@ -49,11 +49,12 @@ class E2EEKeyMissingException extends E2EEException {
 ///   yazılmaz; kullanıcı onayı ([acceptKeyChange]) beklenir.
 /// * **Downgrade koruması:** Şifreleme hatasında veya daha önce sabitlenmiş
 ///   anahtar kaybolduğunda sessizce düz metin döndürülmez ([E2EEException]).
-class E2EEService {
+class E2EEService with ChangeNotifier {
   E2EEService._();
   static final E2EEService instance = E2EEService._();
 
   static const String prefix = 'e2ee:v1:';
+  static const String groupPrefix = 'e2ee:g1:';
   static const Duration _peerKeyTtl = Duration(minutes: 5);
 
   final X25519 _x25519 = X25519();
@@ -63,6 +64,7 @@ class E2EEService {
   String? _uid;
   SimpleKeyPair? _keyPair;
   String? _publicKeyB64;
+  bool _recoveredFromCorruption = false;
 
   final Map<String, String> _peerKeys = {};
   final Map<String, DateTime> _peerFetchedAt = {};
@@ -78,9 +80,12 @@ class E2EEService {
   Map<String, String>? _testPinnedStore;
 
   bool get isReady => _keyPair != null && _uid != null;
+  String? get currentUid => _uid;
   String? get publicKey => _publicKeyB64;
+  bool get recoveredFromCorruption => _recoveredFromCorruption;
 
   static bool isEncrypted(String text) => text.startsWith(prefix);
+  static bool isGroupEncrypted(String text) => text.startsWith(groupPrefix);
 
   /// Test ortamında gerçek Firebase / OS keychain olmadan servisi başlatır.
   @visibleForTesting
@@ -89,7 +94,7 @@ class E2EEService {
     SimpleKeyPair? keyPair,
     required Future<String?> Function(String peerUid) peerKeyFetcher,
   }) async {
-    reset();
+    _clearState();
     final kp = keyPair ?? await _x25519.newKeyPair();
     final pub = await kp.extractPublicKey();
     _uid = uid;
@@ -97,6 +102,7 @@ class E2EEService {
     _publicKeyB64 = base64Encode(pub.bytes);
     _peerKeyFetcherOverride = peerKeyFetcher;
     _testPinnedStore = {};
+    notifyListeners();
   }
 
   /// Oturum açıldığında çağrılır: anahtar çiftini yükler/üretir ve açık
@@ -104,18 +110,37 @@ class E2EEService {
   Future<void> init(String uid) async {
     if (uid.isEmpty) return;
     if (_uid == uid && _keyPair != null) return;
+    _recoveredFromCorruption = false;
     try {
       final vault = SecureStorageService.instance;
       final storageKey = 'e2ee.x25519.$uid';
       final seedB64 = await vault.read(storageKey);
 
       SimpleKeyPair kp;
-      if (seedB64 == null) {
+      if (seedB64 == null || seedB64.trim().isEmpty) {
         kp = await _x25519.newKeyPair();
         final seed = await kp.extractPrivateKeyBytes();
         await vault.write(storageKey, base64Encode(seed));
       } else {
-        kp = await _x25519.newKeyPairFromSeed(base64Decode(seedB64));
+        try {
+          final seedBytes = base64Decode(seedB64.trim());
+          if (seedBytes.length != 32) {
+            throw FormatException(
+              'Geçersiz X25519 tohum uzunluğu: ${seedBytes.length}',
+            );
+          }
+          kp = await _x25519.newKeyPairFromSeed(seedBytes);
+          await kp.extractPublicKey();
+        } catch (corruptErr) {
+          debugPrint(
+            '⚠️ E2EE bozuk kimlik anahtarı tespit edildi ($uid), yenileniyor: $corruptErr',
+          );
+          await vault.delete(storageKey);
+          kp = await _x25519.newKeyPair();
+          final seed = await kp.extractPrivateKeyBytes();
+          await vault.write(storageKey, base64Encode(seed));
+          _recoveredFromCorruption = true;
+        }
       }
 
       final pub = await kp.extractPublicKey();
@@ -123,22 +148,26 @@ class E2EEService {
       _uid = uid;
       _publicKeyB64 = base64Encode(pub.bytes);
 
-      final remote = await FirestoreService.fetchE2EEPublicKey(uid);
-      if (remote != _publicKeyB64) {
-        await FirestoreService.publishE2EEPublicKey(uid, _publicKeyB64!);
+      try {
+        final remote = await FirestoreService.fetchE2EEPublicKey(uid);
+        if (remote != _publicKeyB64) {
+          await FirestoreService.publishE2EEPublicKey(uid, _publicKeyB64!);
+        }
+      } catch (e) {
+        debugPrint('E2EE açık anahtar senkronizasyon hatası: $e');
       }
       debugPrint('🔐 E2EE hazır (X25519 + AES-256-GCM)');
+      notifyListeners();
     } catch (e) {
       debugPrint('E2EE init hatası: $e');
     }
   }
 
-  /// Çıkışta bellekteki anahtarları temizler (kasadaki gizli anahtar,
-  /// aynı kullanıcının eski mesajlarını okuyabilmesi için korunur).
-  void reset() {
+  void _clearState() {
     _uid = null;
     _keyPair = null;
     _publicKeyB64 = null;
+    _recoveredFromCorruption = false;
     _peerKeys.clear();
     _peerFetchedAt.clear();
     _plainCache.clear();
@@ -146,6 +175,19 @@ class E2EEService {
     keyChangedPeers.clear();
     _peerKeyFetcherOverride = null;
     _testPinnedStore = null;
+    backupFetcherOverrideForTesting = null;
+  }
+
+  /// Çıkışta bellekteki anahtarları temizler (kasadaki gizli anahtar,
+  /// aynı kullanıcının eski mesajlarını okuyabilmesi için korunur).
+  void reset() {
+    final wasActive = isReady ||
+        _pendingKeyChanges.isNotEmpty ||
+        keyChangedPeers.isNotEmpty;
+    _clearState();
+    if (wasActive) {
+      notifyListeners();
+    }
   }
 
   Future<String?> _readPinned(String key) async {
@@ -173,10 +215,15 @@ class E2EEService {
       _peerKeys[peerUid] = pending;
       _peerFetchedAt[peerUid] = DateTime.now();
     }
+    notifyListeners();
   }
 
   bool hasUnverifiedKeyChange(String peerUid) =>
-      _pendingKeyChanges.containsKey(peerUid);
+      _pendingKeyChanges.containsKey(peerUid) ||
+      keyChangedPeers.contains(peerUid);
+
+  bool get hasAnyUnverifiedKeyChange =>
+      _pendingKeyChanges.isNotEmpty || keyChangedPeers.isNotEmpty;
 
   @visibleForTesting
   void expirePeerKeyCacheForTesting([String? peerUid]) {
@@ -229,6 +276,7 @@ class E2EEService {
       _pendingKeyChanges[peerUid] = remote;
       debugPrint(
           '⚠️ E2EE TOFU uyarısı: $peerUid güvenlik anahtarı değişti! Onay bekleniyor.');
+      notifyListeners();
       // Yeni anahtarı kullanmadan önce doğrulama/onay bekle.
       throw E2EETofuException(
         peerUid,
@@ -236,8 +284,13 @@ class E2EEService {
       );
     }
 
+    final hadPending = _pendingKeyChanges.remove(peerUid) != null;
+    final hadFlag = keyChangedPeers.remove(peerUid);
     _peerKeys[peerUid] = remote;
     _peerFetchedAt[peerUid] = DateTime.now();
+    if (hadPending || hadFlag) {
+      notifyListeners();
+    }
     return remote;
   }
 
@@ -315,6 +368,22 @@ class E2EEService {
       infoLabel: 'ghost-webrtc-e2ee-v2',
     );
     return callKey.extractBytes();
+  }
+
+  Future<({String payload, bool isEncrypted})> encryptForWithStatus(
+    String peerUid,
+    String plaintext, {
+    bool allowPlaintextIfPeerUnregistered = false,
+  }) async {
+    final result = await encryptFor(
+      peerUid,
+      plaintext,
+      allowPlaintextIfPeerUnregistered: allowPlaintextIfPeerUnregistered,
+    );
+    return (
+      payload: result,
+      isEncrypted: plaintext.isNotEmpty && isEncrypted(result),
+    );
   }
 
   /// Metni [peerUid] için şifreler.
@@ -515,13 +584,20 @@ class E2EEService {
     }
   }
 
+  @visibleForTesting
+  Future<Map<String, dynamic>?> Function(String uid)?
+      backupFetcherOverrideForTesting;
+
   /// Başka bir cihazda yedeklenen X25519 kimlik anahtarını kurtarma parolasıyla
   /// indirip bu cihaza yükler; böylece tüm cihazlarda aynı şifreli mesajlar okunur.
   Future<void> restoreIdentityKey(String passphrase) async {
     if (_uid == null || _uid!.isEmpty) {
       throw const E2EEException('Kullanıcı oturumu bulunamadı.');
     }
-    final doc = await FirestoreRest.getDoc('users/$_uid/private', 'e2ee_backup');
+    final fetcher = backupFetcherOverrideForTesting;
+    final doc = fetcher != null
+        ? await fetcher(_uid!)
+        : await FirestoreRest.getDoc('users/$_uid/private', 'e2ee_backup');
     if (doc == null || doc['cipherText'] == null) {
       throw const E2EEException('Bu hesap için kayıtlı anahtar yedeği bulunamadı.');
     }
@@ -533,8 +609,171 @@ class E2EEService {
         .write('e2ee.x25519.$_uid', base64Encode(seed));
     _keyPair = kp;
     _publicKeyB64 = base64Encode(pub.bytes);
+    _recoveredFromCorruption = false;
     _plainCache.clear();
-    await FirestoreService.publishE2EEPublicKey(_uid!, _publicKeyB64!);
+    try {
+      await FirestoreService.publishE2EEPublicKey(_uid!, _publicKeyB64!);
+    } catch (e) {
+      debugPrint('E2EE yedek anahtar yayımlama hatası: $e');
+    }
+    notifyListeners();
+  }
+
+  // ── GRUP DM & TOPLULUK GRUP ŞİFRELEMESİ (X25519 + AES-256-GCM) ──
+
+  /// Grup mesajları için 32-byte rastgele AES-256 simetrik anahtarı üretir.
+  List<int> generateGroupKey() {
+    final rng = Random.secure();
+    return List<int>.generate(32, (_) => rng.nextInt(256));
+  }
+
+  /// Grup simetrik anahtarını her üyenin X25519 açık anahtarıyla sarar.
+  Future<Map<String, String>> wrapGroupKeyForMembers({
+    required String groupId,
+    required List<int> groupKeyBytes,
+    required List<String> memberUids,
+  }) async {
+    if (!isReady || _uid == null || _publicKeyB64 == null) return const {};
+    if (groupKeyBytes.length != 32) {
+      throw const E2EEException('Geçersiz grup anahtarı uzunluğu.');
+    }
+    final out = <String, String>{};
+    final targets = {...memberUids, _uid!}
+        .where((u) => u.trim().isNotEmpty)
+        .toList();
+    for (final memberUid in targets) {
+      String? memberPub;
+      if (memberUid == _uid) {
+        memberPub = _publicKeyB64;
+      } else {
+        try {
+          memberPub = await _peerKey(memberUid);
+        } catch (e) {
+          debugPrint('Grup anahtar sarma atlandı ($memberUid): $e');
+          continue;
+        }
+      }
+      if (memberPub == null || memberPub.isEmpty) continue;
+      try {
+        final wrapKey = await _deriveKey(
+          memberPub,
+          _uid!,
+          memberUid,
+          saltPrefix: 'ghost-group-wrap|$groupId',
+          infoLabel: 'ghost-group-key-v1',
+        );
+        final box = await _aead.encrypt(
+          groupKeyBytes,
+          secretKey: wrapKey,
+          aad: utf8.encode('ghost-group-wrap|$groupId|$_uid|$memberUid'),
+        );
+        final payload = {
+          'f': _uid,
+          's': _publicKeyB64,
+          'n': base64Encode(box.nonce),
+          'c': base64Encode(box.cipherText),
+          'm': base64Encode(box.mac.bytes),
+        };
+        out[memberUid] = base64Url.encode(utf8.encode(jsonEncode(payload)));
+      } catch (e) {
+        debugPrint('Grup anahtar sarma hatası ($memberUid): $e');
+      }
+    }
+    return out;
+  }
+
+  /// Mevcut kullanıcının X25519 kimlik anahtarıyla sarılmış grup anahtarını çözer.
+  Future<List<int>?> unwrapGroupKey({
+    required String groupId,
+    required Map<String, dynamic> wrappedKeys,
+  }) async {
+    if (!isReady || _uid == null || _keyPair == null) return null;
+    final rawToken = wrappedKeys[_uid];
+    if (rawToken is! String || rawToken.isEmpty) return null;
+    try {
+      final env = Map<String, dynamic>.from(
+        jsonDecode(utf8.decode(base64Url.decode(rawToken))) as Map,
+      );
+      final senderUid = '${env['f'] ?? ''}';
+      final senderPub = '${env['s'] ?? ''}';
+      if (senderUid.isEmpty || senderPub.isEmpty) return null;
+      _decodeX25519PublicKey(senderPub);
+
+      if (senderUid == _uid) {
+        if (senderPub != _publicKeyB64) return null;
+      } else {
+        final trustedPub = await _peerKey(senderUid);
+        if (trustedPub == null || trustedPub != senderPub) return null;
+      }
+
+      final wrapKey = await _deriveKey(
+        senderPub,
+        _uid!,
+        senderUid,
+        saltPrefix: 'ghost-group-wrap|$groupId',
+        infoLabel: 'ghost-group-key-v1',
+      );
+      final clear = await _aead.decrypt(
+        SecretBox(
+          base64Decode(env['c'] as String),
+          nonce: base64Decode(env['n'] as String),
+          mac: Mac(base64Decode(env['m'] as String)),
+        ),
+        secretKey: wrapKey,
+        aad: utf8.encode('ghost-group-wrap|$groupId|$senderUid|$_uid'),
+      );
+      if (clear.length != 32) return null;
+      return clear;
+    } catch (e) {
+      debugPrint('Grup anahtarı açılamadı ($groupId): $e');
+      return null;
+    }
+  }
+
+  /// Grup mesajını kompakt `e2ee:g1:<base64Url(nonce12|cipher|mac16)>` biçiminde şifreler.
+  Future<String> encryptGroupText({
+    required String groupId,
+    required List<int> groupKeyBytes,
+    required String plaintext,
+  }) async {
+    if (plaintext.isEmpty) return plaintext;
+    final box = await _aead.encrypt(
+      utf8.encode(plaintext),
+      secretKey: SecretKey(groupKeyBytes),
+      aad: utf8.encode('ghost-group-v1|$groupId'),
+    );
+    final packed = <int>[
+      ...box.nonce,
+      ...box.cipherText,
+      ...box.mac.bytes,
+    ];
+    return '$groupPrefix${base64Url.encode(packed)}';
+  }
+
+  /// `e2ee:g1:...` biçimli grup mesajını çözer; şifreli değilse aynen döndürür,
+  /// çözme/doğrulama hatasında `null` döndürür.
+  Future<String?> decryptGroupText({
+    required String groupId,
+    required List<int> groupKeyBytes,
+    required String payload,
+  }) async {
+    if (!isGroupEncrypted(payload)) return payload;
+    try {
+      final packed = base64Url.decode(payload.substring(groupPrefix.length));
+      if (packed.length < 28) return null;
+      final nonce = packed.sublist(0, 12);
+      final macBytes = packed.sublist(packed.length - 16);
+      final cipherText = packed.sublist(12, packed.length - 16);
+      final clear = await _aead.decrypt(
+        SecretBox(cipherText, nonce: nonce, mac: Mac(macBytes)),
+        secretKey: SecretKey(groupKeyBytes),
+        aad: utf8.encode('ghost-group-v1|$groupId'),
+      );
+      return utf8.decode(clear);
+    } catch (e) {
+      debugPrint('Grup mesajı çözülemedi ($groupId): $e');
+      return null;
+    }
   }
 }
 

@@ -10,28 +10,34 @@ plugins {
     id("com.google.gms.google-services")
 }
 
-// Load keystore properties
+// Load keystore configuration (environment variables take precedence over keystore.properties)
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(keystorePropertiesFile.inputStream())
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
+
+fun keystoreSetting(envName: String, propName: String): String =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: (keystoreProperties[propName] as String?)?.takeIf { it.isNotBlank() }
+        ?: ""
 
 val allowDebugReleaseSigning =
     (project.findProperty("allowDebugReleaseSigning") as String?)
         ?.equals("true", ignoreCase = true) == true
-val rawStorePassword = (keystoreProperties["storePassword"] as String?) ?: ""
-val rawKeyPassword = (keystoreProperties["keyPassword"] as String?) ?: ""
-val rawKeyAlias = (keystoreProperties["keyAlias"] as String?) ?: ""
-val rawStoreFile = (keystoreProperties["storeFile"] as String?)?.takeIf { it.isNotBlank() }
+val rawStorePassword = keystoreSetting("GHOST_KEYSTORE_STORE_PASSWORD", "storePassword")
+val rawKeyPassword = keystoreSetting("GHOST_KEYSTORE_KEY_PASSWORD", "keyPassword")
+val rawKeyAlias = keystoreSetting("GHOST_KEYSTORE_ALIAS", "keyAlias")
+val rawStoreFile = keystoreSetting("GHOST_KEYSTORE_FILE", "storeFile").takeIf { it.isNotBlank() }
 val resolvedStoreFile = rawStoreFile?.let { path ->
     file(path).takeIf { it.isFile } ?: rootProject.file(path).takeIf { it.isFile }
 }
-val hasValidReleaseKeystore = keystorePropertiesFile.exists() &&
+val hasValidReleaseKeystore =
     rawStorePassword.isNotBlank() &&
     rawStorePassword != "YOUR_STORE_PASSWORD" &&
     rawKeyAlias.isNotBlank() &&
     rawKeyPassword.isNotBlank() &&
+    rawKeyPassword != "YOUR_KEY_PASSWORD" &&
     resolvedStoreFile != null
 
 android {
@@ -111,9 +117,10 @@ gradle.taskGraph.whenReady {
     }
     if (hasReleaseBuildTask && !hasValidReleaseKeystore && !allowDebugReleaseSigning) {
         throw GradleException(
-            "Release signing keystore is missing or invalid (${keystorePropertiesFile.path}). " +
-                "Provide a valid android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword) " +
-                "or pass -PallowDebugReleaseSigning=true for local non-production testing."
+            "Release signing keystore is missing or invalid. " +
+                "Set GHOST_KEYSTORE_FILE / GHOST_KEYSTORE_ALIAS / GHOST_KEYSTORE_STORE_PASSWORD / GHOST_KEYSTORE_KEY_PASSWORD " +
+                "environment variables, provide a valid ${keystorePropertiesFile.path} " +
+                "(see android/keystore.properties.example), or pass -PallowDebugReleaseSigning=true for local non-production testing."
         )
     }
 }

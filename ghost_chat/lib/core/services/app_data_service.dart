@@ -68,8 +68,7 @@ class GhostUserModel {
   /// Yeşil nokta yalnızca son 90 saniyede gerçekten bildirilenleri yakar.
   bool get isRecentlyActive {
     if (!isOnline || lastSeen == null) return false;
-    return DateTime.now().difference(lastSeen!) <=
-        const Duration(seconds: 90);
+    return DateTime.now().difference(lastSeen!) <= const Duration(seconds: 90);
   }
 
   String get onlineStatusText {
@@ -159,8 +158,8 @@ class GhostUserModel {
         isOnline: json['presence'] != 'invisible' &&
             json['isOnline'] == true &&
             DateTime.tryParse('${json['lastSeen'] ?? ''}') != null &&
-            DateTime.now().difference(
-                    DateTime.tryParse('${json['lastSeen']}')!) <=
+            DateTime.now()
+                    .difference(DateTime.tryParse('${json['lastSeen']}')!) <=
                 const Duration(seconds: 90),
         lastSeen: json['lastSeen'] != null
             ? DateTime.tryParse('${json['lastSeen']}')
@@ -177,7 +176,7 @@ class GhostUserModel {
         customStatus: '${json['customStatus'] ?? ''}',
         activity: '${json['activity'] ?? ''}',
       );
-  }
+}
 
 class GhostPostModel {
   final String id;
@@ -290,6 +289,7 @@ class GhostChatMessage {
   final Map<String, String> reactions;
   final DateTime timestamp;
   final bool isRead;
+  final bool isEncrypted;
   final String ghostLife;
   final DateTime? ghostExpiresAt;
   final DateTime? ghostOpenedAt;
@@ -309,6 +309,7 @@ class GhostChatMessage {
     this.reactions = const {},
     required this.timestamp,
     this.isRead = false,
+    this.isEncrypted = true,
     this.ghostLife = '',
     this.ghostExpiresAt,
     this.ghostOpenedAt,
@@ -330,6 +331,7 @@ class GhostChatMessage {
     bool? isEdited,
     Map<String, String>? reactions,
     bool? isRead,
+    bool? isEncrypted,
     DateTime? ghostOpenedAt,
   }) {
     return GhostChatMessage(
@@ -347,6 +349,7 @@ class GhostChatMessage {
       reactions: reactions ?? this.reactions,
       timestamp: timestamp,
       isRead: isRead ?? this.isRead,
+      isEncrypted: isEncrypted ?? this.isEncrypted,
       ghostLife: ghostLife,
       ghostExpiresAt: ghostExpiresAt,
       ghostOpenedAt: ghostOpenedAt ?? this.ghostOpenedAt,
@@ -368,6 +371,7 @@ class GhostChatMessage {
         'reactions': reactions,
         'timestamp': timestamp.toIso8601String(),
         'isRead': isRead,
+        'isEncrypted': isEncrypted,
         if (ghostLife.isNotEmpty) 'ghostLife': ghostLife,
         if (ghostExpiresAt != null)
           'ghostExpiresAt': ghostExpiresAt!.toIso8601String(),
@@ -396,6 +400,7 @@ class GhostChatMessage {
         'reactions': reactions,
         'timestamp': timestamp.toIso8601String(),
         'isRead': isRead,
+        'isEncrypted': isEncrypted,
         if (ghostLife.isNotEmpty) 'ghostLife': ghostLife,
         if (ghostExpiresAt != null)
           'ghostExpiresAt': ghostExpiresAt!.toIso8601String(),
@@ -425,6 +430,8 @@ class GhostChatMessage {
           ? DateTime.tryParse('${json['timestamp']}') ?? DateTime.now()
           : DateTime.now(),
       isRead: json['isRead'] ?? true,
+      isEncrypted:
+          json['isEncrypted'] is bool ? json['isEncrypted'] as bool : true,
       ghostLife: '${json['ghostLife'] ?? ''}',
       ghostExpiresAt: DateTime.tryParse('${json['ghostExpiresAt'] ?? ''}'),
       ghostOpenedAt: DateTime.tryParse('${json['ghostOpenedAt'] ?? ''}'),
@@ -1035,19 +1042,22 @@ class AppDataService extends ChangeNotifier {
   }
 
   List<GhostServer> getServersForUser(String uid) {
-    final ids = _members
-        .where((m) => m.userId == uid)
-        .map((m) => m.serverId)
-        .toSet();
-    return _servers.where((s) => ids.contains(s.id) || s.ownerId == uid).toList();
+    final ids =
+        _members.where((m) => m.userId == uid).map((m) => m.serverId).toSet();
+    return _servers
+        .where((s) => ids.contains(s.id) || s.ownerId == uid)
+        .toList();
   }
 
   void setCustomStatus(String status, String activity) {
     final cleanStatus = status.trim();
     final cleanActivity = activity.trim();
     _currentUser = currentUser.copyWith(
-      customStatus: cleanStatus.length > 80 ? cleanStatus.substring(0, 80) : cleanStatus,
-      activity: cleanActivity.length > 80 ? cleanActivity.substring(0, 80) : cleanActivity,
+      customStatus:
+          cleanStatus.length > 80 ? cleanStatus.substring(0, 80) : cleanStatus,
+      activity: cleanActivity.length > 80
+          ? cleanActivity.substring(0, 80)
+          : cleanActivity,
     );
     try {
       FirestoreService.setProfileExtras(
@@ -1380,7 +1390,8 @@ class AppDataService extends ChangeNotifier {
       _messageSounds = prefs.getBool('message_sounds') ?? true;
       _chatFontSize =
           (prefs.getDouble('chat_font_size') ?? 14.5).clamp(12, 20).toDouble();
-      _micVolume = (prefs.getDouble('mic_volume') ?? 85).clamp(0, 100).toDouble();
+      _micVolume =
+          (prefs.getDouble('mic_volume') ?? 85).clamp(0, 100).toDouble();
       _speakerVolume =
           (prefs.getDouble('speaker_volume') ?? 90).clamp(0, 100).toDouble();
       _echoCancellation = prefs.getBool('echo_cancellation') ?? true;
@@ -1469,8 +1480,7 @@ class AppDataService extends ChangeNotifier {
       await prefs.setStringList(
           'followed_server_ids', _followedServerIds.toList());
       await prefs.setStringList('left_server_ids', _leftServerIds.toList());
-      await prefs.setStringList(
-          'muted_channel_ids', _mutedChannelIds.toList());
+      await prefs.setStringList('muted_channel_ids', _mutedChannelIds.toList());
       await prefs.setString('channel_drafts', jsonEncode(_channelDrafts));
       await prefs.setBool('push_to_talk', _pushToTalk);
       await prefs.setString('presence_mode', _presence);
@@ -1557,9 +1567,19 @@ class AppDataService extends ChangeNotifier {
   bool _notifWatchPrimed = false;
   bool _foreground = true;
   bool _syncing = false;
+  Future<void>? _e2eeInitFuture;
   String _lastSyncSig = '';
   final Set<String> _cloudMsgIds = {};
   final Set<String> _cloudNotifIds = {};
+
+  Future<void> _awaitE2EEInit() async {
+    final pending = _e2eeInitFuture;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {}
+    }
+  }
 
   // ── PROFİL FOTOĞRAFI CACHE YÖNETİMİ ───────────────────────────────
   final Map<String, String> _userImageUrlCache =
@@ -1576,7 +1596,8 @@ class AppDataService extends ChangeNotifier {
     if (uid == null || uid.isEmpty) return;
     final visible = foreground && _presence != 'invisible';
     if (visible) {
-      _currentUser = currentUser.copyWith(isOnline: true, lastSeen: DateTime.now());
+      _currentUser =
+          currentUser.copyWith(isOnline: true, lastSeen: DateTime.now());
     }
     FirestoreService.updateOnlineStatus(visible);
   }
@@ -1585,14 +1606,22 @@ class AppDataService extends ChangeNotifier {
     final uid = _currentUser?.uid;
     if (uid == null || uid.isEmpty) return;
     FirestoreService.restUid = uid;
-    FirestoreService.updateOnlineStatus(_foreground && _presence != 'invisible');
+    FirestoreService.updateOnlineStatus(
+        _foreground && _presence != 'invisible');
     unawaited(FirestoreService.setPresence(_presence));
-    E2EEService.instance.init(uid);
+    late final Future<void> e2eeFuture;
+    e2eeFuture = E2EEService.instance.init(uid).whenComplete(() {
+      if (identical(_e2eeInitFuture, e2eeFuture)) {
+        _e2eeInitFuture = null;
+      }
+    });
+    _e2eeInitFuture = e2eeFuture;
     CallSignalingService.instance.init(uid, username: _currentUser?.username);
     _watchNotifications(uid);
     _syncTimer?.cancel();
     _lastSyncSig = '';
     () async {
+      await _awaitE2EEInit();
       await _migrateLocalOnlyData(uid);
       await syncNow();
     }();
@@ -1605,6 +1634,7 @@ class AppDataService extends ChangeNotifier {
     _notifWatch?.cancel();
     _notifWatch = null;
     _notifWatchPrimed = false;
+    _e2eeInitFuture = null;
     FirestoreService.restUid = null;
   }
 
@@ -1648,6 +1678,28 @@ class AppDataService extends ChangeNotifier {
       String uid, String? oldUrl, String? newUrl) async {
     if (oldUrl == newUrl) return;
 
+    // Guard: Validate URLs before proceeding
+    if (oldUrl == null || oldUrl.isEmpty) {
+      // Only handle newUrl pre-caching if oldUrl is empty
+      if (newUrl != null && newUrl.trim().isNotEmpty) {
+        _pendingCacheEvictions[uid]?.cancel();
+        _pendingCacheEvictions[uid] =
+            Timer(const Duration(seconds: 2), () async {
+          _pendingCacheEvictions.remove(uid);
+          try {
+            if (newUrl.startsWith('http://') || newUrl.startsWith('https://')) {
+              await DefaultCacheManager().downloadFile(newUrl);
+              debugPrint('✅ Pre-cached new profile image: $newUrl');
+            }
+            notifyListeners();
+          } catch (e) {
+            debugPrint('⚠️ Cache pre-load error for $uid: $e');
+          }
+        });
+      }
+      return;
+    }
+
     // Pending işlemleri iptal et
     _pendingCacheEvictions[uid]?.cancel();
 
@@ -1657,7 +1709,7 @@ class AppDataService extends ChangeNotifier {
 
       try {
         // Eski URL'i cache'den temizle
-        if (oldUrl != null && oldUrl.trim().isNotEmpty) {
+        if (oldUrl.trim().isNotEmpty) {
           if (oldUrl.startsWith('http://') || oldUrl.startsWith('https://')) {
             await DefaultCacheManager().removeFile(oldUrl);
             debugPrint('🗑️ Cache evicted for old profile image: $oldUrl');
@@ -1924,6 +1976,8 @@ class AppDataService extends ChangeNotifier {
     if (_syncing || !isAuthenticated || FirestoreRest.isQuotaBlocked) return;
     _syncing = true;
     try {
+      await _awaitE2EEInit();
+      if (!isAuthenticated || FirestoreRest.isQuotaBlocked) return;
       final me = _currentUser!.uid;
       final now = DateTime.now();
       final r = await Future.wait<dynamic>([
@@ -1987,8 +2041,19 @@ class AppDataService extends ChangeNotifier {
         if (other.isEmpty) continue;
         final id = '${m['_docId']}';
         final rawMsgText = '${m['messageText'] ?? m['text'] ?? ''}';
+        final bool wasRawEncrypted = E2EEService.isEncrypted(rawMsgText);
+        final bool msgIsEncrypted;
+        if (wasRawEncrypted) {
+          msgIsEncrypted = true;
+        } else if (m['isEncrypted'] is bool) {
+          msgIsEncrypted = m['isEncrypted'] as bool;
+        } else if (rawMsgText.isNotEmpty && rawMsgText != GhostView.tombstone) {
+          msgIsEncrypted = false;
+        } else {
+          msgIsEncrypted = true;
+        }
         String msgText;
-        if (E2EEService.isEncrypted(rawMsgText)) {
+        if (wasRawEncrypted) {
           try {
             msgText = await E2EEService.instance.decrypt(
               rawMsgText,
@@ -2048,13 +2113,12 @@ class AppDataService extends ChangeNotifier {
           receiverUid: receiver,
           text: visibleText,
           imageUrl: imgUrl,
-          audioDataUri:
-              spent ? null : m['audioDataUri'] as String?,
-          audioDurationSec: spent
-              ? null
-              : (m['audioDurationSec'] as num?)?.toInt(),
+          audioDataUri: spent ? null : m['audioDataUri'] as String?,
+          audioDurationSec:
+              spent ? null : (m['audioDurationSec'] as num?)?.toInt(),
           timestamp: _dt(m['createdAt']),
           isRead: isRead,
+          isEncrypted: msgIsEncrypted,
           ghostLife: life,
           ghostExpiresAt: expiresAt,
           ghostOpenedAt: openedAt ?? (spent ? DateTime.now() : null),
@@ -2561,6 +2625,7 @@ class AppDataService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       _currentUser = null;
+      _e2eeInitFuture = null;
       _savedAccounts.clear();
       _posts.clear();
       _notifications.clear();
@@ -2717,7 +2782,8 @@ class AppDataService extends ChangeNotifier {
 
   Timer? _typingSend;
 
-  void noteRemoteTyping(String channelId, String uid, String name, DateTime at) {
+  void noteRemoteTyping(
+      String channelId, String uid, String name, DateTime at) {
     if (uid == currentUser.uid) return;
     _channelTyping.putIfAbsent(channelId, () => {});
     _channelTyping[channelId]![uid] = '${at.toIso8601String()}\n$name';
@@ -3020,7 +3086,8 @@ class AppDataService extends ChangeNotifier {
     if (sanitized.isEmpty && !hasImage && !hasAudio) return '';
 
     final life = GhostView.isLife(ghostLife) ? ghostLife : '';
-    final expires = life.isEmpty ? null : GhostView.deadline(life, DateTime.now());
+    final expires =
+        life.isEmpty ? null : GhostView.deadline(life, DateTime.now());
     final msg = GhostChatMessage(
       id: messageIdOverride ?? 'msg_${DateTime.now().millisecondsSinceEpoch}',
       senderUid: currentUser.uid,
@@ -3045,6 +3112,7 @@ class AppDataService extends ChangeNotifier {
 
     // Firestore'a E2EE ile şifrelenmiş olarak gönder + Push tetikle
     lastSendFuture = () async {
+      await _awaitE2EEInit();
       String wireText = sanitized;
       if (E2EEService.instance.isReady) {
         try {
@@ -3074,9 +3142,23 @@ class AppDataService extends ChangeNotifier {
           return false;
         }
       }
+      final bool sentEncrypted = sanitized.isNotEmpty
+          ? E2EEService.isEncrypted(wireText)
+          : E2EEService.instance.isReady;
+      final localList = _chatMessages[receiverUid];
+      if (localList != null) {
+        final idx = localList.indexWhere((m) => m.id == msg.id);
+        if (idx >= 0 && localList[idx].isEncrypted != sentEncrypted) {
+          localList[idx] =
+              localList[idx].copyWith(isEncrypted: sentEncrypted);
+          _saveToStorage();
+          notifyListeners();
+        }
+      }
       final String? wireReplyToText = (replyToText != null &&
               replyToText.isNotEmpty &&
-              (E2EEService.isEncrypted(wireText) || E2EEService.instance.isReady))
+              (E2EEService.isEncrypted(wireText) ||
+                  E2EEService.instance.isReady))
           ? '🔒 Şifreli mesaj'
           : replyToText;
       try {
@@ -3094,6 +3176,7 @@ class AppDataService extends ChangeNotifier {
           senderUsername: currentUser.username,
           ghostLife: life,
           ghostExpiresAt: expires,
+          isEncrypted: sentEncrypted,
         );
         await PushNotificationService.instance.sendPushToUser(
           targetUid: receiverUid,
@@ -3103,7 +3186,9 @@ class AppDataService extends ChangeNotifier {
               ? 'Tek bakışlık bir gönderi'
               : (hasAudio
                   ? '🎤 Sesli mesaj gönderdi'
-                  : (hasImage ? '📷 Fotoğraf gönderdi' : '🔒 Yeni şifreli mesaj')),
+                  : (hasImage
+                      ? '📷 Fotoğraf gönderdi'
+                      : '🔒 Yeni şifreli mesaj')),
         );
         return true;
       } catch (e) {
@@ -3156,6 +3241,7 @@ class AppDataService extends ChangeNotifier {
     final sanitized = InputSanitizer.sanitizeMessage(newText);
     if (sanitized.isEmpty) return;
 
+    await _awaitE2EEInit();
     String wireText = sanitized;
     if (E2EEService.instance.isReady) {
       try {
@@ -3172,17 +3258,26 @@ class AppDataService extends ChangeNotifier {
       }
     }
 
+    final bool sentEncrypted = E2EEService.isEncrypted(wireText);
     final list = _chatMessages[otherUid];
     if (list != null) {
       final idx = list.indexWhere((m) => m.id == messageId);
       if (idx >= 0) {
-        list[idx] = list[idx].copyWith(text: sanitized, isEdited: true);
+        list[idx] = list[idx].copyWith(
+          text: sanitized,
+          isEdited: true,
+          isEncrypted: sentEncrypted,
+        );
         _saveToStorage();
         notifyListeners();
       }
     }
 
-    await FirestoreService.editMessage(messageId, wireText);
+    await FirestoreService.editMessage(
+      messageId,
+      wireText,
+      isEncrypted: sentEncrypted,
+    );
   }
 
   /// Mesaj silme (yerel + bulut).
@@ -3349,8 +3444,8 @@ class AppDataService extends ChangeNotifier {
     if (_currentUser?.uid == uid) {
       nextBanned ??= !_currentUser!.isBanned;
       targetLabel = '@${_currentUser!.username}';
-      _currentUser = _currentUser!.copyWith(
-          isBanned: nextBanned, banReason: nextBanned ? reason : '');
+      _currentUser = _currentUser!
+          .copyWith(isBanned: nextBanned, banReason: nextBanned ? reason : '');
     }
     if (nextBanned != null) {
       unawaited(FirestoreService.adminUpdateUserFields(uid, {
@@ -3460,7 +3555,8 @@ class AppDataService extends ChangeNotifier {
   }
 
   /// Yönetici: Kural ihlali yapan sunucuyu kapatır ve kanallarını temizler.
-  void adminDeleteServer(String serverId, {String reason = 'Moderasyon kararı'}) {
+  void adminDeleteServer(String serverId,
+      {String reason = 'Moderasyon kararı'}) {
     final idx = _servers.indexWhere((s) => s.id == serverId);
     final name = idx >= 0 ? _servers[idx].name : serverId;
     final chIds = _channels
@@ -3472,9 +3568,8 @@ class AppDataService extends ChangeNotifier {
     _members.removeWhere((m) => m.serverId == serverId);
     _followedServerIds.remove(serverId);
     _leftServerIds.add(serverId);
-    _allowEmptyLedger = _servers
-        .where((s) => _shouldKeepServer(s, currentUser.uid))
-        .isEmpty;
+    _allowEmptyLedger =
+        _servers.where((s) => _shouldKeepServer(s, currentUser.uid)).isEmpty;
     for (final cid in chIds) {
       _channelMessages.remove(cid);
     }
@@ -3491,9 +3586,12 @@ class AppDataService extends ChangeNotifier {
   }
 
   /// Yönetici: Herhangi bir gönderiyi moderasyon kapsamında kaldırır.
-  void adminDeletePost(String postId, {String reason = 'Topluluk kuralları ihlali'}) {
+  void adminDeletePost(String postId,
+      {String reason = 'Topluluk kuralları ihlali'}) {
     final idx = _posts.indexWhere((p) => p.id == postId);
-    final label = idx >= 0 ? '@${_posts[idx].authorUsername} (${postId.substring(0, math.min(8, postId.length))})' : postId;
+    final label = idx >= 0
+        ? '@${_posts[idx].authorUsername} (${postId.substring(0, math.min(8, postId.length))})'
+        : postId;
     deletePost(postId);
     unawaited(FirestoreService.logAdminAudit(
       action: 'GONDERI_KALDIR',
@@ -3511,8 +3609,9 @@ class AppDataService extends ChangeNotifier {
     String priority = 'info',
   }) async {
     final id = 'ann_${DateTime.now().millisecondsSinceEpoch}';
-    final author =
-        currentUser.fullName.isNotEmpty ? currentUser.fullName : 'GHOST Yönetim';
+    final author = currentUser.fullName.isNotEmpty
+        ? currentUser.fullName
+        : 'GHOST Yönetim';
     final item = GhostAnnouncement(
       id: id,
       title: title.trim(),
@@ -3569,14 +3668,7 @@ class AppDataService extends ChangeNotifier {
     for (int i = 0; i < msgs.length; i++) {
       if (!msgs[i].isRead && msgs[i].senderUid == otherUid) {
         if (_cloudMsgIds.contains(msgs[i].id)) remoteIds.add(msgs[i].id);
-        msgs[i] = GhostChatMessage(
-          id: msgs[i].id,
-          senderUid: msgs[i].senderUid,
-          receiverUid: msgs[i].receiverUid,
-          text: msgs[i].text,
-          timestamp: msgs[i].timestamp,
-          isRead: true,
-        );
+        msgs[i] = msgs[i].copyWith(isRead: true);
         changed = true;
       }
     }
@@ -3867,6 +3959,7 @@ class AppDataService extends ChangeNotifier {
         final server = GhostServer.fromJson(sData);
         if (existingIdx >= 0) {
           _servers[existingIdx] = server;
+          changed = true;
         } else {
           _servers.add(server);
           changed = true;
@@ -3912,12 +4005,16 @@ class AppDataService extends ChangeNotifier {
   /// Üyeye rol verir veya alır. Rol yönetme yetkisi sahipte kalır.
   String? setMemberRole(String serverId, String userId, String roleId,
       {required bool grant}) {
-    if (!isServerOwner(serverId)) return 'Yalnızca sunucu sahibi yetki verebilir.';
-    if (userId == currentUser.uid) return 'Kendi yetkini bu ekrandan değiştiremezsin.';
+    if (!isServerOwner(serverId)) {
+      return 'Yalnızca sunucu sahibi yetki verebilir.';
+    }
+    if (userId == currentUser.uid) {
+      return 'Kendi yetkini bu ekrandan değiştiremezsin.';
+    }
     final role = getRoles(serverId).where((r) => r.id == roleId).toList();
     if (role.isEmpty) return 'Rol bulunamadı.';
-    final idx = _members.indexWhere(
-        (m) => m.serverId == serverId && m.userId == userId);
+    final idx = _members
+        .indexWhere((m) => m.serverId == serverId && m.userId == userId);
     if (idx < 0) return 'Üye bulunamadı.';
     final ids = List<String>.from(_members[idx].roleIds);
     if (grant) {
@@ -3926,7 +4023,8 @@ class AppDataService extends ChangeNotifier {
       ids.remove(roleId);
     }
     _members[idx] = _members[idx].copyWith(roleIds: ids);
-    unawaited(FirestoreService.patchMemberRoles(serverId, userId, ids).then((_) {}, onError: (Object e) {
+    unawaited(FirestoreService.patchMemberRoles(serverId, userId, ids)
+        .then((_) {}, onError: (Object e) {
       GhostErrorLog.instance.record(e);
     }));
     _saveToStorage();
@@ -3946,7 +4044,8 @@ class AppDataService extends ChangeNotifier {
     if (getBots(serverId).length >= ServerAdminPolicy.maxBots) return null;
     final clean = ServerAdminPolicy.cleanName(name);
     if (clean == null) return null;
-    final bytes = List<int>.generate(24, (_) => math.Random.secure().nextInt(256));
+    final bytes =
+        List<int>.generate(24, (_) => math.Random.secure().nextInt(256));
     final token = base64Url.encode(bytes);
     final bot = GhostBot(
       id: 'bot_${DateTime.now().microsecondsSinceEpoch}',
@@ -3965,7 +4064,9 @@ class AppDataService extends ChangeNotifier {
   }
 
   String? deleteServerBot(String serverId, String botId) {
-    if (!isServerOwner(serverId)) return 'Yalnızca sunucu sahibi bot silebilir.';
+    if (!isServerOwner(serverId)) {
+      return 'Yalnızca sunucu sahibi bot silebilir.';
+    }
     _bots.removeWhere((b) => b.serverId == serverId && b.id == botId);
     _saveToStorage();
     notifyListeners();
@@ -4025,6 +4126,17 @@ class AppDataService extends ChangeNotifier {
           logoUrl: logoUrl,
         );
       } catch (_) {}
+      final patchFields = <String, dynamic>{
+        if (name != null) 'name': name,
+        if (description != null) 'description': description,
+        if (category != null) 'category': category,
+        if (iconEmoji != null) 'iconEmoji': iconEmoji,
+      };
+      if (patchFields.isNotEmpty) {
+        try {
+          FirestoreService.patchServer(serverId, patchFields);
+        } catch (_) {}
+      }
       _saveToStorage();
       notifyListeners();
     }
@@ -4088,13 +4200,16 @@ class AppDataService extends ChangeNotifier {
   /// Üyeyi sunucudan çıkarır. Kurucu çıkarılamaz.
   void removeMember(String serverId, String userId) {
     final server = getServerById(serverId);
-    if (server == null || server.ownerId == userId || userId == currentUser.uid) {
+    if (server == null ||
+        server.ownerId == userId ||
+        userId == currentUser.uid) {
       return;
     }
     final me = getMembers(serverId).where((m) => m.userId == currentUser.uid);
     final roles = getRoles(serverId);
     final can = server.ownerId == currentUser.uid ||
-        me.any((m) => roles.any((r) => m.roleIds.contains(r.id) && r.canManageMembers));
+        me.any((m) =>
+            roles.any((r) => m.roleIds.contains(r.id) && r.canManageMembers));
     if (!can) return;
     _members.removeWhere((m) => m.serverId == serverId && m.userId == userId);
     try {
@@ -4186,7 +4301,8 @@ class AppDataService extends ChangeNotifier {
     final channel = _channels.where((c) => c.id == channelId).toList();
     final serverId = channel.isEmpty ? '' : channel.first.serverId;
     final server = serverId.isEmpty ? null : getServerById(serverId);
-    final member = _members.where((m) => m.serverId == serverId && m.userId == user.uid);
+    final member =
+        _members.where((m) => m.serverId == serverId && m.userId == user.uid);
     final isOwner = server?.ownerId == user.uid;
     final command = serverId.isEmpty
         ? null
@@ -4210,7 +4326,9 @@ class AppDataService extends ChangeNotifier {
       id: messageId ?? 'cmsg_${DateTime.now().millisecondsSinceEpoch}',
       channelId: channelId,
       senderUid: user.uid,
-      senderUsername: (asName != null && asName.trim().isNotEmpty) ? asName.trim() : user.username,
+      senderUsername: (asName != null && asName.trim().isNotEmpty)
+          ? asName.trim()
+          : user.username,
       text: sent,
       timestamp: DateTime.now(),
       replyToText: reply?.text,
@@ -4260,7 +4378,9 @@ class AppDataService extends ChangeNotifier {
     if (list == null) return 'Mesaj bulunamadı.';
     final idx = list.indexWhere((m) => m.id == messageId);
     if (idx < 0) return 'Mesaj bulunamadı.';
-    if (list[idx].senderUid != currentUser.uid) return 'Yalnızca kendi mesajını düzenleyebilirsin.';
+    if (list[idx].senderUid != currentUser.uid) {
+      return 'Yalnızca kendi mesajını düzenleyebilirsin.';
+    }
     list[idx] = list[idx].copyWith(text: clean, editedAt: DateTime.now());
     try {
       FirestoreService.updateChannelMessage(messageId, {
@@ -4289,7 +4409,8 @@ class AppDataService extends ChangeNotifier {
         person?.fullName ?? '',
         member.nickname,
       ].where((n) => n.trim().length >= 2);
-      final hit = names.any((n) => text.toLowerCase().contains('@${n.toLowerCase()}'));
+      final hit =
+          names.any((n) => text.toLowerCase().contains('@${n.toLowerCase()}'));
       if (!hit) continue;
       unawaited(FirestoreService.createNotification(
         userUid: member.userId,

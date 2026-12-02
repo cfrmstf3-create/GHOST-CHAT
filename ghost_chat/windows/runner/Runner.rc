@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.ghostech" "\0"
-            VALUE "FileDescription", "ghost_chat" "\0"
+            VALUE "CompanyName", "Ghostech" "\0"
+            VALUE "FileDescription", "GHOST CHAT" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ghost_chat" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.ghostech. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Ghostech. All rights reserved." "\0"
             VALUE "OriginalFilename", "ghost_chat.exe" "\0"
-            VALUE "ProductName", "ghost_chat" "\0"
+            VALUE "ProductName", "GHOST CHAT" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

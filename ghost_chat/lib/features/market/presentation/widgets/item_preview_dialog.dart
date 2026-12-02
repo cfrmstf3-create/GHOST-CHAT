@@ -359,15 +359,23 @@ class _ItemPreviewDialogState extends State<ItemPreviewDialog> {
                 ),
               ] else ...[
                 GhostButton(
-                  label: widget.item.isFree || widget.item.price == 0
+                  label: (widget.item.isFree || widget.item.price == 0)
                       ? 'Bedava Al'
-                      : 'Satın Al (${widget.item.price.toStringAsFixed(0)}₺)',
-                  icon: widget.item.isFree || widget.item.price == 0
+                      : !PaymentService.isEnabled
+                          ? 'Yakında'
+                          : 'Satın Al (${widget.item.price.toStringAsFixed(0)}₺)',
+                  icon: (widget.item.isFree || widget.item.price == 0)
                       ? Icons.card_giftcard_rounded
-                      : Icons.shopping_cart_rounded,
+                      : !PaymentService.isEnabled
+                          ? Icons.schedule_rounded
+                          : Icons.shopping_cart_rounded,
                   expand: true,
                   loading: _loading,
-                  onPressed: _loading ? null : _handlePurchase,
+                  onPressed: (_loading ||
+                          (!PaymentService.isEnabled &&
+                              !(widget.item.isFree || widget.item.price == 0)))
+                      ? null
+                      : _handlePurchase,
                 ),
               ],
             ],

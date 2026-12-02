@@ -64,6 +64,7 @@ class _CallScreenState extends State<CallScreen>
   bool _cleanedUp = false;
   bool _sfuFallbackActive = false;
   bool _sfuConnecting = false;
+  bool _sfuRelaySignalConsumed = false;
   bool _sfuCameraOn = false;
   bool _sfuScreenSharing = false;
   Map<String, dynamic>? _pendingAnswer;
@@ -89,6 +90,10 @@ class _CallScreenState extends State<CallScreen>
   late final AnimationController _pulse;
 
   bool get _isVideoCall => widget.callType == CallType.video;
+  bool get _isLocalCameraOn =>
+      _sfuFallbackActive ? _sfuCameraOn : _rtc.isCameraEnabled;
+  bool get _isLocalScreenSharing =>
+      _sfuFallbackActive ? _sfuScreenSharing : _rtc.isScreenSharing;
   String get _remoteName => widget.remoteUser.fullName.isNotEmpty
       ? widget.remoteUser.fullName
       : widget.remoteUser.username;
@@ -214,11 +219,15 @@ class _CallScreenState extends State<CallScreen>
         _applyOrQueueAnswer(Map<String, dynamic>.from(data['answer'] as Map));
       }
 
-      if (data['sfuRelay'] is Map &&
-          (data['sfuRelay'] as Map)['active'] == true &&
-          !_sfuFallbackActive &&
+      final sfuSignalActive = data['sfuRelay'] is Map &&
+          (data['sfuRelay'] as Map)['active'] == true;
+      if (!sfuSignalActive) {
+        _sfuRelaySignalConsumed = false;
+      } else if (!_sfuFallbackActive &&
           !_sfuConnecting &&
+          !_sfuRelaySignalConsumed &&
           _state != CallState.ringing) {
+        _sfuRelaySignalConsumed = true;
         unawaited(_activateSfuRelay(notifyPeer: false));
       }
 
@@ -442,9 +451,12 @@ class _CallScreenState extends State<CallScreen>
     if (_localRenderer.srcObject != local ||
         _remoteRenderer.srcObject != remote) {
       setState(() {
-        if (local != null) _localRenderer.srcObject = local;
-        if (remote != null) _remoteRenderer.srcObject = remote;
+        _localRenderer.srcObject = local;
+        _remoteRenderer.srcObject = remote;
       });
+      if (_showRemoteVideo && _controlsVisible) {
+        _scheduleHideControls();
+      }
     }
   }
 
@@ -461,20 +473,76 @@ class _CallScreenState extends State<CallScreen>
       final wantMic = _rtc.isMicEnabled;
       final wantCam = _rtc.isCameraEnabled;
       final wantScreen = _rtc.isScreenSharing;
-      // P2P mikrofon/kamera donanımını serbest bırak ki LiveKit çakışmasız açabilsin.
-      await _rtc.releaseLocalMediaForSfu();
+      var localMediaReleased = false;
+
+      Uint8List? sfuE2eeKey;
+      if (E2EEService.instance.isReady && widget.remoteUser.uid.isNotEmpty) {
+        try {
+          final derived = await E2EEService.instance.deriveCallKey(
+            callId: _callId,
+            peerUid: widget.remoteUser.uid,
+          );
+          if (derived.isNotEmpty) {
+            sfuE2eeKey = Uint8List.fromList(derived);
+          }
+        } on E2EETofuException catch (e) {
+          debugPrint('SFU E2EE TOFU doğrulama hatası: $e');
+          if (mounted && _state != CallState.ended) {
+            showGhostToast(
+              context,
+              'Güvenlik anahtarı doğrulanamadı; SFU geçişi engellendi',
+              type: GhostToastType.error,
+            );
+          }
+          return;
+        } on E2EEKeyMissingException catch (e) {
+          debugPrint('SFU E2EE eş anahtarı yok, DTLS-SRTP ile devam: $e');
+        } catch (e) {
+          debugPrint('SFU E2EE anahtar türetme uyarısı: $e');
+        }
+      }
       if (!mounted || _state == CallState.ended) return;
 
       final me = AppDataService.instance.currentUser;
+      // LiveKit oda bağlantısı başarıyla kurulmadan yerel P2P medya ve _pc yok edilmez.
       final ok = await LiveKitBridgeService.instance.connectToRoom(
         roomName: 'call_$_callId',
         displayName: me.fullName.isNotEmpty ? me.fullName : me.username,
         enableMic: wantMic,
         enableCamera: wantCam,
         enableScreenShare: wantScreen,
+        e2eeKeyBytes: sfuE2eeKey,
+        onConnectedBeforePublish: () async {
+          if (!mounted || _state == CallState.ended) return;
+          localMediaReleased = true;
+          await _rtc.releaseLocalMediaForSfu(closePeerConnection: false);
+        },
       );
-      if (!mounted || _state == CallState.ended || !ok) return;
 
+      if (!mounted || _state == CallState.ended) {
+        if (ok) {
+          unawaited(LiveKitBridgeService.instance.disconnect());
+        }
+        return;
+      }
+
+      if (!ok) {
+        if (localMediaReleased) {
+          await _rtc.reacquireLocalMedia(
+            video: wantCam,
+            micEnabled: wantMic,
+          );
+        }
+        if (mounted && _state != CallState.ended) {
+          final msg = LiveKitBridgeService.instance.lastDiagnostic?.message ??
+              LiveKitBridgeService.instance.lastError ??
+              'SFU bağlantısı kurulamadı, P2P bağlantısı korunuyor';
+          showGhostToast(context, msg, type: GhostToastType.warning);
+        }
+        return;
+      }
+
+      await _rtc.finalizeSfuHandoff();
       _sfuFallbackActive = true;
       _sfuCameraOn = wantCam;
       _sfuScreenSharing = wantScreen;
@@ -602,7 +670,7 @@ class _CallScreenState extends State<CallScreen>
 
   Future<void> _toggleCamera() async {
     if (_busy) return;
-    if (!_rtc.isCameraEnabled &&
+    if (!_isLocalCameraOn &&
         !kIsWeb &&
         (Platform.isAndroid || Platform.isIOS)) {
       final cam = await Permission.camera.request();
@@ -617,13 +685,18 @@ class _CallScreenState extends State<CallScreen>
     setState(() => _busy = true);
     if (_sfuFallbackActive) {
       final next = !_sfuCameraOn;
-      await LiveKitBridgeService.instance.setCameraEnabled(next);
-      if (mounted) {
-        setState(() {
+      final ok = await LiveKitBridgeService.instance.setCameraEnabled(next);
+      if (!mounted) return;
+      setState(() {
+        if (ok || !next) {
           _sfuCameraOn = next;
-          _busy = false;
-        });
+        }
+        _busy = false;
+      });
+      if (!ok && next) {
+        showGhostToast(context, 'Kamera açılamadı', type: GhostToastType.error);
       }
+      _onSfuUpdated();
       return;
     }
     final next = !_rtc.isCameraEnabled;
@@ -640,13 +713,20 @@ class _CallScreenState extends State<CallScreen>
     if (_sfuFallbackActive) {
       setState(() => _busy = true);
       final next = !_sfuScreenSharing;
-      await LiveKitBridgeService.instance.setScreenShareEnabled(next);
-      if (mounted) {
-        setState(() {
+      final ok =
+          await LiveKitBridgeService.instance.setScreenShareEnabled(next);
+      if (!mounted) return;
+      setState(() {
+        if (ok || !next) {
           _sfuScreenSharing = next;
-          _busy = false;
-        });
+        }
+        _busy = false;
+      });
+      if (!ok && next) {
+        showGhostToast(context, 'Ekran paylaşımı başlatılamadı',
+            type: GhostToastType.error);
       }
+      _onSfuUpdated();
       return;
     }
     if (_rtc.isScreenSharing) {
@@ -761,6 +841,12 @@ class _CallScreenState extends State<CallScreen>
     if (_state != CallState.inCall && _state != CallState.reconnecting) {
       return false;
     }
+    if (_sfuFallbackActive) {
+      return _remoteHasVideoTrack ||
+          LiveKitBridgeService.instance
+                  .remoteVideoStreamOf(widget.remoteUser.uid) !=
+              null;
+    }
     if (!_remoteHasVideoTrack) return false;
     if (_rtc.remoteStateKnown) return _rtc.remoteState.showsVideo;
     return _isVideoCall; // durum bilgisi henüz gelmediyse arama tipine göre tahmin et
@@ -841,7 +927,7 @@ class _CallScreenState extends State<CallScreen>
                           child: showVideo
                               ? const SizedBox()
                               : _buildCallerInfo()),
-                      if (_rtc.isScreenSharing) _buildScreenShareBanner(),
+                      if (_isLocalScreenSharing) _buildScreenShareBanner(),
                       _AnimatedVisibility(
                         visible: _controlsVisible || !showVideo,
                         child: Padding(
@@ -855,7 +941,7 @@ class _CallScreenState extends State<CallScreen>
                     ],
                   ),
                 ),
-                if (_rtc.isCameraEnabled && _state != CallState.ended)
+                if (_isLocalCameraOn && _state != CallState.ended)
                   _buildLocalPreview(),
               ],
             ),
@@ -866,7 +952,10 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Widget _buildRemoteVideo() {
-    final screen = _rtc.remoteState.screen;
+    final screen = _sfuFallbackActive
+        ? LiveKitBridgeService.instance
+            .isRemoteScreenSharing(widget.remoteUser.uid)
+        : _rtc.remoteState.screen;
     return Container(
       color: Colors.black,
       child: Stack(
@@ -967,7 +1056,9 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Widget _buildE2EEIndicator() {
-    final isFrameE2EE = WebRTCE2EEService.instance.isE2EEActive(_callId);
+    final isFrameE2EE = _sfuFallbackActive
+        ? LiveKitBridgeService.instance.isE2eeEnabled
+        : WebRTCE2EEService.instance.isE2EEActive(_callId);
     final isConnected = _state == CallState.inCall;
     final label = isFrameE2EE ? 'Uçtan Uca Şifreli' : 'Şifreli Arama';
     final color =
@@ -980,7 +1071,9 @@ class _CallScreenState extends State<CallScreen>
   }
 
   Future<void> _showCallSecuritySheet() async {
-    final isFrameE2EE = WebRTCE2EEService.instance.isE2EEActive(_callId);
+    final isFrameE2EE = _sfuFallbackActive
+        ? LiveKitBridgeService.instance.isE2eeEnabled
+        : WebRTCE2EEService.instance.isE2EEActive(_callId);
     String? safetyCode;
     if (E2EEService.instance.isReady && widget.remoteUser.uid.isNotEmpty) {
       try {
@@ -1232,23 +1325,23 @@ class _CallScreenState extends State<CallScreen>
         onTap: ended ? null : _toggleMic,
       ),
       _ControlButton(
-        icon: _rtc.isCameraEnabled
+        icon: _isLocalCameraOn
             ? Icons.videocam_rounded
             : Icons.videocam_off_rounded,
-        tooltip: _rtc.isCameraEnabled ? 'Kamerayı kapat' : 'Kamerayı aç',
-        active: _rtc.isCameraEnabled,
+        tooltip: _isLocalCameraOn ? 'Kamerayı kapat' : 'Kamerayı aç',
+        active: _isLocalCameraOn,
         onTap: ended || _busy ? null : _toggleCamera,
       ),
       if (WebRTCService.screenShareSupported)
         _ControlButton(
-          icon: _rtc.isScreenSharing
+          icon: _isLocalScreenSharing
               ? Icons.stop_screen_share_rounded
               : Icons.screen_share_rounded,
-          tooltip: _rtc.isScreenSharing ? 'Paylaşımı durdur' : 'Ekran paylaş',
-          active: _rtc.isScreenSharing,
+          tooltip: _isLocalScreenSharing ? 'Paylaşımı durdur' : 'Ekran paylaş',
+          active: _isLocalScreenSharing,
           onTap: ended || _busy ? null : _toggleScreenShare,
         ),
-      if (mobile && _rtc.isCameraEnabled)
+      if (mobile && _isLocalCameraOn)
         _ControlButton(
           icon: Icons.cameraswitch_rounded,
           tooltip: 'Kamerayı çevir',
@@ -1345,7 +1438,7 @@ class _CallScreenState extends State<CallScreen>
             children: [
               RTCVideoView(
                 _localRenderer,
-                mirror: _mirrorLocal && !_rtc.isScreenSharing,
+                mirror: _mirrorLocal && !_isLocalScreenSharing,
                 objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
               ),
               Positioned(

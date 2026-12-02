@@ -107,6 +107,7 @@ class FirebaseAuthRestService {
             isOnline: true,
           );
           await _saveFirestoreUser(user);
+          await _createSessionAndTokens(user.uid);
           return user;
         }
       } catch (e) {
@@ -170,6 +171,9 @@ class FirebaseAuthRestService {
 
     // Firestore'a kaydet
     await _saveFirestoreUser(user);
+    if (uid.isNotEmpty) {
+      await _createSessionAndTokens(uid);
+    }
 
     return user;
   }
@@ -194,6 +198,22 @@ class FirebaseAuthRestService {
     }
   }
 
+  /// Resolves a Firebase ID token from the native SDK first, falling back to [AuthTokenManager].
+  static Future<String?> _resolveIdToken() async {
+    try {
+      final fbUser = FirebaseAuth.instance.currentUser;
+      if (fbUser != null) {
+        final token = await fbUser.getIdToken();
+        if (token != null && token.isNotEmpty) return token;
+      }
+    } catch (_) {}
+    try {
+      final token = await AuthTokenManager.instance.getValidIdToken();
+      if (token != null && token.isNotEmpty) return token;
+    } catch (_) {}
+    return null;
+  }
+
   /// Firestore REST API üzerinden kullanıcı profilini getirir, yoksa oluşturur.
   static Future<GhostUserModel> _fetchOrInitFirestoreUser({
     required String uid,
@@ -204,7 +224,13 @@ class FirebaseAuthRestService {
     try {
       final url = Uri.parse(
           'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/users/$uid?key=$_apiKey');
-      final response = await SecureHttp.client.get(url);
+      final idToken = await _resolveIdToken();
+      final response = await SecureHttp.client.get(
+        url,
+        headers: (idToken != null && idToken.isNotEmpty)
+            ? {'Authorization': 'Bearer $idToken'}
+            : null,
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -278,10 +304,17 @@ class FirebaseAuthRestService {
       // Generate and store tokens
       final accessToken = TokenService.instance.generateAccessToken(uid);
       final refreshToken = TokenService.instance.generateRefreshToken();
-      await TokenService.instance.storeTokens(accessToken, refreshToken);
+      await TokenService.instance.storeTokens(
+        accessToken,
+        refreshToken,
+        uid: uid,
+      );
 
-      // Create session
-      final sessionId = await SessionService.instance.createSession(uid);
+      // Create session with the same refreshToken so its SHA-256 hash matches
+      final sessionId = await SessionService.instance.createSession(
+        uid,
+        refreshToken: refreshToken,
+      );
       debugPrint('Session created: $sessionId');
     } catch (e) {
       debugPrint('Error creating session and tokens: $e');
@@ -294,9 +327,14 @@ class FirebaseAuthRestService {
     try {
       final url = Uri.parse(
           'https://firestore.googleapis.com/v1/projects/$_projectId/databases/(default)/documents/users/${user.uid}?key=$_apiKey');
+      final idToken = await _resolveIdToken();
       await SecureHttp.client.patch(
         url,
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          if (idToken != null && idToken.isNotEmpty)
+            'Authorization': 'Bearer $idToken',
+        },
         body: jsonEncode({
           'fields': {
             'uid': {'stringValue': user.uid},

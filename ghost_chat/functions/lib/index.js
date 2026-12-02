@@ -23,7 +23,7 @@ var __importStar = (this && this.__importStar) || function (mod) {
     return result;
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ghostWebhook = exports.handleGhostWebhook = exports.dispatchPushQueue = exports.setAdminRole = exports.checkSupporterStatus = exports.iyzicoWebhook = exports.handleIyzicoWebhook = exports.createMarketPayment = exports.handleCreateMarketPayment = exports.createIyzicoPayment = exports.resolveMarketItem = exports.MARKET_CATALOG = exports.PLANS = exports.verifyWebhookSignature = exports.isCallerAdmin = exports.ADMIN_BOOTSTRAP_EMAILS = void 0;
+exports.livekitToken = exports.createLivekitToken = exports.handleCreateLivekitToken = exports.verifyLivekitRoomAccess = exports.signLivekitJwt = exports.ghostWebhook = exports.handleGhostWebhook = exports.dispatchPushQueue = exports.setAdminRole = exports.checkSupporterStatus = exports.iyzicoWebhook = exports.handleIyzicoWebhook = exports.createMarketPayment = exports.handleCreateMarketPayment = exports.createIyzicoPayment = exports.resolveMarketItem = exports.MARKET_CATALOG = exports.PLANS = exports.verifyWebhookSignature = exports.isCallerAdmin = exports.ADMIN_BOOTSTRAP_EMAILS = void 0;
 const functions = __importStar(require("firebase-functions"));
 const admin = __importStar(require("firebase-admin"));
 const Iyzipay = __importStar(require("iyzipay"));
@@ -669,6 +669,196 @@ exports.ghostWebhook = functions.https.onRequest(async (req, res) => {
     catch (error) {
         functions.logger.error('❌ ghostWebhook hatası:', error);
         res.status(500).send('Internal error');
+    }
+});
+const toBase64Url = (input) => Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+const signLivekitJwt = (params) => {
+    const now = params.nowSec ?? Math.floor(Date.now() / 1000);
+    const ttl = params.ttlSeconds ?? 3600;
+    const header = toBase64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const payloadObj = {
+        iss: params.apiKey,
+        sub: params.identity,
+        jti: params.identity,
+        iat: now,
+        nbf: now,
+        exp: now + ttl,
+        video: {
+            roomJoin: true,
+            room: params.room,
+            canPublish: true,
+            canSubscribe: true,
+            canPublishData: true,
+        },
+    };
+    if (params.name && params.name.trim()) {
+        payloadObj.name = params.name.trim().slice(0, 80);
+    }
+    const payload = toBase64Url(JSON.stringify(payloadObj));
+    const signingInput = `${header}.${payload}`;
+    const sig = toBase64Url(crypto.createHmac('sha256', params.apiSecret).update(signingInput, 'utf8').digest());
+    return `${signingInput}.${sig}`;
+};
+exports.signLivekitJwt = signLivekitJwt;
+const verifyLivekitRoomAccess = async (db, auth, room) => {
+    if (room.startsWith('call_')) {
+        const callId = room.slice('call_'.length);
+        if (!callId) {
+            throw new functions.https.HttpsError('invalid-argument', 'Geçersiz çağrı odası.');
+        }
+        const callSnap = await db.collection('calls').doc(callId).get();
+        if (!callSnap.exists) {
+            throw new functions.https.HttpsError('not-found', 'Çağrı odası bulunamadı.');
+        }
+        const callData = callSnap.data() || {};
+        if (callData.callerUid !== auth.uid && callData.receiverUid !== auth.uid) {
+            throw new functions.https.HttpsError('permission-denied', 'Bu çağrı odasına erişim yetkiniz yok.');
+        }
+        return;
+    }
+    const chanSnap = await db.collection('channels').doc(room).get();
+    if (!chanSnap.exists) {
+        throw new functions.https.HttpsError('not-found', 'Ses kanalı bulunamadı.');
+    }
+    const chanData = chanSnap.data() || {};
+    const serverId = typeof chanData.serverId === 'string' ? chanData.serverId : '';
+    if (!serverId) {
+        throw new functions.https.HttpsError('permission-denied', 'Kanal sunucu bilgisi eksik.');
+    }
+    if (typeof chanData.world === 'string' && chanData.world.trim().length > 0 && !(0, exports.isCallerAdmin)(auth)) {
+        throw new functions.https.HttpsError('permission-denied', '3D ses odası yalnızca yönetici önizlemesine açıktır.');
+    }
+    const srvSnap = await db.collection('servers').doc(serverId).get();
+    if (!srvSnap.exists) {
+        throw new functions.https.HttpsError('not-found', 'Sunucu bulunamadı.');
+    }
+    const srvData = srvSnap.data() || {};
+    const bannedIds = Array.isArray(srvData.bannedIds) ? srvData.bannedIds : [];
+    if (bannedIds.includes(auth.uid)) {
+        throw new functions.https.HttpsError('permission-denied', 'Bu sunucudan yasaklandınız.');
+    }
+    if (srvData.ownerId === auth.uid || (0, exports.isCallerAdmin)(auth)) {
+        return;
+    }
+    const memberSnap = await db.collection('server_members').doc(`${serverId}_${auth.uid}`).get();
+    if (!memberSnap.exists) {
+        throw new functions.https.HttpsError('permission-denied', 'Bu ses kanalına erişim için sunucu üyesi olmalısınız.');
+    }
+};
+exports.verifyLivekitRoomAccess = verifyLivekitRoomAccess;
+const handleCreateLivekitToken = async (data, auth, deps) => {
+    if (!auth || !auth.uid) {
+        throw new functions.https.HttpsError('unauthenticated', 'Kullanıcı giriş yapmamış.');
+    }
+    const room = typeof data?.room === 'string' ? data.room.trim() : '';
+    if (!room || room.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(room)) {
+        throw new functions.https.HttpsError('invalid-argument', 'Geçersiz LiveKit oda adı.');
+    }
+    const apiKey = deps.apiKey.trim();
+    const apiSecret = deps.apiSecret.trim();
+    if (!apiKey || !apiSecret) {
+        throw new functions.https.HttpsError('failed-precondition', 'LIVEKIT_API_KEY veya LIVEKIT_API_SECRET ortam değişkeni yapılandırılmamış.');
+    }
+    await (0, exports.verifyLivekitRoomAccess)(deps.db, auth, room);
+    const name = typeof data?.name === 'string' ? data.name.trim() : '';
+    const token = (0, exports.signLivekitJwt)({
+        apiKey,
+        apiSecret,
+        identity: auth.uid,
+        name: name || undefined,
+        room,
+        nowSec: deps.nowSec ? deps.nowSec() : undefined,
+    });
+    return {
+        token,
+        url: deps.sfuUrl,
+        room,
+        identity: auth.uid,
+    };
+};
+exports.handleCreateLivekitToken = handleCreateLivekitToken;
+const getLivekitDeps = () => ({
+    db: admin.firestore(),
+    apiKey: process.env.LIVEKIT_API_KEY || '',
+    apiSecret: process.env.LIVEKIT_API_SECRET || '',
+    sfuUrl: process.env.LIVEKIT_URL || 'wss://ghost-chat-9ek9qk4e.livekit.cloud',
+});
+/**
+ * Doğrulanmış LiveKit SFU oda jetonu üretir (Callable).
+ * `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` yoksa `failed-precondition` döner.
+ */
+exports.createLivekitToken = functions.https.onCall(async (data, context) => {
+    try {
+        return await (0, exports.handleCreateLivekitToken)(data, context.auth, getLivekitDeps());
+    }
+    catch (error) {
+        if (error instanceof functions.https.HttpsError)
+            throw error;
+        functions.logger.error('❌ createLivekitToken hatası:', error);
+        throw new functions.https.HttpsError('internal', error.message || 'LiveKit jetonu üretilemedi');
+    }
+});
+const httpsErrorCodeToStatus = (code) => {
+    switch (code) {
+        case 'unauthenticated':
+            return 401;
+        case 'permission-denied':
+            return 403;
+        case 'invalid-argument':
+            return 400;
+        case 'not-found':
+            return 404;
+        case 'failed-precondition':
+            return 503;
+        default:
+            return 500;
+    }
+};
+/**
+ * Doğrulanmış LiveKit SFU oda jetonu HTTP uç noktası (`Authorization: Bearer <idToken>`).
+ * `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` yoksa 503 döner.
+ */
+exports.livekitToken = functions.https.onRequest(async (req, res) => {
+    if (req.method !== 'POST') {
+        res.status(405).json({ error: 'method-not-allowed' });
+        return;
+    }
+    try {
+        const authHeader = String(req.headers.authorization || '');
+        const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+        if (!match) {
+            res.status(401).json({ error: 'unauthenticated' });
+            return;
+        }
+        let decoded;
+        try {
+            decoded = await admin.auth().verifyIdToken(match[1]);
+        }
+        catch {
+            res.status(401).json({ error: 'unauthenticated' });
+            return;
+        }
+        const auth = {
+            uid: decoded.uid,
+            token: decoded,
+        };
+        const result = await (0, exports.handleCreateLivekitToken)(req.body, auth, getLivekitDeps());
+        res.status(200).json(result);
+    }
+    catch (error) {
+        if (error instanceof functions.https.HttpsError) {
+            res.status(httpsErrorCodeToStatus(error.code)).json({
+                error: error.code,
+                message: error.message,
+            });
+            return;
+        }
+        functions.logger.error('❌ livekitToken hatası:', error);
+        res.status(500).json({ error: 'internal' });
     }
 });
 //# sourceMappingURL=index.js.map

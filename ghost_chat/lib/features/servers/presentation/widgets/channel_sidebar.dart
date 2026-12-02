@@ -583,25 +583,29 @@ class _ChannelTile extends StatelessWidget {
                       ),
                     ),
                     if (isWorld)
-                      Container(
-                        margin: const EdgeInsets.only(left: 4),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryNeonPurple.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
+                      Tooltip(
+                        message: '3D oda · Yakında (Admin Önizleme)',
+                        child: Container(
+                          margin: const EdgeInsets.only(left: 4),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
                             color:
-                                AppColors.primaryNeonPurple.withOpacity(0.45),
+                                AppColors.primaryNeonPurple.withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color:
+                                  AppColors.primaryNeonPurple.withOpacity(0.45),
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          'Yakında',
-                          style: TextStyle(
-                            color: AppColors.primaryNeonPurple,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
+                          child: Text(
+                            'Yakında',
+                            style: TextStyle(
+                              color: AppColors.primaryNeonPurple,
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.2,
+                            ),
                           ),
                         ),
                       ),

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -10,6 +9,40 @@ using System.Threading;
 using UnityEngine;
 
 namespace GhostRoom {
+
+[Serializable]
+class RoomEnvelope {
+  public string op;
+  public string map;
+  public string name;
+  public int f;
+  public int b;
+  public int l;
+  public int r;
+  public int q;
+  public int e;
+  public float dx;
+  public float u;
+  public float v;
+  public PeerPayload[] list;
+}
+
+[Serializable]
+class PeerPayload {
+  public string uid;
+  public string name;
+  public float x;
+  public float y;
+  public int seat;
+}
+
+[Serializable]
+class PlaceMessage {
+  public string op;
+  public float x;
+  public float z;
+  public int seat;
+}
 
 public class RoomApp : MonoBehaviour {
   const int FrameW = 1280;
@@ -113,12 +146,30 @@ public class RoomApp : MonoBehaviour {
     StartCoroutine(ParkWindow());
   }
 
+  static bool IsWaylandSession() {
+    if (Application.platform != RuntimePlatform.LinuxPlayer) return false;
+    var sessionType = Environment.GetEnvironmentVariable("XDG_SESSION_TYPE");
+    if (!string.IsNullOrEmpty(sessionType) &&
+        string.Equals(sessionType, "wayland", StringComparison.OrdinalIgnoreCase)) {
+      return true;
+    }
+    var waylandDisplay = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
+    return !string.IsNullOrEmpty(waylandDisplay);
+  }
+
   System.Collections.IEnumerator ParkWindow() {
     yield return new WaitForSeconds(0.4f);
-    var displays = new List<DisplayInfo>();
-    Screen.GetDisplayLayout(displays);
-    if (displays.Count > 0) {
-      Screen.MoveMainWindowTo(displays[0], new Vector2Int(6000, 6000));
+    if (Application.isBatchMode || IsWaylandSession()) {
+      yield break;
+    }
+    try {
+      var displays = new List<DisplayInfo>();
+      Screen.GetDisplayLayout(displays);
+      if (displays.Count > 0) {
+        Screen.MoveMainWindowTo(displays[0], new Vector2Int(6000, 6000));
+      }
+    } catch (Exception) {
+      // Window manager / compositor may disallow offscreen repositioning.
     }
   }
 
@@ -317,28 +368,35 @@ public class RoomApp : MonoBehaviour {
   }
 
   void Apply(string json) {
-    var op = Field(json, "op");
+    if (string.IsNullOrEmpty(json)) return;
+    RoomEnvelope msg;
+    try {
+      msg = JsonUtility.FromJson<RoomEnvelope>(json);
+    } catch (Exception) {
+      return;
+    }
+    if (msg == null || string.IsNullOrEmpty(msg.op)) return;
+    var op = msg.op;
     if (op == "hello" || op == "map") {
-      var name = Field(json, "name");
-      if (name.Length > 0) _playerName = name;
-      OpenMap(Field(json, "map"));
+      if (!string.IsNullOrEmpty(msg.name)) _playerName = msg.name;
+      OpenMap(msg.map ?? "fish");
       return;
     }
     if (op == "keys") {
-      _keyF = IntField(json, "f");
-      _keyB = IntField(json, "b");
-      _keyL = IntField(json, "l");
-      _keyR = IntField(json, "r");
-      _keyQ = IntField(json, "q");
-      _keyE = IntField(json, "e");
+      _keyF = msg.f;
+      _keyB = msg.b;
+      _keyL = msg.l;
+      _keyR = msg.r;
+      _keyQ = msg.q;
+      _keyE = msg.e;
       return;
     }
     if (op == "look") {
-      _look += FloatField(json, "dx");
+      _look += msg.dx;
       return;
     }
-    if (op == "click") Walk(FloatField(json, "u"), FloatField(json, "v"));
-    if (op == "peers") SyncPeers(json);
+    if (op == "click") Walk(msg.u, msg.v);
+    if (op == "peers") SyncPeers(msg.list);
     if (op == "bye") Application.Quit();
   }
 
@@ -375,46 +433,35 @@ public class RoomApp : MonoBehaviour {
     _tz = Mathf.Clamp(hit.point.z, ZMin(), ZMax());
   }
 
-  void SyncPeers(string json) {
+  void SyncPeers(PeerPayload[] list) {
     _seen.Clear();
-    var list = json.IndexOf("\"list\"", StringComparison.Ordinal);
-    if (list >= 0) {
-      var lb = json.IndexOf('[', list);
-      var rb = json.LastIndexOf(']');
-      if (lb >= 0 && rb > lb) {
-        var body = json.Substring(lb + 1, rb - lb - 1);
-        if (body.Trim().Length > 0) {
-          var parts = body.Split(new[] { "},{" }, StringSplitOptions.None);
-          foreach (var part in parts) {
-            var chunk = part;
-            if (chunk.IndexOf('{') < 0) chunk = "{" + chunk;
-            if (chunk.IndexOf('}') < 0) chunk = chunk + "}";
-            var uid = Field(chunk, "uid");
-            if (uid.Length == 0) continue;
-            _seen.Add(uid);
-            var x = FloatField(chunk, "x") * 12f - 6f;
-            var z = FloatField(chunk, "y") * 12f - 6f;
-            var seat = IntField(chunk, "seat");
-            Actor actor;
-            if (!_peers.TryGetValue(uid, out actor)) {
-              actor = RoomMaps.Person(transform, Field(chunk, "name"), Shirt(uid), true);
-              actor.target = new Vector3(x, 0f, z);
-              _peers[uid] = actor;
-            }
-            var label = actor.label.GetComponent<TextMesh>();
-            var peerName = Field(chunk, "name");
-            if (label != null && peerName.Length > 0) label.text = peerName;
-            actor.seat = seat;
-            if (seat >= 0) {
-              var seats = RoomMaps.Seats();
-              if (seat < seats.Length) {
-                actor.target = new Vector3(seats[seat].x, 0f, seats[seat].y);
-                actor.root.position = actor.target;
-              }
-            } else {
-              actor.target = new Vector3(x, 0f, z);
-            }
+    if (list != null) {
+      for (var i = 0; i < list.Length; i++) {
+        var peer = list[i];
+        if (peer == null || string.IsNullOrEmpty(peer.uid)) continue;
+        var uid = peer.uid;
+        _seen.Add(uid);
+        var x = peer.x * 12f - 6f;
+        var z = peer.y * 12f - 6f;
+        var seat = peer.seat;
+        var peerName = peer.name ?? "";
+        Actor actor;
+        if (!_peers.TryGetValue(uid, out actor)) {
+          actor = RoomMaps.Person(transform, peerName, Shirt(uid), true);
+          actor.target = new Vector3(x, 0f, z);
+          _peers[uid] = actor;
+        }
+        var label = actor.label.GetComponent<TextMesh>();
+        if (label != null && peerName.Length > 0) label.text = peerName;
+        actor.seat = seat;
+        if (seat >= 0) {
+          var seats = RoomMaps.Seats();
+          if (seat < seats.Length) {
+            actor.target = new Vector3(seats[seat].x, 0f, seats[seat].y);
+            actor.root.position = actor.target;
           }
+        } else {
+          actor.target = new Vector3(x, 0f, z);
         }
       }
     }
@@ -500,10 +547,12 @@ public class RoomApp : MonoBehaviour {
   }
 
   string PlaceJson() {
-    var culture = CultureInfo.InvariantCulture;
-    return "{\"op\":\"place\",\"x\":" + _px.ToString("0.###", culture)
-        + ",\"z\":" + _pz.ToString("0.###", culture)
-        + ",\"seat\":" + _seat.ToString(culture) + "}";
+    return JsonUtility.ToJson(new PlaceMessage {
+      op = "place",
+      x = _px,
+      z = _pz,
+      seat = _seat,
+    });
   }
 
   static int ReadPort() {
@@ -531,33 +580,6 @@ public class RoomApp : MonoBehaviour {
     var shader = Shader.Find(shaderName);
     if (shader == null) shader = Shader.Find("Standard");
     return new Material(shader);
-  }
-
-  static string Field(string json, string key) {
-    var token = "\"" + key + "\":";
-    var i = json.IndexOf(token, StringComparison.Ordinal);
-    if (i < 0) return "";
-    i += token.Length;
-    while (i < json.Length && json[i] == ' ') i++;
-    if (i >= json.Length) return "";
-    if (json[i] == '"') {
-      var j = json.IndexOf('"', i + 1);
-      if (j < 0) return "";
-      return json.Substring(i + 1, j - i - 1);
-    }
-    var k = i;
-    while (k < json.Length && "-+.0123456789".IndexOf(json[k]) >= 0) k++;
-    return json.Substring(i, k - i);
-  }
-
-  static int IntField(string json, string key) {
-    int value;
-    return int.TryParse(Field(json, key), NumberStyles.Integer, CultureInfo.InvariantCulture, out value) ? value : 0;
-  }
-
-  static float FloatField(string json, string key) {
-    float value;
-    return float.TryParse(Field(json, key), NumberStyles.Float, CultureInfo.InvariantCulture, out value) ? value : 0f;
   }
 
   static Color Shirt(string id) {

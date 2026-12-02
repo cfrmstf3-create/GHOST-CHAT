@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -5,13 +6,21 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../security/e2ee_service.dart';
+import 'cloud_sync_helper.dart';
 import 'community_rules.dart';
+import 'firestore_rest.dart';
 import 'firestore_service.dart';
 
 /// Discord'dan taşınan topluluk araçlarının yerel ve bulut hali.
 class CommunityDesk extends ChangeNotifier {
-  CommunityDesk._();
+  CommunityDesk._() {
+    E2EEService.instance.addListener(_onE2eeChanged);
+  }
   static final CommunityDesk instance = CommunityDesk._();
+
+  static const String _lockedPlaceholder = '🔒 Şifreli mesaj';
+  static const int _maxLinePlainUtf8Bytes = 1400;
 
   static const sounds = <(String, String)>[
     ('clap', 'Alkış'),
@@ -25,11 +34,347 @@ class CommunityDesk extends ChangeNotifier {
   bool _ready = false;
   String _uid = '';
 
+  final Map<String, List<int>> _groupKeys = {};
+  final Map<String, String> _groupCipherCache = {};
+  final Map<String, Future<List<int>?>> _pendingGroupKeyFutures = {};
+  final Map<String, Future<void>> _groupOpQueues = {};
+  Future<void> _saveQueue = Future<void>.value();
+  bool _redecrypting = false;
+  int _lastAtMicros = 0;
+
+  String _nextIsoTimestamp() {
+    var now = DateTime.now().microsecondsSinceEpoch;
+    if (now <= _lastAtMicros) {
+      now = _lastAtMicros + 1;
+    }
+    _lastAtMicros = now;
+    return DateTime.fromMicrosecondsSinceEpoch(now).toIso8601String();
+  }
+
+  String _nextGroupId() {
+    var now = DateTime.now().microsecondsSinceEpoch;
+    if (now <= _lastAtMicros) {
+      now = _lastAtMicros + 1;
+    }
+    _lastAtMicros = now;
+    return 'grp_$now';
+  }
+
+  Future<T> _runSerializedForGroup<T>(
+    String groupId,
+    Future<T> Function() action,
+  ) {
+    final prev = _groupOpQueues[groupId] ?? Future<void>.value();
+    final completer = Completer<void>();
+    late final Future<T> task;
+    task = prev.catchError((_) {}).then((_) => action()).whenComplete(() {
+      if (identical(_groupOpQueues[groupId], completer.future)) {
+        _groupOpQueues.remove(groupId);
+      }
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    });
+    _groupOpQueues[groupId] = completer.future;
+    return task;
+  }
+
+  @visibleForTesting
+  Future<void> Function(String groupId, Map<String, dynamic> fields)?
+      groupThreadUpdaterForTesting;
+
+  @visibleForTesting
+  Future<Map<String, dynamic>?> Function(String groupId)?
+      groupThreadFetcherForTesting;
+
+  @visibleForTesting
+  Future<void> Function({
+    required String id,
+    required String name,
+    required List<String> members,
+  })? createGroupThreadOverrideForTesting;
+
+  @visibleForTesting
+  Future<void> Function({
+    required String groupId,
+    required String senderUid,
+    required String sender,
+    required String text,
+  })? sendGroupLineOverrideForTesting;
+
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>> Function(String groupId)?
+      fetchGroupLinesOverrideForTesting;
+
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>> Function(String uid)?
+      fetchMyGroupsOverrideForTesting;
+
+  @visibleForTesting
+  void resetForTesting() {
+    _servers = {};
+    _user = {};
+    focusThreadId = null;
+    _ready = false;
+    _uid = '';
+    _groupKeys.clear();
+    _groupCipherCache.clear();
+    _pendingGroupKeyFutures.clear();
+    _groupOpQueues.clear();
+    _saveQueue = Future<void>.value();
+    _lastAtMicros = 0;
+    groupThreadUpdaterForTesting = null;
+    groupThreadFetcherForTesting = null;
+    createGroupThreadOverrideForTesting = null;
+    sendGroupLineOverrideForTesting = null;
+    fetchGroupLinesOverrideForTesting = null;
+    fetchMyGroupsOverrideForTesting = null;
+    notifyListeners();
+  }
+
+  void _onE2eeChanged() {
+    if (!E2EEService.instance.isReady || _groupCipherCache.isEmpty || _redecrypting) {
+      return;
+    }
+    unawaited(_redecryptPendingGroups());
+  }
+
+  Future<void> _redecryptPendingGroups() async {
+    _redecrypting = true;
+    try {
+      final changed = await _decryptGroupsInMemory();
+      if (changed) notifyListeners();
+    } finally {
+      _redecrypting = false;
+    }
+  }
+
+  String _msgCacheKey(String groupId, String at, String sender) =>
+      '$groupId|$at|$sender';
+
+  Future<List<int>?> _resolveGroupKeyForRow(Map<String, dynamic> row) async {
+    final groupId = '${row['id'] ?? ''}';
+    if (groupId.isEmpty) return null;
+    final cached = _groupKeys[groupId];
+    if (cached != null) return cached;
+    if (!E2EEService.instance.isReady) return null;
+    final wrapped = row['wrappedKeys'];
+    if (wrapped is! Map || wrapped.isEmpty) return null;
+    final key = await E2EEService.instance.unwrapGroupKey(
+      groupId: groupId,
+      wrappedKeys: Map<String, dynamic>.from(wrapped),
+    );
+    if (key != null) {
+      _groupKeys[groupId] = key;
+    }
+    return key;
+  }
+
+  Future<List<int>?> _ensureGroupKeyForRow(Map<String, dynamic> row) {
+    final groupId = '${row['id'] ?? ''}';
+    if (groupId.isEmpty) return Future<List<int>?>.value(null);
+    final cached = _groupKeys[groupId];
+    if (cached != null) return Future<List<int>?>.value(cached);
+    final inFlight = _pendingGroupKeyFutures[groupId];
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      try {
+        final existing = await _resolveGroupKeyForRow(row);
+        if (existing != null) return existing;
+        if (!E2EEService.instance.isReady) return null;
+
+        final rawMembers = row['members'] is List
+            ? (row['members'] as List).map((e) => '$e').toList()
+            : <String>[];
+        final wrapTargets = <String>{
+          ...rawMembers,
+          if (_uid.isNotEmpty) _uid,
+          if (E2EEService.instance.currentUid != null)
+            E2EEService.instance.currentUid!,
+        }.where((e) => e.trim().isNotEmpty).toList();
+
+        final key = E2EEService.instance.generateGroupKey();
+        final wrapped = await E2EEService.instance.wrapGroupKeyForMembers(
+          groupId: groupId,
+          groupKeyBytes: key,
+          memberUids: wrapTargets,
+        );
+        _groupKeys[groupId] = key;
+        if (wrapped.isNotEmpty) {
+          final liveRows = _userList('groups');
+          final liveIdx = liveRows.indexWhere((e) => e['id'] == groupId);
+          final targetRow = liveIdx >= 0 ? liveRows[liveIdx] : row;
+          final existingWrapped = targetRow['wrappedKeys'] is Map
+              ? Map<String, String>.from(
+                  (targetRow['wrappedKeys'] as Map)
+                      .map((k, v) => MapEntry('$k', '$v')),
+                )
+              : <String, String>{};
+          existingWrapped.addAll(wrapped);
+          targetRow['wrappedKeys'] = existingWrapped;
+          if (liveIdx >= 0) {
+            _user['groups'] = liveRows;
+          } else {
+            row['wrappedKeys'] = existingWrapped;
+          }
+          await _pushGroupWrappedKeys(groupId, existingWrapped);
+        }
+        return key;
+      } finally {
+        _pendingGroupKeyFutures.remove(groupId);
+      }
+    }();
+    _pendingGroupKeyFutures[groupId] = future;
+    return future;
+  }
+
+  Future<void> _pushGroupWrappedKeys(
+    String groupId,
+    Map<String, String> wrappedKeys,
+  ) async {
+    if (wrappedKeys.isEmpty) return;
+    final updater = groupThreadUpdaterForTesting;
+    if (updater != null) {
+      await updater(groupId, {'wrappedKeys': wrappedKeys});
+      return;
+    }
+    if (CloudSyncHelper.isAvailable) {
+      await CloudSyncHelper.setDoc(
+        'group_threads/$groupId',
+        {'wrappedKeys': wrappedKeys},
+        merge: true,
+      );
+      return;
+    }
+    if (FirestoreService.restUid != null &&
+        FirestoreService.restUid!.isNotEmpty) {
+      await FirestoreRest.setDoc(
+        'group_threads',
+        groupId,
+        {'wrappedKeys': wrappedKeys},
+        merge: true,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>?> _fetchGroupThreadDoc(String groupId) async {
+    final fetcher = groupThreadFetcherForTesting;
+    if (fetcher != null) return fetcher(groupId);
+    if (CloudSyncHelper.isAvailable) {
+      return CloudSyncHelper.getDoc('group_threads/$groupId');
+    }
+    if (FirestoreService.restUid != null &&
+        FirestoreService.restUid!.isNotEmpty) {
+      return FirestoreRest.getDoc('group_threads', groupId);
+    }
+    return null;
+  }
+
+  Future<bool> _decryptGroupsInMemory() async {
+    final groups = _userList('groups');
+    if (groups.isEmpty) return false;
+    var changed = false;
+    for (final g in groups) {
+      final groupId = '${g['id'] ?? ''}';
+      if (groupId.isEmpty) continue;
+      final msgs = g['messages'];
+      if (msgs is! List) continue;
+      final key = await _resolveGroupKeyForRow(g);
+      final updatedMsgs = <Map<String, dynamic>>[];
+      for (final raw in msgs.whereType<Map>()) {
+        final m = Map<String, dynamic>.from(raw);
+        final sender = '${m['sender'] ?? ''}';
+        final at = '${m['at'] ?? ''}';
+        final text = '${m['text'] ?? ''}';
+        final cacheKey = _msgCacheKey(groupId, at, sender);
+
+        if (E2EEService.isGroupEncrypted(text)) {
+          _groupCipherCache[cacheKey] = text;
+          if (key != null) {
+            final clear = await E2EEService.instance.decryptGroupText(
+              groupId: groupId,
+              groupKeyBytes: key,
+              payload: text,
+            );
+            m['text'] = clear ?? _lockedPlaceholder;
+          } else {
+            m['text'] = _lockedPlaceholder;
+          }
+          changed = true;
+        } else if (text == _lockedPlaceholder &&
+            _groupCipherCache.containsKey(cacheKey) &&
+            key != null) {
+          final clear = await E2EEService.instance.decryptGroupText(
+            groupId: groupId,
+            groupKeyBytes: key,
+            payload: _groupCipherCache[cacheKey]!,
+          );
+          if (clear != null) {
+            m['text'] = clear;
+            changed = true;
+          }
+        }
+        updatedMsgs.add(m);
+      }
+      g['messages'] = updatedMsgs;
+    }
+    _user['groups'] = groups;
+    return changed;
+  }
+
+  Future<Map<String, dynamic>> _buildPersistedUserMap() async {
+    final copy = Map<String, dynamic>.from(_user);
+    final groups = _userList('groups');
+    if (groups.isEmpty) return copy;
+
+    final persistedGroups = <Map<String, dynamic>>[];
+    for (final g in groups) {
+      final gCopy = Map<String, dynamic>.from(g);
+      final groupId = '${gCopy['id'] ?? ''}';
+      final key = _groupKeys[groupId] ?? await _resolveGroupKeyForRow(gCopy);
+      final rawMsgs = gCopy['messages'];
+      if (rawMsgs is List) {
+        final outMsgs = <Map<String, dynamic>>[];
+        for (final raw in rawMsgs.whereType<Map>()) {
+          final m = Map<String, dynamic>.from(raw);
+          final sender = '${m['sender'] ?? ''}';
+          final at = '${m['at'] ?? ''}';
+          final text = '${m['text'] ?? ''}';
+          final cacheKey = _msgCacheKey(groupId, at, sender);
+          var wireText = _groupCipherCache[cacheKey];
+          if (wireText == null &&
+              E2EEService.instance.isReady &&
+              key != null &&
+              text.isNotEmpty &&
+              text != _lockedPlaceholder &&
+              !E2EEService.isGroupEncrypted(text)) {
+            wireText = await E2EEService.instance.encryptGroupText(
+              groupId: groupId,
+              groupKeyBytes: key,
+              plaintext: text,
+            );
+            _groupCipherCache[cacheKey] = wireText;
+          }
+          if (wireText != null) {
+            m['text'] = wireText;
+          }
+          outMsgs.add(m);
+        }
+        gCopy['messages'] = outMsgs;
+      }
+      persistedGroups.add(gCopy);
+    }
+    copy['groups'] = persistedGroups;
+    return copy;
+  }
+
   Future<void> ensureLoaded() async {
     if (_ready) return;
     final prefs = await SharedPreferences.getInstance();
     _servers = _decodeMap(prefs.getString('community_server_desk'));
     _user = _decodeMap(prefs.getString('community_user_desk'));
+    await _decryptGroupsInMemory();
     _ready = true;
   }
 
@@ -42,19 +387,24 @@ class CommunityDesk extends ChangeNotifier {
     return {};
   }
 
-  Future<void> _save() async {
-    _user['savedAt'] = DateTime.now().toIso8601String();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('community_server_desk', jsonEncode(_servers));
-    await prefs.setString('community_user_desk', jsonEncode(_user));
-    notifyListeners();
-    if (_uid.isNotEmpty) {
-      try {
-        await FirestoreService.saveUserDesk(_uid, _user);
-      } catch (e) {
-        debugPrint('user desk: $e');
+  Future<void> _save() {
+    final next = _saveQueue.catchError((_) {}).then((_) async {
+      _user['savedAt'] = DateTime.now().toIso8601String();
+      final persistedUser = await _buildPersistedUserMap();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('community_server_desk', jsonEncode(_servers));
+      await prefs.setString('community_user_desk', jsonEncode(persistedUser));
+      notifyListeners();
+      if (_uid.isNotEmpty) {
+        try {
+          await FirestoreService.saveUserDesk(_uid, persistedUser);
+        } catch (e) {
+          debugPrint('user desk: $e');
+        }
       }
-    }
+    });
+    _saveQueue = next;
+    return next;
   }
 
   Future<void> bindUser(String uid) async {
@@ -64,21 +414,48 @@ class CommunityDesk extends ChangeNotifier {
     final remote = await FirestoreService.fetchUserDesk(uid);
     if (remote != null) {
       _user = DeskSync.preferNewer(_user, remote);
+      await _decryptGroupsInMemory();
     }
-    final groups = await FirestoreService.fetchMyGroups(uid);
+    final myGroupsFetcher = fetchMyGroupsOverrideForTesting;
+    final groups = myGroupsFetcher != null
+        ? await myGroupsFetcher(uid)
+        : await FirestoreService.fetchMyGroups(uid);
     if (groups.isNotEmpty) {
       final local = _userList('groups');
       for (final row in groups) {
         final id = '${row['id'] ?? ''}';
-        if (id.isEmpty || local.any((g) => g['id'] == id)) continue;
+        if (id.isEmpty) continue;
+        final remoteWrapped = row['wrappedKeys'] is Map
+            ? Map<String, String>.from(
+                (row['wrappedKeys'] as Map)
+                    .map((k, v) => MapEntry('$k', '$v')),
+              )
+            : null;
+        final existingIdx = local.indexWhere((g) => g['id'] == id);
+        if (existingIdx >= 0) {
+          if (remoteWrapped != null && remoteWrapped.isNotEmpty) {
+            final curWrapped = local[existingIdx]['wrappedKeys'] is Map
+                ? Map<String, String>.from(
+                    (local[existingIdx]['wrappedKeys'] as Map)
+                        .map((k, v) => MapEntry('$k', '$v')),
+                  )
+                : <String, String>{};
+            curWrapped.addAll(remoteWrapped);
+            local[existingIdx]['wrappedKeys'] = curWrapped;
+          }
+          continue;
+        }
         local.add({
           'id': id,
           'name': '${row['name'] ?? 'Grup'}',
           'members': row['members'] is List ? row['members'] : <String>[],
           'messages': <Map<String, dynamic>>[],
+          if (remoteWrapped != null && remoteWrapped.isNotEmpty)
+            'wrappedKeys': remoteWrapped,
         });
       }
       _user['groups'] = local;
+      await _decryptGroupsInMemory();
     }
     await _save();
   }
@@ -740,75 +1117,258 @@ class CommunityDesk extends ChangeNotifier {
   String noteFor(String uid) => '${(_user['notes'] is Map ? (_user['notes'] as Map)[uid] : '') ?? ''}';
 
   Future<String> createGroup(String name, List<String> memberUids) async {
+    final id = _nextGroupId();
+    Map<String, String> wrappedKeys = const {};
+    if (E2EEService.instance.isReady) {
+      final key = E2EEService.instance.generateGroupKey();
+      _groupKeys[id] = key;
+      final wrapTargets = <String>{
+        ...memberUids,
+        if (_uid.isNotEmpty) _uid,
+        if (E2EEService.instance.currentUid != null)
+          E2EEService.instance.currentUid!,
+      }.where((e) => e.trim().isNotEmpty).toList();
+      wrappedKeys = await E2EEService.instance.wrapGroupKeyForMembers(
+        groupId: id,
+        groupKeyBytes: key,
+        memberUids: wrapTargets,
+      );
+    }
     final rows = _userList('groups');
-    final id = 'grp_${DateTime.now().microsecondsSinceEpoch}';
     rows.add({
       'id': id,
       'name': name.trim(),
       'members': memberUids,
       'messages': <Map<String, dynamic>>[],
+      if (wrappedKeys.isNotEmpty) 'wrappedKeys': wrappedKeys,
     });
     _user['groups'] = rows;
     await _save();
-    await FirestoreService.createGroupThread(id: id, name: name.trim(), members: memberUids);
+    final creator = createGroupThreadOverrideForTesting;
+    if (creator != null) {
+      await creator(id: id, name: name.trim(), members: memberUids);
+    } else {
+      await FirestoreService.createGroupThread(
+        id: id,
+        name: name.trim(),
+        members: memberUids,
+      );
+    }
+    if (wrappedKeys.isNotEmpty) {
+      await _pushGroupWrappedKeys(id, wrappedKeys);
+    }
     return id;
   }
 
   List<Map<String, dynamic>> groups() => _userList('groups');
 
-  Future<void> sendGroup(String groupId, String sender, String text) async {
-    final rows = _userList('groups');
-    final idx = rows.indexWhere((e) => e['id'] == groupId);
-    if (idx < 0 || text.trim().isEmpty) return;
-    final messages = rows[idx]['messages'] is List
-        ? List<Map<String, dynamic>>.from(
-            (rows[idx]['messages'] as List).whereType<Map>().map(
-                  (e) => Map<String, dynamic>.from(e),
-                ),
-          )
-        : <Map<String, dynamic>>[];
-    messages.add({
-      'sender': sender,
-      'text': text.trim(),
-      'at': DateTime.now().toIso8601String(),
-    });
-    rows[idx]['messages'] = messages.length > 200
-        ? messages.sublist(messages.length - 200)
-        : messages;
-    _user['groups'] = rows;
-    await _save();
-    if (_uid.isNotEmpty) {
-      await FirestoreService.sendGroupLine(
-        groupId: groupId,
-        senderUid: _uid,
-        sender: sender,
-        text: text.trim(),
-      );
+  List<String> _splitUtf8ByMaxBytes(String input, int maxBytes) {
+    final chunks = <String>[];
+    final buf = StringBuffer();
+    var byteLen = 0;
+    for (final rune in input.runes) {
+      final ch = String.fromCharCode(rune);
+      final chBytes = utf8.encode(ch).length;
+      if (byteLen + chBytes > maxBytes && buf.isNotEmpty) {
+        chunks.add(buf.toString());
+        buf.clear();
+        byteLen = 0;
+      }
+      buf.write(ch);
+      byteLen += chBytes;
     }
+    if (buf.isNotEmpty) chunks.add(buf.toString());
+    return chunks;
   }
 
-  Future<void> loadGroupLines(String groupId) async {
-    final remote = await FirestoreService.fetchGroupLines(groupId);
-    if (remote.isEmpty) return;
-    final rows = _userList('groups');
-    final idx = rows.indexWhere((e) => e['id'] == groupId);
-    if (idx < 0) return;
-    final messages = rows[idx]['messages'] is List
-        ? List<Map<String, dynamic>>.from(
-            (rows[idx]['messages'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)),
-          )
-        : <Map<String, dynamic>>[];
-    for (final line in remote) {
-      final at = '${line['at']}';
-      final text = '${line['text']}';
-      final who = '${line['sender']}';
-      final known = messages.any((m) => m['at'] == at && m['text'] == text && m['sender'] == who);
-      if (!known) messages.add({'sender': who, 'text': text, 'at': at});
-    }
-    messages.sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
-    rows[idx]['messages'] = messages.length > 200 ? messages.sublist(messages.length - 200) : messages;
-    _user['groups'] = rows;
-    await _save();
+  Future<void> sendGroup(String groupId, String sender, String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return Future<void>.value();
+    return _runSerializedForGroup(groupId, () async {
+      final initialRows = _userList('groups');
+      final initialIdx = initialRows.indexWhere((e) => e['id'] == groupId);
+      if (initialIdx < 0) return;
+
+      final at = _nextIsoTimestamp();
+      List<int>? groupKey;
+      if (E2EEService.instance.isReady) {
+        groupKey = await _ensureGroupKeyForRow(initialRows[initialIdx]);
+        if (groupKey != null) {
+          final localCipher = await E2EEService.instance.encryptGroupText(
+            groupId: groupId,
+            groupKeyBytes: groupKey,
+            plaintext: clean,
+          );
+          _groupCipherCache[_msgCacheKey(groupId, at, sender)] = localCipher;
+        }
+      }
+
+      // Re-read live groups list after awaits to avoid overwriting concurrent updates.
+      final liveRows = _userList('groups');
+      final liveIdx = liveRows.indexWhere((e) => e['id'] == groupId);
+      if (liveIdx < 0) return;
+      final messages = liveRows[liveIdx]['messages'] is List
+          ? List<Map<String, dynamic>>.from(
+              (liveRows[liveIdx]['messages'] as List).whereType<Map>().map(
+                    (e) => Map<String, dynamic>.from(e),
+                  ),
+            )
+          : <Map<String, dynamic>>[];
+      messages.add({
+        'sender': sender,
+        'text': clean,
+        'at': at,
+      });
+      liveRows[liveIdx]['messages'] = messages.length > 200
+          ? messages.sublist(messages.length - 200)
+          : messages;
+      _user['groups'] = liveRows;
+      await _save();
+
+      final lineSender = sendGroupLineOverrideForTesting;
+      if (_uid.isNotEmpty || lineSender != null) {
+        final effectiveUid =
+            _uid.isNotEmpty ? _uid : (E2EEService.instance.currentUid ?? '');
+        if (effectiveUid.isEmpty) return;
+        Future<void> emitLine(String wireText) {
+          if (lineSender != null) {
+            return lineSender(
+              groupId: groupId,
+              senderUid: effectiveUid,
+              sender: sender,
+              text: wireText,
+            );
+          }
+          return FirestoreService.sendGroupLine(
+            groupId: groupId,
+            senderUid: effectiveUid,
+            sender: sender,
+            text: wireText,
+          );
+        }
+
+        if (E2EEService.instance.isReady && groupKey != null) {
+          final fullCipher = _groupCipherCache[_msgCacheKey(groupId, at, sender)]!;
+          if (fullCipher.length <= 2000) {
+            await emitLine(fullCipher);
+          } else {
+            for (final part in _splitUtf8ByMaxBytes(clean, _maxLinePlainUtf8Bytes)) {
+              final partCipher = await E2EEService.instance.encryptGroupText(
+                groupId: groupId,
+                groupKeyBytes: groupKey,
+                plaintext: part,
+              );
+              await emitLine(partCipher);
+            }
+          }
+        } else {
+          await emitLine(clean);
+        }
+      }
+    });
+  }
+
+  Future<void> loadGroupLines(String groupId) {
+    return _runSerializedForGroup(groupId, () async {
+      final fetcher = fetchGroupLinesOverrideForTesting;
+      final remote = fetcher != null
+          ? await fetcher(groupId)
+          : await FirestoreService.fetchGroupLines(groupId);
+      if (remote.isEmpty) return;
+
+      final preRows = _userList('groups');
+      final preIdx = preRows.indexWhere((e) => e['id'] == groupId);
+      if (preIdx < 0) return;
+
+      List<int>? groupKey;
+      Map<String, String>? fetchedWrappedKeys;
+      if (E2EEService.instance.isReady) {
+        groupKey = await _resolveGroupKeyForRow(preRows[preIdx]);
+        if (groupKey == null) {
+          final threadDoc = await _fetchGroupThreadDoc(groupId);
+          if (threadDoc != null && threadDoc['wrappedKeys'] is Map) {
+            fetchedWrappedKeys = Map<String, String>.from(
+              (threadDoc['wrappedKeys'] as Map)
+                  .map((k, v) => MapEntry('$k', '$v')),
+            );
+            preRows[preIdx]['wrappedKeys'] = fetchedWrappedKeys;
+            groupKey = await _resolveGroupKeyForRow(preRows[preIdx]);
+          }
+        }
+      }
+
+      final decryptedLines = <({String at, String rawText, String who, String displayText})>[];
+      for (final line in remote) {
+        final at = '${line['at']}';
+        final rawText = '${line['text']}';
+        final who = '${line['sender']}';
+        var displayText = rawText;
+        if (E2EEService.isGroupEncrypted(rawText)) {
+          _groupCipherCache[_msgCacheKey(groupId, at, who)] = rawText;
+          if (groupKey != null) {
+            displayText = await E2EEService.instance.decryptGroupText(
+                  groupId: groupId,
+                  groupKeyBytes: groupKey,
+                  payload: rawText,
+                ) ??
+                _lockedPlaceholder;
+          } else {
+            displayText = _lockedPlaceholder;
+          }
+        }
+        decryptedLines.add((
+          at: at,
+          rawText: rawText,
+          who: who,
+          displayText: displayText,
+        ));
+      }
+
+      // Re-read live groups list after awaits before merging messages.
+      final rows = _userList('groups');
+      final idx = rows.indexWhere((e) => e['id'] == groupId);
+      if (idx < 0) return;
+      if (fetchedWrappedKeys != null) {
+        final curWrapped = rows[idx]['wrappedKeys'] is Map
+            ? Map<String, String>.from(
+                (rows[idx]['wrappedKeys'] as Map)
+                    .map((k, v) => MapEntry('$k', '$v')),
+              )
+            : <String, String>{};
+        curWrapped.addAll(fetchedWrappedKeys);
+        rows[idx]['wrappedKeys'] = curWrapped;
+      }
+
+      final messages = rows[idx]['messages'] is List
+          ? List<Map<String, dynamic>>.from(
+              (rows[idx]['messages'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)),
+            )
+          : <Map<String, dynamic>>[];
+      for (final item in decryptedLines) {
+        final existingIdx = messages.indexWhere((m) =>
+            m['at'] == item.at &&
+            m['sender'] == item.who &&
+            (m['text'] == item.displayText ||
+                m['text'] == item.rawText ||
+                m['text'] == _lockedPlaceholder));
+        if (existingIdx >= 0) {
+          if (messages[existingIdx]['text'] == _lockedPlaceholder &&
+              item.displayText != _lockedPlaceholder) {
+            messages[existingIdx]['text'] = item.displayText;
+          }
+        } else {
+          messages.add({
+            'sender': item.who,
+            'text': item.displayText,
+            'at': item.at,
+          });
+        }
+      }
+      messages.sort((a, b) => '${a['at']}'.compareTo('${b['at']}'));
+      rows[idx]['messages'] = messages.length > 200 ? messages.sublist(messages.length - 200) : messages;
+      _user['groups'] = rows;
+      await _save();
+    });
   }
 
   Future<void> requestStage(String serverId, String channelId, String uid) async {
