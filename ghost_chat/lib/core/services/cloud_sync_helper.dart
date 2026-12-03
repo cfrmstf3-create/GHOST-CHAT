@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import '../security/auth_token_manager.dart';
 import 'firestore_rest.dart';
 import 'firestore_service.dart';
+import 'mssql_api_service.dart';
 
 /// v3.1 / v3.2 servisleri (Grup DM, Etkinlikler, Klasörler, Yönetişim, Botlar)
 /// için güvenli Firestore bulut senkronizasyonu yardımcısı.
@@ -15,7 +16,8 @@ import 'firestore_service.dart';
 class CloudSyncHelper {
   CloudSyncHelper._();
 
-  static bool get _hasNative {
+  static bool _useNativeFirebaseFor(String path) {
+    if (MssqlApiService.handlesCollection(path)) return false;
     try {
       return Firebase.apps.isNotEmpty &&
           FirebaseAuth.instance.currentUser != null;
@@ -59,7 +61,7 @@ class CloudSyncHelper {
       ...data,
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
     };
-    if (_hasNative) {
+    if (_useNativeFirebaseFor(path)) {
       try {
         await FirebaseFirestore.instance
             .doc(path)
@@ -84,7 +86,7 @@ class CloudSyncHelper {
 
   static Future<void> deleteDoc(String path) async {
     if (!isAvailable) return;
-    if (_hasNative) {
+    if (_useNativeFirebaseFor(path)) {
       try {
         await FirebaseFirestore.instance.doc(path).delete();
       } catch (_) {}
@@ -99,7 +101,7 @@ class CloudSyncHelper {
 
   static Future<Map<String, dynamic>?> getDoc(String path) async {
     if (!isAvailable) return null;
-    if (_hasNative) {
+    if (_useNativeFirebaseFor(path)) {
       try {
         final snap = await FirebaseFirestore.instance.doc(path).get();
         if (!snap.exists) return null;
@@ -126,7 +128,7 @@ class CloudSyncHelper {
     int limit = 100,
   }) async {
     if (!isAvailable) return const [];
-    if (_hasNative) {
+    if (_useNativeFirebaseFor(collectionPath)) {
       try {
         Query<Map<String, dynamic>> q =
             FirebaseFirestore.instance.collection(collectionPath);

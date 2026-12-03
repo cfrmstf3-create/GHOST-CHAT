@@ -42,6 +42,23 @@ class CallSignalingService {
 
   late final CallSignalingIoTransport _ioTransport;
   String? _myUid;
+  String? _lastError;
+
+  /// Son sinyalleşme hatası (tanı / UI bildirimi için).
+  String? get lastError => _lastError;
+
+  final StreamController<String> _errorController =
+      StreamController<String>.broadcast();
+  Stream<String> get errorStream => _errorController.stream;
+
+  void _recordSignalingError(String op, Object error) {
+    final msg = 'CallSignalingService.$op: $error';
+    _lastError = msg;
+    debugPrint(msg);
+    if (!_errorController.isClosed) {
+      _errorController.add(msg);
+    }
+  }
 
   // Akış kontrolcüleri
   final StreamController<Map<String, dynamic>> _incomingCallsController =
@@ -331,7 +348,9 @@ class CallSignalingService {
         receiverUid: receiverUid,
         callType: callType,
       );
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('initiateCall', e);
+    }
   }
 
   /// Çağrıyı kabul et
@@ -350,7 +369,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.acceptCall(callId);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('acceptCall', e);
+    }
   }
 
   /// Çağrıyı reddet
@@ -368,7 +389,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.rejectCall(callId);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('rejectCall', e);
+    }
   }
 
   /// Çağrıyı sonlandır
@@ -386,7 +409,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.endCall(callId);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('endCall', e);
+    }
   }
 
   // ==================== WEBRTC SDP & ICE GÖNDERME ====================
@@ -406,7 +431,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.writeCallSignal(callId, 'offer', offer);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('sendOffer', e);
+    }
   }
 
   Future<void> sendAnswer(String callId, Map<String, dynamic> answer) async {
@@ -424,7 +451,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.writeCallSignal(callId, 'answer', answer);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('sendAnswer', e);
+    }
   }
 
   Future<void> sendIceCandidate(
@@ -449,7 +478,9 @@ class CallSignalingService {
 
     try {
       await FirestoreService.writeCallSignal(callId, path, candidate);
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('sendIceCandidate', e);
+    }
   }
 
   /// Kamera / ekran paylaşımı / mikrofon durumunu karşı tarafa bildirir.
@@ -476,7 +507,9 @@ class CallSignalingService {
         isCaller ? 'callerMedia' : 'answererMedia',
         state,
       );
-    } catch (_) {}
+    } catch (e) {
+      _recordSignalingError('sendMediaState', e);
+    }
   }
 
   // ==================== DİNLEME AKIŞLARI (STREAMS) ====================

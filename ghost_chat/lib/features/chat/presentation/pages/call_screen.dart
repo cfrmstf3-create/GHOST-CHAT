@@ -90,6 +90,8 @@ class _CallScreenState extends State<CallScreen>
   late final AnimationController _pulse;
 
   bool get _isVideoCall => widget.callType == CallType.video;
+  bool get _forceRelay =>
+      AppDataService.instance.shouldForceRelayForPeer(widget.remoteUser.uid);
   bool get _isLocalCameraOn =>
       _sfuFallbackActive ? _sfuCameraOn : _rtc.isCameraEnabled;
   bool get _isLocalScreenSharing =>
@@ -240,6 +242,25 @@ class _CallScreenState extends State<CallScreen>
   Future<bool> _ensurePermissions() async {
     if (kIsWeb || !(Platform.isAndroid || Platform.isIOS)) return true;
     try {
+      // KVKK ölçülülük ve özellik bazlı izin ilkesi:
+      // İzin henüz verilmemişse sistem penceresinden önce neden istendiğini açıkla.
+      final micStatus = await Permission.microphone.status;
+      final camStatus =
+          _isVideoCall ? await Permission.camera.status : PermissionStatus.granted;
+      if ((!micStatus.isGranted && !micStatus.isLimited) ||
+          (_isVideoCall && !camStatus.isGranted && !camStatus.isLimited)) {
+        if (mounted) {
+          final allow = await showGhostConfirm(
+            context,
+            title: _isVideoCall ? 'Mikrofon ve Kamera İzni' : 'Mikrofon İzni',
+            message: _isVideoCall
+                ? 'Yalnızca bu görüntülü görüşmeyi gerçekleştirmek için mikrofon ve kameranıza erişim gerekiyor. Başka amaçla kullanılmaz.'
+                : 'Yalnızca bu sesli görüşmeyi gerçekleştirmek için mikrofonunuza erişim gerekiyor. Başka amaçla kullanılmaz.',
+            confirmLabel: 'Devam Et',
+          );
+          if (!allow) return false;
+        }
+      }
       final mic = await Permission.microphone.request();
       if (!mic.isGranted && !mic.isLimited) return false;
       if (_isVideoCall) {
@@ -364,6 +385,7 @@ class _CallScreenState extends State<CallScreen>
         isCaller: true,
         enableFrameCryptor:
             E2EEService.instance.isReady && WebRTCE2EEService.isSupported,
+        forceRelay: _forceRelay,
       );
       await _rtc.makeOffer();
       final queued = _pendingAnswer;
@@ -403,6 +425,7 @@ class _CallScreenState extends State<CallScreen>
         isCaller: false,
         enableFrameCryptor:
             E2EEService.instance.isReady && WebRTCE2EEService.isSupported,
+        forceRelay: _forceRelay,
       );
     } catch (e) {
       debugPrint('Peer oluşturulamadı: $e');
@@ -425,9 +448,13 @@ class _CallScreenState extends State<CallScreen>
   void _armConnectTimeout() {
     _connectTimeout?.cancel();
     _sfuFallbackTimer?.cancel();
-    // P2P bağlantı 9 sn içinde kurulamazsa (ör. 4.5G/CGNAT), LiveKit SFU rölesine geç.
+    // IP koruma (relay) politikası aktifse doğrudan LiveKit SFU rölesi üzerinden bağlan;
+    // aksi halde P2P 9 sn içinde kurulamazsa (4.5G/CGNAT) SFU rölesine geç.
     if (VoiceFxService.instance.isSfuEnabled && !_sfuFallbackActive) {
-      _sfuFallbackTimer = Timer(const Duration(seconds: 9), () {
+      final delay = _forceRelay
+          ? const Duration(milliseconds: 600)
+          : const Duration(seconds: 9);
+      _sfuFallbackTimer = Timer(delay, () {
         if (mounted &&
             (_state == CallState.connecting ||
                 _state == CallState.reconnecting)) {
@@ -443,20 +470,25 @@ class _CallScreenState extends State<CallScreen>
     });
   }
 
+  bool get _isRemoteMuted => _sfuFallbackActive
+      ? LiveKitBridgeService.instance.isRemoteMuted(widget.remoteUser.uid)
+      : _rtc.remoteState.muted;
+
   void _onSfuUpdated() {
     if (!mounted || !_sfuFallbackActive) return;
     final lk = LiveKitBridgeService.instance;
     final local = lk.localVideoStream;
     final remote = lk.remoteVideoStreamOf(widget.remoteUser.uid);
-    if (_localRenderer.srcObject != local ||
-        _remoteRenderer.srcObject != remote) {
-      setState(() {
+    setState(() {
+      if (_localRenderer.srcObject != local) {
         _localRenderer.srcObject = local;
-        _remoteRenderer.srcObject = remote;
-      });
-      if (_showRemoteVideo && _controlsVisible) {
-        _scheduleHideControls();
       }
+      if (_remoteRenderer.srcObject != remote) {
+        _remoteRenderer.srcObject = remote;
+      }
+    });
+    if (_showRemoteVideo && _controlsVisible) {
+      _scheduleHideControls();
     }
   }
 
@@ -774,11 +806,19 @@ class _CallScreenState extends State<CallScreen>
 
   Future<void> _toggleSpeaker() async {
     setState(() => _speakerOn = !_speakerOn);
-    await _rtc.setSpeakerphoneOn(_speakerOn);
+    if (_sfuFallbackActive) {
+      await LiveKitBridgeService.instance.setSpeakerphoneOn(_speakerOn);
+    } else {
+      await _rtc.setSpeakerphoneOn(_speakerOn);
+    }
   }
 
   Future<void> _switchCamera() async {
-    await _rtc.switchCamera();
+    if (_sfuFallbackActive) {
+      await LiveKitBridgeService.instance.switchCamera();
+    } else {
+      await _rtc.switchCamera();
+    }
     if (mounted) setState(() {});
   }
 
@@ -810,9 +850,20 @@ class _CallScreenState extends State<CallScreen>
         inputs: inputs,
         outputs: outputs,
         cameras: cams,
-        onInput: _rtc.selectAudioInput,
-        onOutput: _rtc.selectAudioOutput,
-        onCamera: (id) => _rtc.setCameraEnabled(true, deviceId: id),
+        onInput: (id) => _sfuFallbackActive
+            ? LiveKitBridgeService.instance.selectAudioInput(id)
+            : _rtc.selectAudioInput(id),
+        onOutput: (id) => _sfuFallbackActive
+            ? LiveKitBridgeService.instance.selectAudioOutput(id)
+            : _rtc.selectAudioOutput(id),
+        onCamera: (id) async {
+          if (_sfuFallbackActive) {
+            final ok = await LiveKitBridgeService.instance.setCameraEnabled(true);
+            if (mounted && ok) setState(() => _sfuCameraOn = true);
+            return ok;
+          }
+          return _rtc.setCameraEnabled(true, deviceId: id);
+        },
       ),
     );
   }
@@ -967,7 +1018,7 @@ class _CallScreenState extends State<CallScreen>
                 ? RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
                 : RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
           ),
-          if (_rtc.remoteState.muted)
+          if (_isRemoteMuted)
             Positioned(
               left: 16,
               bottom: 120,
@@ -1060,7 +1111,9 @@ class _CallScreenState extends State<CallScreen>
         ? LiveKitBridgeService.instance.isE2eeEnabled
         : WebRTCE2EEService.instance.isE2EEActive(_callId);
     final isConnected = _state == CallState.inCall;
-    final label = isFrameE2EE ? 'Uçtan Uca Şifreli' : 'Şifreli Arama';
+    final label = _forceRelay
+        ? (isFrameE2EE ? 'E2EE · IP Korumalı' : 'Şifreli · IP Korumalı')
+        : (isFrameE2EE ? 'Uçtan Uca Şifreli' : 'Şifreli Arama');
     final color =
         isConnected ? const Color(0xFF4ADE80) : Colors.white.withOpacity(0.88);
 
@@ -1227,7 +1280,7 @@ class _CallScreenState extends State<CallScreen>
                 ),
               ),
             ),
-            if (_rtc.remoteState.muted && _state == CallState.inCall) ...[
+            if (_isRemoteMuted && _state == CallState.inCall) ...[
               const SizedBox(height: 14),
               _pill(icon: Icons.mic_off_rounded, label: 'Mikrofonu kapalı'),
             ],

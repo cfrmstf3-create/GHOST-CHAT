@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'firestore_rest.dart';
+import 'mssql_api_service.dart';
 import 'story_policy.dart';
 
 class GhostStory {
@@ -107,6 +108,7 @@ class StoryService extends ChangeNotifier {
   }
 
   bool get _useRest {
+    if (MssqlApiService.isEnabled) return true;
     try {
       return Firebase.apps.isEmpty;
     } catch (_) {

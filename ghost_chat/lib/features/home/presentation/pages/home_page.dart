@@ -265,7 +265,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final isNarrow = constraints.maxWidth < 750;
 
             final List<Widget> pages = [
-              FeedView(onOpenChat: () => _navigateToIndex(1)),
+              FeedView(
+                onOpenChat: () => _navigateToIndex(1),
+                onOpenServer: () => _navigateToIndex(2),
+              ),
               isNarrow
                   ? const MobileChatView()
                   : DesktopChatView(narrowScreen: isNarrow),

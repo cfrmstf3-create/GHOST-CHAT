@@ -23,6 +23,7 @@ import '../../../../core/widgets/ghost_donation_dialog.dart';
 import '../../../admin/presentation/pages/admin_panel_view.dart';
 import '../../../market/presentation/pages/inventory_page.dart';
 import 'intro_view.dart';
+import 'kvkk_compliance_page.dart';
 
 /// Ayarlar kategorisi tanımı.
 class _SettingsSection {
@@ -984,13 +985,116 @@ class _SettingsViewState extends State<SettingsView> {
           ],
         ),
         _SettingsGroup(
-          title: 'İçerik Filtresi',
+          title: 'İçerik Filtresi ve Yapay Zeka Moderasyonu',
           children: [
+            _SwitchRow(
+              title: 'Yapay Zeka Destekli Aktif Moderasyon',
+              subtitle:
+                  'Spam, şiddet, kripto dolandırıcılığı ve sahte doğrulama botlarını ML + rapor analiziyle tespit et',
+              value: data.aiModerationEnabled,
+              onChanged: (val) => data.toggleAiModeration(val),
+            ),
             _SwitchRow(
               title: 'Bot ve Spam Filtresi',
               subtitle: 'Şüpheli içerikleri ve bot hesaplarını otomatik gizle',
               value: data.spamFilterEnabled,
               onChanged: (val) => data.toggleSpamFilter(val),
+            ),
+          ],
+        ),
+        _SettingsGroup(
+          title: 'Aramalar ve Davet Gizliliği',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Aramalarda IP Adresini Koruma (Eşler Arası / P2P)',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'P2P seçeneğini "Hiç kimse" veya "Kişilerim" yaparak aramaları sunucu rölesi (Relay/SFU) üzerinden yönlendirebilir ve IP adresinizi gizleyebilirsiniz.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in const [
+                        (CallP2PPolicy.nobody, 'Hiç kimse (IP Gizle)'),
+                        (CallP2PPolicy.contacts, 'Kişilerim'),
+                        (CallP2PPolicy.everyone, 'Herkes'),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: data.callP2PPolicy == opt.$1,
+                          onSelected: (_) => data.setCallP2PPolicy(opt.$1),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: AppColors.border),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Grup ve Kanal Davetleri',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Tanımadığınız kişilerin sizi spam veya dolandırıcılık gruplarına eklemesini önlemek için davetleri kısıtlayın.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in const [
+                        (GroupInvitePolicy.contacts, 'Kişilerim'),
+                        (GroupInvitePolicy.nobody, 'Hiç kimse'),
+                        (GroupInvitePolicy.everyone, 'Herkes'),
+                      ])
+                        ChoiceChip(
+                          label: Text(opt.$2),
+                          selected: data.groupInvitePolicy == opt.$1,
+                          onSelected: (_) => data.setGroupInvitePolicy(opt.$1),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: AppColors.border),
+            _SwitchRow(
+              title: 'Geçici Sunucu Kuyruğu & Yerel Depolama (WhatsApp Modu)',
+              subtitle:
+                  'Teslim edilen mesajlar cihazdaki yerel veritabanında tutulur, sunucudaki geçici teslimat kuyruğundan silinir.',
+              value: data.ephemeralDeliveryEnabled,
+              onChanged: (val) => data.toggleEphemeralDelivery(val),
             ),
           ],
         ),
@@ -1009,8 +1113,9 @@ class _SettingsViewState extends State<SettingsView> {
             ),
             GhostListTile(
               icon: Icons.devices_rounded,
-              title: 'Aktif oturumlar',
-              subtitle: 'Giriş yapılmış cihazları yönet',
+              title: 'Cihazlar (Etkin Oturumlar)',
+              subtitle:
+                  'Hesabının açık olduğu cihazları gör ve tanımadıklarını anında sonlandır',
               trailing:
                   Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
               onTap: () => Navigator.of(context).push(
@@ -1025,6 +1130,17 @@ class _SettingsViewState extends State<SettingsView> {
                   Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const BiometricSetupPage()),
+              ),
+            ),
+            GhostListTile(
+              icon: Icons.policy_outlined,
+              title: 'KVKK Aydınlatma, Açık Rıza ve Veri Hakları',
+              subtitle:
+                  'Aydınlatma metni, rızayı geri çekme, veri indirme, Madde 11 başvuru ve hesap silme',
+              trailing:
+                  Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const KvkkCompliancePage()),
               ),
             ),
             GhostListTile(

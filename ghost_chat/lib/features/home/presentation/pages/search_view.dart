@@ -1,13 +1,21 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../../../core/chat/message_search_filter.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/mssql_api_service.dart';
 import '../../../../core/widgets/ghost_user_quick_sheet.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import 'profile_view.dart' show ProfileAvatar;
 
 class SearchView extends StatefulWidget {
   final VoidCallback onOpenChat;
-  const SearchView({super.key, required this.onOpenChat});
+  final VoidCallback? onOpenServer;
+  const SearchView({
+    super.key,
+    required this.onOpenChat,
+    this.onOpenServer,
+  });
 
   @override
   State<SearchView> createState() => _SearchViewState();
@@ -18,9 +26,14 @@ class _SearchViewState extends State<SearchView> {
 
   final _searchController = TextEditingController();
   List<GhostUserModel> _matchedUsers = [];
+  List<GhostPostModel> _remotePosts = [];
+  List<GhostServer> _remoteServers = [];
+  List<_ChatHit> _remoteChats = [];
   bool _searchingUsers = false;
   int _scope = 0;
   final List<String> _recent = [];
+  Timer? _debounce;
+  int _searchSeq = 0;
 
   static const List<String> _scopes = [
     'Hepsi',
@@ -41,38 +54,130 @@ class _SearchViewState extends State<SearchView> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _onSearchChanged(String val) async {
-    setState(() {});
+  void _recordRecent(String term) {
+    final trimmed = term.trim();
+    if (trimmed.length < 2) return;
+    final norm = MessageSearchFilter.normalize(trimmed);
+    _recent.removeWhere((e) => MessageSearchFilter.normalize(e) == norm);
+    _recent.insert(0, trimmed);
+    if (_recent.length > 6) _recent.removeLast();
+  }
+
+  void _onSearchChanged(String val, {bool immediate = false}) {
+    _debounce?.cancel();
     final trimmed = val.trim();
+    final seq = ++_searchSeq;
+
     if (trimmed.isEmpty) {
-      setState(() => _matchedUsers = []);
+      setState(() {
+        _matchedUsers = [];
+        _remotePosts = [];
+        _remoteServers = [];
+        _remoteChats = [];
+        _searchingUsers = false;
+      });
       return;
     }
-    if (!_recent.contains(trimmed) && trimmed.length >= 2) {
-      _recent.insert(0, trimmed);
-      if (_recent.length > 6) _recent.removeLast();
-    }
+
     setState(() => _searchingUsers = true);
-    try {
-      final users = await AppDataService.instance.searchUsers(trimmed);
-      if (mounted) {
+
+    Future<void> runSearch() async {
+      try {
+        final usersFuture = AppDataService.instance.searchUsers(trimmed);
+        final sqlFuture = MssqlApiService.isEnabled
+            ? MssqlApiService.searchAll(trimmed)
+            : Future.value(const MssqlSearchResult());
+        final users = await usersFuture;
+        final sqlRes = await sqlFuture;
+        if (!mounted || seq != _searchSeq) return;
+
+        final parsedPosts = sqlRes.posts
+            .map((m) => GhostPostModel(
+                  id: '${m['id'] ?? ''}',
+                  authorUid: '${m['authorUid'] ?? ''}',
+                  authorUsername: '${m['authorUsername'] ?? ''}',
+                  authorName: '${m['authorName'] ?? m['authorUsername'] ?? ''}',
+                  authorAvatar: m['authorAvatar'] as String?,
+                  content: '${m['content'] ?? ''}',
+                  tag: m['tag'] as String?,
+                  imageUrl: m['imageUrl'] as String?,
+                  videoUrl: m['videoUrl'] as String?,
+                  createdAt: DateTime.tryParse('${m['createdAt'] ?? ''}') ??
+                      DateTime.now(),
+                  likesCount: (m['likesCount'] as num?)?.toInt() ?? 0,
+                  commentsCount: (m['commentsCount'] as num?)?.toInt() ?? 0,
+                ))
+            .where((p) => p.id.isNotEmpty)
+            .toList();
+
+        final parsedServers = sqlRes.servers
+            .map((m) => GhostServer(
+                  id: '${m['id'] ?? ''}',
+                  name: '${m['name'] ?? ''}',
+                  iconEmoji: '${m['iconEmoji'] ?? '#'}',
+                  ownerId: '${m['ownerId'] ?? ''}',
+                  description: '${m['description'] ?? ''}',
+                  createdAt: DateTime.tryParse('${m['createdAt'] ?? ''}') ??
+                      DateTime.now(),
+                  code: '${m['code'] ?? ''}',
+                  category: '${m['category'] ?? 'Topluluk'}',
+                  memberCount: (m['memberCount'] as num?)?.toInt() ?? 1,
+                  tags: m['tags'] is List
+                      ? (m['tags'] as List).map((e) => '$e').toList()
+                      : const [],
+                ))
+            .where((s) => s.id.isNotEmpty)
+            .toList();
+
+        final parsedChats = sqlRes.messages
+            .map((m) => _ChatHit(
+                  peerUid: '${m['peerUid'] ?? ''}',
+                  text: '${m['text'] ?? ''}'.trim(),
+                ))
+            .where((c) => c.peerUid.isNotEmpty && c.text.length >= 2)
+            .toList();
+
         setState(() {
           _matchedUsers = users;
+          _remotePosts = parsedPosts;
+          _remoteServers = parsedServers;
+          _remoteChats = parsedChats;
           _searchingUsers = false;
         });
+      } catch (_) {
+        if (!mounted || seq != _searchSeq) return;
+        setState(() => _searchingUsers = false);
       }
-    } catch (_) {
-      if (mounted) setState(() => _searchingUsers = false);
+    }
+
+    if (immediate) {
+      _recordRecent(trimmed);
+      unawaited(runSearch());
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 280), () {
+        if (!mounted || seq != _searchSeq) return;
+        _recordRecent(trimmed);
+        unawaited(runSearch());
+      });
     }
   }
 
   void _clearSearch() {
+    _debounce?.cancel();
+    _searchSeq++;
     _searchController.clear();
-    _onSearchChanged('');
+    setState(() {
+      _matchedUsers = [];
+      _remotePosts = [];
+      _remoteServers = [];
+      _remoteChats = [];
+      _searchingUsers = false;
+    });
   }
 
   @override
@@ -81,38 +186,70 @@ class _SearchViewState extends State<SearchView> {
       animation: AppDataService.instance,
       builder: (context, _) {
         final data = AppDataService.instance;
-        final query = _searchController.text.trim().toLowerCase();
+        final query = MessageSearchFilter.normalize(_searchController.text.trim());
 
-        final filteredPosts = data.posts.where((p) {
-          if (query.isEmpty) return false;
-          return p.content.toLowerCase().contains(query) ||
-              (p.tag?.toLowerCase().contains(query) ?? false) ||
-              p.authorUsername.toLowerCase().contains(query);
-        }).take(30).toList();
+        final seenPostIds = <String>{};
+        final filteredPosts = <GhostPostModel>[];
+        if (query.isNotEmpty) {
+          for (final p in data.posts) {
+            if (MessageSearchFilter.normalize(p.content).contains(query) ||
+                (p.tag != null &&
+                    MessageSearchFilter.normalize(p.tag!).contains(query)) ||
+                MessageSearchFilter.normalize(p.authorUsername)
+                    .contains(query) ||
+                MessageSearchFilter.normalize(p.authorName).contains(query)) {
+              if (seenPostIds.add(p.id)) filteredPosts.add(p);
+              if (filteredPosts.length >= 30) break;
+            }
+          }
+          for (final p in _remotePosts) {
+            if (filteredPosts.length >= 30) break;
+            if (seenPostIds.add(p.id)) filteredPosts.add(p);
+          }
+        }
 
-        final matchedServers = query.isEmpty
-            ? const <GhostServer>[]
-            : data.getServers().where((s) {
-                return s.name.toLowerCase().contains(query) ||
-                    s.description.toLowerCase().contains(query) ||
-                    s.code.toLowerCase().contains(query) ||
-                    s.tags.any((t) => t.toLowerCase().contains(query));
-              }).take(12).toList();
+        final seenServerIds = <String>{};
+        final matchedServers = <GhostServer>[];
+        if (query.isNotEmpty) {
+          for (final s in data.getServers()) {
+            if (MessageSearchFilter.normalize(s.name).contains(query) ||
+                MessageSearchFilter.normalize(s.description).contains(query) ||
+                MessageSearchFilter.normalize(s.code).contains(query) ||
+                s.tags.any(
+                    (t) => MessageSearchFilter.normalize(t).contains(query))) {
+              if (seenServerIds.add(s.id)) matchedServers.add(s);
+              if (matchedServers.length >= 12) break;
+            }
+          }
+          for (final s in _remoteServers) {
+            if (matchedServers.length >= 12) break;
+            if (seenServerIds.add(s.id)) matchedServers.add(s);
+          }
+        }
 
+        final seenChatKeys = <String>{};
         final matchedChats = <_ChatHit>[];
         if (query.length >= 2) {
           data.chatMessages.forEach((peer, messages) {
             for (final m in messages) {
+              if (matchedChats.length >= 20) return;
               final text = m.text.trim();
               if (text.length < 2 ||
                   (text.length > 240 && !text.contains(' '))) {
                 continue;
               }
-              if (!text.toLowerCase().contains(query)) continue;
-              matchedChats.add(_ChatHit(peerUid: peer, text: text));
-              if (matchedChats.length >= 20) return;
+              if (!MessageSearchFilter.normalize(text).contains(query)) continue;
+              if (seenChatKeys.add('$peer|$text')) {
+                matchedChats.add(_ChatHit(peerUid: peer, text: text));
+              }
             }
           });
+          for (final c in _remoteChats) {
+            if (matchedChats.length >= 20) break;
+            if (seenChatKeys.add('${c.peerUid}|${c.text}')) {
+              matchedChats.add(c);
+            }
+          }
         }
 
         bool show(int scope) => _scope == 0 || _scope == scope;
@@ -148,7 +285,9 @@ class _SearchViewState extends State<SearchView> {
                             child: GhostSearchField(
                               controller: _searchController,
                               hint: 'Gönderi, #etiket veya kişi ara...',
-                              onChanged: _onSearchChanged,
+                              onChanged: (v) => _onSearchChanged(v),
+                              onSubmitted: (v) =>
+                                  _onSearchChanged(v, immediate: true),
                               autofocus: true,
                             ),
                           ),
@@ -203,7 +342,7 @@ class _SearchViewState extends State<SearchView> {
                                         active: active,
                                         onTap: () {
                                           _searchController.text = tag;
-                                          _onSearchChanged(tag);
+                                          _onSearchChanged(tag, immediate: true);
                                         },
                                       );
                                     }).toList(),
@@ -232,7 +371,8 @@ class _SearchViewState extends State<SearchView> {
                                             active: false,
                                             onTap: () {
                                               _searchController.text = item;
-                                              _onSearchChanged(item);
+                                              _onSearchChanged(item,
+                                                  immediate: true);
                                             },
                                           ),
                                       ],
@@ -339,6 +479,19 @@ class _SearchViewState extends State<SearchView> {
                                                 subtitle: Text(
                                                   '${s.category} · ${s.memberCount} üye',
                                                 ),
+                                                trailing: Icon(
+                                                  Icons.chevron_right_rounded,
+                                                  color: AppColors.textMuted,
+                                                ),
+                                                onTap: () {
+                                                  data.joinServer(s.id);
+                                                  data.requestOpenServer(s.id);
+                                                  if (widget.onOpenServer != null) {
+                                                    widget.onOpenServer!();
+                                                  } else {
+                                                    Navigator.of(context).pop();
+                                                  }
+                                                },
                                               ),
                                           ],
                                         ),
@@ -383,7 +536,15 @@ class _SearchViewState extends State<SearchView> {
                                                   maxLines: 2,
                                                   overflow: TextOverflow.ellipsis,
                                                 ),
-                                                onTap: widget.onOpenChat,
+                                                onTap: () {
+                                                  final peerUser =
+                                                      data.findUserByUid(hit.peerUid);
+                                                  if (peerUser != null) {
+                                                    data.addContact(peerUser);
+                                                  }
+                                                  data.requestOpenChatWith(hit.peerUid);
+                                                  widget.onOpenChat();
+                                                },
                                               ),
                                           ],
                                         ),
@@ -526,6 +687,7 @@ class _SearchViewState extends State<SearchView> {
             size: 36,
             onPressed: () {
               data.addContact(u);
+              data.requestOpenChatWith(u.uid);
               widget.onOpenChat();
             },
           ),

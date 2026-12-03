@@ -20,6 +20,12 @@ const {
   webhookLimiter,
   speedLimiter,
 } = require('./middleware/rateLimiters');
+const { isMssqlConfigured, ensureSchema } = require('./db/mssqlClient');
+const mssqlRepo = require('./db/mssqlRepository');
+const { router: mssqlApiRouter } = require('./routes/mssqlApi');
+const { router: moderationApiRouter } = require('./routes/moderationApi');
+const { router: realtimeApiRouter } = require('./routes/realtimeApi');
+const { router: kvkkApiRouter } = require('./routes/kvkkApi');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -45,7 +51,7 @@ app.use((req, res, next) => {
 
 // Request size limitleri + HMAC webhook doğrulaması için rawBody yakalama
 app.use(express.json({
-  limit: '10kb',
+  limit: '128kb',
   strict: true,
   verify: (req, res, buf) => {
     req.rawBody = buf.toString('utf8');
@@ -164,21 +170,35 @@ function isTurnConfigured() {
 }
 
 function buildHealthPayload() {
+  const mssqlReady = isMssqlConfigured();
   return {
     status: 'ok',
     message: 'Ghost Chat Backend',
+    database: mssqlReady ? 'mssql+firebase-hybrid' : 'firestore',
+    architecture: {
+      primaryDb: mssqlReady ? 'mssql' : 'firestore',
+      authAndLogin: 'firebase-auth',
+      messagesAndNotifications: 'firebase-firestore-fcm',
+    },
     timestamp: new Date().toISOString(),
     security: {
       rateLimiting: 'enabled',
       authentication: hasFirebaseApp() ? 'enabled' : 'disabled',
     },
     services: {
+      mssql: mssqlReady,
       livekit: Boolean(process.env.LIVEKIT_API_SECRET),
       turn: isTurnConfigured(),
       fcmPush: hasFirebaseApp(),
     },
   };
 }
+
+// MSSQL REST API (/api/db/*), AI Moderasyon (/api/moderation/*), RAM Yönlendirme (/api/realtime/*) ve KVKK (/api/kvkk/*)
+app.use('/api/db', mssqlApiRouter);
+app.use('/api/moderation', moderationApiRouter);
+app.use('/api/realtime', realtimeApiRouter);
+app.use('/api/kvkk', kvkkApiRouter);
 
 // Health check
 app.get('/', generalLimiter, (req, res) => {
@@ -273,7 +293,21 @@ app.post('/create-payment', authMiddleware, paymentLimiter, [
       }
 
       if (result.status === 'success') {
-        if (hasFirebaseApp()) {
+        if (isMssqlConfigured()) {
+          try {
+            await mssqlRepo.createPendingPayment({
+              type: 'supporter',
+              userId,
+              planId,
+              planName: plan.name,
+              price: plan.price,
+              conversationId,
+              token: result.token,
+            });
+          } catch (dbErr) {
+            console.error('⚠️ MSSQL ödeme kayıt hatası:', dbErr.message);
+          }
+        } else if (hasFirebaseApp()) {
           try {
             await getFirestore().collection('payments').doc(result.token).set({
               type: 'supporter',
@@ -339,10 +373,20 @@ app.post('/api/payment/market-purchase', authMiddleware, paymentLimiter, [
       });
     }
 
-    // Firestore marketplace kataloğunda varsa fiyatı sunucudan doğrula
+    // MSSQL (veya yedek olarak Firestore) marketplace kataloğunda varsa fiyatı sunucudan doğrula
     let authoritativePrice = Number(req.body.price).toFixed(2);
     let itemType = 'background';
-    if (hasFirebaseApp()) {
+    if (isMssqlConfigured()) {
+      const sqlItem = await mssqlRepo.getMarketplaceItem(itemId);
+      if (sqlItem) {
+        if (typeof sqlItem.price === 'number' && sqlItem.price > 0) {
+          authoritativePrice = sqlItem.price.toFixed(2);
+        }
+        if (sqlItem.type) {
+          itemType = sqlItem.type;
+        }
+      }
+    } else if (hasFirebaseApp()) {
       const itemDoc = await getFirestore().collection('marketplace').doc(itemId).get();
       if (itemDoc.exists) {
         const docData = itemDoc.data();
@@ -412,7 +456,22 @@ app.post('/api/payment/market-purchase', authMiddleware, paymentLimiter, [
       }
 
       if (result.status === 'success') {
-        if (hasFirebaseApp()) {
+        if (isMssqlConfigured()) {
+          try {
+            await mssqlRepo.createPendingPayment({
+              type: 'market_item',
+              userId,
+              itemId,
+              itemName,
+              itemType,
+              price: authoritativePrice,
+              conversationId,
+              token: result.token,
+            });
+          } catch (dbErr) {
+            console.error('⚠️ Market payment MSSQL hatası:', dbErr.message);
+          }
+        } else if (hasFirebaseApp()) {
           try {
             await getFirestore().collection('payments').doc(result.token).set({
               type: 'market_item',
@@ -472,7 +531,13 @@ app.post('/payment-callback', webhookLimiter, async (req, res) => {
       }
 
       if (result.status === 'success' && result.paymentStatus === 'SUCCESS') {
-        if (hasFirebaseApp()) {
+        if (isMssqlConfigured()) {
+          try {
+            await mssqlRepo.completePaymentAndGrant(token, result.paymentId);
+          } catch (dbErr) {
+            console.error('⚠️ MSSQL ödeme tamamlama hatası:', dbErr.message);
+          }
+        } else if (hasFirebaseApp()) {
           try {
             const db = getFirestore();
             const paymentRef = db.collection('payments').doc(token);
@@ -519,7 +584,13 @@ app.post('/payment-callback', webhookLimiter, async (req, res) => {
         return res.status(200).send('SUCCESS');
       }
 
-      if (hasFirebaseApp()) {
+      if (isMssqlConfigured()) {
+        try {
+          await mssqlRepo.failPayment(token, result.errorMessage);
+        } catch (dbErr) {
+          console.error('⚠️ MSSQL ödeme hata güncellemesi başarısız:', dbErr.message);
+        }
+      } else if (hasFirebaseApp()) {
         try {
           await getFirestore().collection('payments').doc(token).update({
             status: 'failed',
@@ -554,8 +625,16 @@ app.post('/check-supporter', authMiddleware, generalLimiter, async (req, res) =>
       });
     }
 
+    if (isMssqlConfigured()) {
+      const status = await mssqlRepo.getSupporterStatus(userId);
+      return res.json({
+        success: true,
+        ...status,
+      });
+    }
+
     if (!hasFirebaseApp()) {
-      return res.status(500).json({ success: false, error: 'Firebase bağlantısı yok' });
+      return res.status(500).json({ success: false, error: 'Veritabanı bağlantısı yok' });
     }
 
     const userDoc = await getFirestore().collection('users').doc(userId).get();
@@ -667,8 +746,16 @@ app.post('/api/upload', authMiddleware, uploadMiddleware, scanMiddleware, async 
       return res.status(400).json({ success: false, error: 'Dosya yüklenmedi' });
     }
 
+    if (isMssqlConfigured()) {
+      const status = await mssqlRepo.getSupporterStatus(userId);
+      return res.json({
+        success: true,
+        ...status,
+      });
+    }
+
     if (!hasFirebaseApp()) {
-      return res.status(500).json({ success: false, error: 'Firebase bağlantısı yok' });
+      return res.status(500).json({ success: false, error: 'Veritabanı bağlantısı yok' });
     }
 
     const bucket = getStorage().bucket();
@@ -895,6 +982,7 @@ app.post(
     }
 
     try {
+      // Bildirim ve push jetonları hibrit mimari gereği Firebase'de tutulur.
       const db = getFirestore();
       const pushRef = db.doc(`users/${targetUid}/private/push`);
       const snap = await pushRef.get();
@@ -972,8 +1060,14 @@ app.post(
 let server = null;
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
+  if (isMssqlConfigured() && String(process.env.MSSQL_AUTO_INIT || 'false').toLowerCase() === 'true') {
+    ensureSchema()
+      .then(() => console.log('🗄️ MSSQL şeması doğrulandı / oluşturuldu.'))
+      .catch((err) => console.error('⚠️ MSSQL otomatik şema başlatma hatası:', err.message));
+  }
   server = app.listen(PORT, () => {
     console.log(`🚀 Ghost Chat Backend çalışıyor: ${PORT}`);
+    console.log(`🗄️ Aktif veritabanı: ${isMssqlConfigured() ? 'MSSQL (Microsoft SQL Server)' : 'Firestore (fallback)'}`);
     console.log(`📦 İyzico URI: ${iyzicoUri}`);
   });
   server.maxHeadersCount = 100;

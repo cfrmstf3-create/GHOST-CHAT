@@ -96,6 +96,14 @@ class _ServersViewState extends State<ServersView>
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
     HardwareKeyboard.instance.addHandler(_voiceShortcut);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pendingServer = AppDataService.instance.takePendingServerId();
+      if (pendingServer != null && pendingServer.isNotEmpty) {
+        AppDataService.instance.joinServer(pendingServer);
+        _selectServer(pendingServer);
+      }
+    });
   }
 
   @override

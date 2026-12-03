@@ -258,6 +258,7 @@ class WebRTCService {
   bool _offerHandled = false;
   bool _answerHandled = false;
   bool _closed = false;
+  bool _forceRelay = false;
   final List<Map<String, dynamic>> _pendingRemoteIce = [];
 
   bool _micEnabled = true;
@@ -292,6 +293,7 @@ class WebRTCService {
   bool get isScreenSharing => _screenSharing;
   bool get hasMicrophone => _micStream?.getAudioTracks().isNotEmpty ?? false;
   bool get isFrontCamera => _facingMode == 'user';
+  bool get isRelayOnly => _forceRelay;
 
   @visibleForTesting
   bool get hasVideoSenderForTest => _videoSender != null;
@@ -345,20 +347,35 @@ class WebRTCService {
     required Map<String, dynamic> primary,
     required Map<String, dynamic> fallback,
   }) async {
+    final needsAudio = fallback['audio'] != false;
+    final needsVideo = fallback['video'] != false;
     try {
-      return await navigator.mediaDevices.getUserMedia(primary);
+      final stream = await navigator.mediaDevices.getUserMedia(primary);
+      if (needsAudio && stream.getAudioTracks().isEmpty) {
+        await _disposeStream(stream);
+        throw StateError('Mikrofon açıldı ama ses track bulunamadı');
+      }
+      if (needsVideo && stream.getVideoTracks().isEmpty) {
+        await _disposeStream(stream);
+        throw StateError('Kamera açıldı ama görüntü track bulunamadı');
+      }
+      return stream;
     } catch (e) {
       debugPrint(
           'WebRTC: getUserMedia birincil kısıtlar başarısız ($e), yedek deneniyor');
       final stream = await navigator.mediaDevices.getUserMedia(fallback);
-      final audioTracks = stream.getAudioTracks();
-      if (audioTracks.isEmpty) {
+      if (needsAudio && stream.getAudioTracks().isEmpty) {
         debugPrint('WebRTC: UYARI - Mikrofon açıldı ama ses track bulunamadı');
-        await stream.dispose();
+        await _disposeStream(stream);
         throw StateError('Mikrofon açıldı ama ses track bulunamadı');
       }
+      if (needsVideo && stream.getVideoTracks().isEmpty) {
+        debugPrint('WebRTC: UYARI - Kamera açıldı ama görüntü track bulunamadı');
+        await _disposeStream(stream);
+        throw StateError('Kamera açıldı ama görüntü track bulunamadı');
+      }
       debugPrint(
-          'WebRTC: mic stream opened, audio tracks: ${audioTracks.length}');
+          'WebRTC: yedek akış açıldı (audio=${stream.getAudioTracks().length}, video=${stream.getVideoTracks().length})');
       return stream;
     }
   }
@@ -392,11 +409,13 @@ class WebRTCService {
     required String peerUid,
     required bool isCaller,
     bool enableFrameCryptor = false,
+    bool forceRelay = false,
   }) async {
     if (_closed) throw StateError('Arama kapatıldı');
     _callId = callId;
     _peerUid = peerUid;
     _isCaller = isCaller;
+    _forceRelay = forceRelay;
 
     // WebRTC P2P medya akışı her platformda zorunlu DTLS-SRTP ile şifrelenir.
     // Ek FrameCryptor katmanı platform desteği ve ortak pazarlıkla tüm
@@ -416,6 +435,8 @@ class WebRTCService {
       'bundlePolicy': 'max-bundle',
       'rtcpMuxPolicy': 'require',
       'iceCandidatePoolSize': 2,
+      // IP koruma modu aktifse P2P yerel/genel IP adayları asla gönderilmez.
+      if (forceRelay) 'iceTransportPolicy': 'relay',
     };
 
     // Web için encodedInsertableStreams desteği ekle (E2EE için gerekli)
@@ -677,10 +698,13 @@ class WebRTCService {
     }
 
     // E2EE sender cryptor'ları aranan taraf (callee) için de simetrik kur.
+    // Not: Sesli aramada (camTrack == null) boş video göndericisine FrameCryptor
+    // bağlamak Android native katmanında SIGSEGV çökmesine yol açabilir.
     final callId = _callId;
     if (callId != null && WebRTCE2EEService.instance.isE2EEActive(callId)) {
       final audio = _audioSender;
-      if (audio != null) {
+      final audioTrack = _micStream?.getAudioTracks().firstOrNull;
+      if (audio != null && audioTrack != null) {
         await WebRTCE2EEService.instance.setupSenderCryptor(
           audio,
           callId,
@@ -688,7 +712,8 @@ class WebRTCService {
         );
       }
       final video = _videoSender;
-      if (video != null) {
+      final camTrack = _cameraStream?.getVideoTracks().firstOrNull;
+      if (video != null && camTrack != null) {
         await WebRTCE2EEService.instance.setupSenderCryptor(
           video,
           callId,

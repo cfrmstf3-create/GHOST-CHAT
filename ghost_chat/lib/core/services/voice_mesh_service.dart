@@ -14,6 +14,7 @@ import 'voice_fx_service.dart';
 import 'voice_room_policy.dart';
 import 'firestore_rest.dart';
 import 'firestore_service.dart';
+import 'mssql_api_service.dart';
 import 'webrtc_service.dart';
 
 /// Sunucu ses odasındaki uzak katılımcının durumu ve medya işleyicisi.
@@ -346,7 +347,9 @@ class VoiceMeshService extends ChangeNotifier {
   bool get videoAllowed => _videoAllowed;
   List<VoicePeerState> get peers => _peers.values.toList();
 
-  bool get _useRest => !FirestoreService.isAvailable;
+  bool get _useRest =>
+      MssqlApiService.handlesCollection('voice_rooms') ||
+      !FirestoreService.isAvailable;
 
   /// Belirtilen ses odasına katılır ve odadaki diğer katılımcılarla WebRTC bağlantısı kurar.
   Future<void> joinRoom({

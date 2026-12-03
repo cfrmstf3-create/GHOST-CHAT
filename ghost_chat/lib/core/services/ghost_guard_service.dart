@@ -66,7 +66,7 @@ class GhostGuardService extends ChangeNotifier {
   static const int _floodWindowMs = 2000;
   static const int _maxMessagesPerWindow = 6;
 
-  // Bilinen Tehlikeli & Oltalama (Phishing) Kalıpları
+  // Bilinen Tehlikeli, Kripto Dolandırıcılık & Sahte Doğrulama Botu Kalıpları
   static final List<String> _maliciousPatterns = [
     'grabify.link',
     'iplogger.org',
@@ -83,6 +83,12 @@ class GhostGuardService extends ChangeNotifier {
     'g00gle',
     'airdrop-claim',
     'wallet-connect-auth',
+    'crypto-verify',
+    'claim-usdt',
+    'ghost-verify',
+    'telegram-verify',
+    'seed-recovery',
+    'binance-gift',
   ];
 
   static final List<String> _suspiciousTlds = [

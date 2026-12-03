@@ -13,6 +13,7 @@ import '../../firebase_options.dart';
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
 import 'firestore_rest.dart';
+import 'mssql_api_service.dart';
 import 'push_notification_service.dart';
 
 class FirestoreService {
@@ -20,8 +21,15 @@ class FirestoreService {
   /// AppDataService tarafından ayarlanır.
   static String? restUid;
 
-  /// Yerel SDK yoksa REST kullan.
-  static bool get _rest => !isAvailable;
+  /// Microsoft SQL Server (MSSQL) birincil veritabanı mı?
+  static bool get useMssql => MssqlApiService.isEnabled;
+
+  /// MSSQL aktifse veya yerel Firebase SDK yoksa REST/MSSQL katmanını kullan.
+  static bool get _rest => useMssql || !isAvailable;
+
+  /// Mesajlar ve bildirimler Firebase'de kalır: yerel Firebase SDK yoksa
+  /// Firebase REST'e düşer.
+  static bool get _firebaseRest => !isAvailable;
 
   static String? get _myUid {
     try {
@@ -39,7 +47,19 @@ class FirestoreService {
     }
   }
 
+  /// MSSQL aktifken null döner (böylece profil, gönderi, sunucu, arama vb.
+  /// otomatik MSSQL'e yönlenir).
   static FirebaseFirestore? get _db {
+    if (useMssql || !isAvailable) return null;
+    try {
+      return FirebaseFirestore.instance;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Firebase'de kalan mesajlar ve bildirimler için doğrudan Firestore örneği.
+  static FirebaseFirestore? get _firebaseDb {
     if (!isAvailable) return null;
     try {
       return FirebaseFirestore.instance;
@@ -589,12 +609,12 @@ class FirestoreService {
     required List<String> members,
   }) async {
     final data = {'id': id, 'name': name, 'members': members};
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc('group_threads', id, data, merge: true);
       return;
     }
     try {
-      await _db
+      await _firebaseDb
           ?.collection('group_threads')
           .doc(id)
           .set(data, SetOptions(merge: true));
@@ -614,12 +634,12 @@ class FirestoreService {
       'text': text,
       'at': DateTime.now().toIso8601String(),
     };
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc('group_threads/$groupId/lines', id, data);
       return;
     }
     try {
-      await _db
+      await _firebaseDb
           ?.collection('group_threads')
           .doc(groupId)
           .collection('lines')
@@ -629,13 +649,13 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> fetchMyGroups(String uid) async {
-    if (_rest) {
+    if (_firebaseRest) {
       return FirestoreRest.query('group_threads', where: [
         ['members', 'array-contains', uid],
       ]);
     }
     try {
-      final snap = await _db
+      final snap = await _firebaseDb
           ?.collection('group_threads')
           .where('members', arrayContains: uid)
           .get();
@@ -650,12 +670,12 @@ class FirestoreService {
 
   static Future<List<Map<String, dynamic>>> fetchGroupLines(
       String groupId) async {
-    if (_rest) {
+    if (_firebaseRest) {
       return FirestoreRest.queryUnder('group_threads/$groupId', 'lines',
           limit: 80);
     }
     try {
-      final snap = await _db
+      final snap = await _firebaseDb
           ?.collection('group_threads')
           .doc(groupId)
           .collection('lines')
@@ -703,12 +723,12 @@ class FirestoreService {
 
   static Future<void> updateChannelMessage(
       String messageId, Map<String, dynamic> fields) async {
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(_channelMessagesCollection, messageId, fields,
           merge: true);
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       await db
@@ -726,11 +746,11 @@ class FirestoreService {
   }) async {
     final docId = '${channelId}_$uid';
     if (!active) {
-      if (_rest) {
+      if (_firebaseRest) {
         await FirestoreRest.deleteDoc('channel_typing', docId);
       } else {
         try {
-          await _db?.collection('channel_typing').doc(docId).delete();
+          await _firebaseDb?.collection('channel_typing').doc(docId).delete();
         } catch (_) {}
       }
       return;
@@ -741,12 +761,12 @@ class FirestoreService {
       'name': name,
       'at': DateTime.now().toIso8601String(),
     };
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc('channel_typing', docId, data, merge: true);
       return;
     }
     try {
-      await _db?.collection('channel_typing').doc(docId).set(data);
+      await _firebaseDb?.collection('channel_typing').doc(docId).set(data);
     } catch (_) {}
   }
 
@@ -791,6 +811,12 @@ class FirestoreService {
   }
 
   static Future<List<Map<String, dynamic>>> searchUsers(String query) async {
+    if (useMssql) {
+      final q = query.trim();
+      if (q.isEmpty) return [];
+      final res = await MssqlApiService.searchAll(q, scope: 'users', limit: 25);
+      return res.users;
+    }
     if (_rest) {
       final q = query.trim().toLowerCase();
       if (q.isEmpty) return [];
@@ -1696,12 +1722,12 @@ class FirestoreService {
     if (testOverride != null) {
       return testOverride(msgData);
     }
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(_messagesCollection, defaultId,
           {...msgData, 'createdAt': DateTime.now()});
       return defaultId;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return defaultId;
 
     try {
@@ -1726,12 +1752,12 @@ class FirestoreService {
       'audioDataUri': '',
       'isRead': true,
     };
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(_messagesCollection, messageId, fields,
           merge: true);
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       await db
@@ -1753,7 +1779,7 @@ class FirestoreService {
       await testOverride(messageId, newMessageText);
       return;
     }
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(
         _messagesCollection,
         messageId,
@@ -1768,7 +1794,7 @@ class FirestoreService {
       return;
     }
     try {
-      await _db?.collection(_messagesCollection).doc(messageId).update({
+      await _firebaseDb?.collection(_messagesCollection).doc(messageId).update({
         'messageText': newMessageText,
         'isEdited': true,
         'editedAt': FieldValue.serverTimestamp(),
@@ -1780,12 +1806,12 @@ class FirestoreService {
   /// Mesajı siler.
   static Future<void> deleteMessage(String messageId) async {
     if (messageId.isEmpty) return;
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.deleteDoc(_messagesCollection, messageId);
       return;
     }
     try {
-      await _db?.collection(_messagesCollection).doc(messageId).delete();
+      await _firebaseDb?.collection(_messagesCollection).doc(messageId).delete();
     } catch (_) {}
   }
 
@@ -1793,7 +1819,7 @@ class FirestoreService {
   static Future<void> toggleMessageReaction(
       String messageId, String uid, String emoji) async {
     if (messageId.isEmpty || uid.isEmpty) return;
-    if (_rest) {
+    if (_firebaseRest) {
       final doc = await FirestoreRest.getDoc(_messagesCollection, messageId);
       final current = Map<String, dynamic>.from(
           (doc?['reactions'] as Map?) ?? <String, dynamic>{});
@@ -1810,7 +1836,7 @@ class FirestoreService {
       );
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       final ref = db.collection(_messagesCollection).doc(messageId);
@@ -1832,7 +1858,7 @@ class FirestoreService {
     if (myUid == null || myUid.isEmpty || otherUid.isEmpty) return;
     final chatId = getChatId(myUid, otherUid);
 
-    if (_rest) {
+    if (_firebaseRest) {
       try {
         final docs = await FirestoreRest.query(
           _messagesCollection,
@@ -1854,7 +1880,7 @@ class FirestoreService {
       return;
     }
 
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       final snap = await db
@@ -1883,12 +1909,12 @@ class FirestoreService {
       'typing_$myUid': ts,
     };
 
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc('chats', chatId, payload, merge: true);
       return;
     }
     try {
-      await _db
+      await _firebaseDb
           ?.collection('chats')
           .doc(chatId)
           .set(payload, SetOptions(merge: true));
@@ -1912,8 +1938,8 @@ class FirestoreService {
       return DateTime.now().difference(dt).inSeconds.abs() < 6;
     }
 
-    final db = _db;
-    if (!_rest && db != null) {
+    final db = _firebaseDb;
+    if (!_firebaseRest && db != null) {
       return db
           .collection('chats')
           .doc(chatId)
@@ -1935,7 +1961,7 @@ class FirestoreService {
 
   static Stream<QuerySnapshot> getChatMessagesStream(String otherUid,
       {String? currentUid}) {
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return const Stream.empty();
 
     final myUid = currentUid ?? _myUid;
@@ -1954,7 +1980,7 @@ class FirestoreService {
   }
 
   static Stream<QuerySnapshot> getUserAllMessagesStream(String uid) {
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return const Stream.empty();
     try {
       return db
@@ -1968,13 +1994,13 @@ class FirestoreService {
 
   static Future<void> markMessageAsRead(String messageId) async {
     if (messageId.isEmpty) return;
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(
           _messagesCollection, messageId, {'isRead': true},
           merge: true);
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       await db.collection(_messagesCollection).doc(messageId).update({
@@ -1986,7 +2012,7 @@ class FirestoreService {
   static Future<int> getUnreadMessageCount(String otherUid) async {
     final uid = _myUid;
     if (uid == null || uid.isEmpty || otherUid.isEmpty) return 0;
-    if (_rest) {
+    if (_firebaseRest) {
       final docs = await FirestoreRest.query(_messagesCollection, where: [
         ['senderUid', '==', otherUid],
         ['receiverUid', '==', uid],
@@ -1994,7 +2020,7 @@ class FirestoreService {
       ]);
       return docs.length;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return 0;
 
     try {
@@ -2033,13 +2059,13 @@ class FirestoreService {
       if (fromUid.isNotEmpty) 'fromUid': fromUid,
       'isRead': false,
     };
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.addDoc(_notificationsCollection, {
         ...payload,
         'createdAt': DateTime.now(),
       });
     } else {
-      final db = _db;
+      final db = _firebaseDb;
       if (db == null) return;
       await db.collection(_notificationsCollection).add({
         ...payload,
@@ -2058,8 +2084,8 @@ class FirestoreService {
 
   /// Oturum açmış kullanıcının bildirimleri. Sıralama istemcide; ek index gerekmez.
   static Stream<List<Map<String, dynamic>>> watchNotifications(String uid) {
-    final db = _db;
-    if (_rest || db == null || uid.isEmpty) return const Stream.empty();
+    final db = _firebaseDb;
+    if (_firebaseRest || db == null || uid.isEmpty) return const Stream.empty();
     return db
         .collection(_notificationsCollection)
         .where('userUid', isEqualTo: uid)
@@ -2073,7 +2099,7 @@ class FirestoreService {
   }
 
   static Stream<QuerySnapshot> getNotificationsStream() {
-    final db = _db;
+    final db = _firebaseDb;
     final auth = _auth;
     if (db == null || auth == null) return const Stream.empty();
     try {
@@ -2093,14 +2119,14 @@ class FirestoreService {
   static Future<int> getUnreadNotificationCount() async {
     final uid = _myUid;
     if (uid == null || uid.isEmpty) return 0;
-    if (_rest) {
+    if (_firebaseRest) {
       final docs = await FirestoreRest.query(_notificationsCollection, where: [
         ['userUid', '==', uid],
         ['isRead', '==', false],
       ]);
       return docs.length;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return 0;
     try {
       final snapshot = await db
@@ -2115,13 +2141,13 @@ class FirestoreService {
   }
 
   static Future<void> markNotificationAsRead(String notificationId) async {
-    if (_rest) {
+    if (_firebaseRest) {
       await FirestoreRest.setDoc(
           _notificationsCollection, notificationId, {'isRead': true},
           merge: true);
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       await db.collection(_notificationsCollection).doc(notificationId).update({
@@ -2133,7 +2159,7 @@ class FirestoreService {
   static Future<void> markAllNotificationsAsRead() async {
     final uid = _myUid;
     if (uid == null || uid.isEmpty) return;
-    if (_rest) {
+    if (_firebaseRest) {
       try {
         final docs = await FirestoreRest.query(
           _notificationsCollection,
@@ -2156,7 +2182,7 @@ class FirestoreService {
       } catch (_) {}
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return;
     try {
       final snapshot = await db
@@ -2581,8 +2607,34 @@ class FirestoreService {
   /// tüm üyelerde anında görünür).
   static Stream<List<Map<String, dynamic>>> watchServerChannels(
       String serverId) {
+    if (serverId.isEmpty) return const Stream.empty();
+    if (_rest) {
+      final controller =
+          StreamController<List<Map<String, dynamic>>>.broadcast();
+      Timer? timer;
+      Future<void> fetch() async {
+        if (controller.isClosed) return;
+        final docs = await FirestoreRest.query(
+          _channelsCollection,
+          where: [
+            ['serverId', '==', serverId],
+          ],
+        );
+        if (!controller.isClosed) {
+          controller.add(docs);
+        }
+      }
+
+      fetch();
+      timer = Timer.periodic(const Duration(seconds: 6), (_) => fetch());
+      controller.onCancel = () {
+        timer?.cancel();
+        if (!controller.isClosed) controller.close();
+      };
+      return controller.stream;
+    }
     final db = _db;
-    if (db == null || serverId.isEmpty) return const Stream.empty();
+    if (db == null) return const Stream.empty();
     try {
       return db
           .collection(_channelsCollection)
@@ -2659,20 +2711,20 @@ class FirestoreService {
       if (replyToSender != null && replyToSender.isNotEmpty)
         'replyToSender': replyToSender,
     };
-    if (_rest) {
+    if (_firebaseRest) {
       final ok = await FirestoreRest.setDoc(
           _channelMessagesCollection, msgId, payload);
       if (!ok) throw Exception('bulut yazması reddedildi');
       return;
     }
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) throw Exception('bulut kapalı');
     payload['createdAt'] = FieldValue.serverTimestamp();
     await db.collection(_channelMessagesCollection).doc(msgId).set(payload);
   }
 
   static Stream<QuerySnapshot> getChannelMessagesStream(String channelId) {
-    final db = _db;
+    final db = _firebaseDb;
     if (db == null) return const Stream.empty();
     try {
       return db
@@ -3057,8 +3109,8 @@ class FirestoreService {
 
   static Future<List<Map<String, dynamic>>> fetchNotifications(
       String uid) async {
-    final db = _db;
-    if (!_rest && db != null) {
+    final db = _firebaseDb;
+    if (!_firebaseRest && db != null) {
       try {
         final snap = await db
             .collection(_notificationsCollection)

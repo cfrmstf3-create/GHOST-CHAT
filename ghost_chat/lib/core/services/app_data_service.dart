@@ -11,6 +11,7 @@ import '../security/server_admin_policy.dart';
 import '../security/e2ee_service.dart';
 import '../security/input_sanitizer.dart';
 import 'desktop_notification_service.dart';
+import 'ai_moderation_service.dart';
 import 'community_desk.dart';
 import 'firestore_service.dart';
 import 'ghost_error_log.dart';
@@ -21,6 +22,12 @@ import 'call_signaling_service.dart';
 import 'market_service.dart';
 import 'push_notification_service.dart';
 import '../constants/app_colors.dart';
+
+/// Aramalarda P2P / IP adresi koruma politikası (Telegram Güvenlik modeli).
+enum CallP2PPolicy { everyone, contacts, nobody }
+
+/// Grup ve kanal davet kısıtlama politikası.
+enum GroupInvitePolicy { everyone, contacts, nobody }
 
 class GhostUserModel {
   final String uid;
@@ -1131,6 +1138,10 @@ class AppDataService extends ChangeNotifier {
       false; // Ekran görüntüsü koruması (Android FLAG_SECURE)
   bool _watermarkingEnabled = false; // Görsel filigranı (LSB watermarking)
   bool _spamFilterEnabled = true; // Bot ve spam içerik filtresi
+  bool _aiModerationEnabled = true; // Yapay zeka destekli aktif moderasyon
+  bool _ephemeralDeliveryEnabled = false; // WhatsApp modu: teslim sonrası sunucudan sil
+  CallP2PPolicy _callP2PPolicy = CallP2PPolicy.contacts; // Aramalarda IP koruma
+  GroupInvitePolicy _groupInvitePolicy = GroupInvitePolicy.contacts; // Grup/kanal davet izni
   bool _messageSounds = true;
   double _chatFontSize = 14.5;
   double _micVolume = 85;
@@ -1147,6 +1158,10 @@ class AppDataService extends ChangeNotifier {
   bool get screenshotProtectionEnabled => _screenshotProtectionEnabled;
   bool get watermarkingEnabled => _watermarkingEnabled;
   bool get spamFilterEnabled => _spamFilterEnabled;
+  bool get aiModerationEnabled => _aiModerationEnabled;
+  bool get ephemeralDeliveryEnabled => _ephemeralDeliveryEnabled;
+  CallP2PPolicy get callP2PPolicy => _callP2PPolicy;
+  GroupInvitePolicy get groupInvitePolicy => _groupInvitePolicy;
   bool get messageSounds => _messageSounds;
   double get chatFontSize => _chatFontSize;
   double get micVolume => _micVolume;
@@ -1385,8 +1400,22 @@ class AppDataService extends ChangeNotifier {
           prefs.getBool('screenshot_protection_enabled') ?? false;
       _watermarkingEnabled = prefs.getBool('watermarking_enabled') ?? false;
 
-      // Spam filtresi ayarı
+      // Spam filtresi & gizlilik politikası ayarları
       _spamFilterEnabled = prefs.getBool('spam_filter_enabled') ?? true;
+      _aiModerationEnabled = prefs.getBool('ai_moderation_enabled') ?? true;
+      AiModerationService.instance.setEnabled(_aiModerationEnabled);
+      _ephemeralDeliveryEnabled =
+          prefs.getBool('ephemeral_delivery_enabled') ?? false;
+      final savedP2p = prefs.getString('call_p2p_policy') ?? 'contacts';
+      _callP2PPolicy = CallP2PPolicy.values.firstWhere(
+        (e) => e.name == savedP2p,
+        orElse: () => CallP2PPolicy.contacts,
+      );
+      final savedInvite = prefs.getString('group_invite_policy') ?? 'contacts';
+      _groupInvitePolicy = GroupInvitePolicy.values.firstWhere(
+        (e) => e.name == savedInvite,
+        orElse: () => GroupInvitePolicy.contacts,
+      );
       _messageSounds = prefs.getBool('message_sounds') ?? true;
       _chatFontSize =
           (prefs.getDouble('chat_font_size') ?? 14.5).clamp(12, 20).toDouble();
@@ -1522,6 +1551,11 @@ class AppDataService extends ChangeNotifier {
           'screenshot_protection_enabled', _screenshotProtectionEnabled);
       await prefs.setBool('watermarking_enabled', _watermarkingEnabled);
       await prefs.setBool('spam_filter_enabled', _spamFilterEnabled);
+      await prefs.setBool('ai_moderation_enabled', _aiModerationEnabled);
+      await prefs.setBool(
+          'ephemeral_delivery_enabled', _ephemeralDeliveryEnabled);
+      await prefs.setString('call_p2p_policy', _callP2PPolicy.name);
+      await prefs.setString('group_invite_policy', _groupInvitePolicy.name);
       await prefs.setBool('message_sounds', _messageSounds);
       await prefs.setDouble('chat_font_size', _chatFontSize);
       await prefs.setDouble('mic_volume', _micVolume);
@@ -2862,6 +2896,59 @@ class AppDataService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void toggleAiModeration(bool val) {
+    _aiModerationEnabled = val;
+    AiModerationService.instance.setEnabled(val);
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void toggleEphemeralDelivery(bool val) {
+    _ephemeralDeliveryEnabled = val;
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void setCallP2PPolicy(CallP2PPolicy policy) {
+    _callP2PPolicy = policy;
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  void setGroupInvitePolicy(GroupInvitePolicy policy) {
+    _groupInvitePolicy = policy;
+    _saveToStorage();
+    notifyListeners();
+  }
+
+  /// Aramalarda karşı tarafın IP adresimizi görmesini engellemek için
+  /// sunucu rölesi (TURN / LiveKit SFU) zorlanmalı mı?
+  bool shouldForceRelayForPeer(String peerUid) {
+    switch (_callP2PPolicy) {
+      case CallP2PPolicy.nobody:
+        return true;
+      case CallP2PPolicy.contacts:
+        if (peerUid.isEmpty) return true;
+        return !isFollowing(peerUid) && !isMutualFollow(peerUid);
+      case CallP2PPolicy.everyone:
+        return false;
+    }
+  }
+
+  /// Belirtilen kullanıcı bizi bir gruba veya kanala davet edebilir mi?
+  bool canBeInvitedToGroupBy(String inviterUid) {
+    if (inviterUid == currentUser.uid) return true;
+    switch (_groupInvitePolicy) {
+      case GroupInvitePolicy.nobody:
+        return false;
+      case GroupInvitePolicy.contacts:
+        if (inviterUid.isEmpty) return false;
+        return isFollowing(inviterUid) || isMutualFollow(inviterUid);
+      case GroupInvitePolicy.everyone:
+        return true;
+    }
+  }
+
   // --- INSTAGRAM TARZI ARKADAŞ / TAKİP SİSTEMİ (GT) ---
   void toggleFollow(String targetUid) {
     if (targetUid.isEmpty || targetUid == currentUser.uid) return;
@@ -3330,6 +3417,33 @@ class AppDataService extends ChangeNotifier {
   }
 
   // --- KULLANICI EKLEME / BAŞLATMA ---
+  String? _pendingChatPeerUid;
+  String? _pendingServerId;
+
+  void requestOpenChatWith(String peerUid) {
+    if (peerUid.trim().isEmpty) return;
+    _pendingChatPeerUid = peerUid.trim();
+    notifyListeners();
+  }
+
+  String? takePendingChatPeerUid() {
+    final uid = _pendingChatPeerUid;
+    _pendingChatPeerUid = null;
+    return uid;
+  }
+
+  void requestOpenServer(String serverId) {
+    if (serverId.trim().isEmpty) return;
+    _pendingServerId = serverId.trim();
+    notifyListeners();
+  }
+
+  String? takePendingServerId() {
+    final id = _pendingServerId;
+    _pendingServerId = null;
+    return id;
+  }
+
   void addContact(GhostUserModel user) {
     if (!_allUsers.any((u) => u.uid == user.uid)) {
       _allUsers.add(user);

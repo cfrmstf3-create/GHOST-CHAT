@@ -21,6 +21,20 @@ class ParsedSearchQuery {
 /// Discord tarzı gelişmiş mesaj arama filtresi:
 /// `from:ali has:image has:link has:file after:2026-11-01 before:2026-12-01 kelime`
 class MessageSearchFilter {
+  /// Türkçe büyük/küçük harf (`İ`/`I`) uyumlu normalleştirme.
+  static String normalize(String input) {
+    return input
+        .replaceAll('İ', 'i')
+        .replaceAll('I', 'ı')
+        .toLowerCase()
+        .replaceAll('\u0307', '');
+  }
+
+  static final RegExp _imageUrlPattern = RegExp(
+    r'(\!\[|data:image/|\.(png|jpe?g|webp|gif|bmp|avif)(\?|$|[\s\)\]]))',
+    caseSensitive: false,
+  );
+
   static ParsedSearchQuery parse(String raw) {
     String? fromUser;
     var hasImage = false;
@@ -32,19 +46,29 @@ class MessageSearchFilter {
 
     for (final part in raw.trim().split(RegExp(r'\s+'))) {
       if (part.isEmpty) continue;
-      final lower = part.toLowerCase();
+      final lower = normalize(part);
       if (lower.startsWith('from:')) {
-        fromUser = part.substring(5).replaceFirst('@', '').trim().toLowerCase();
-      } else if (lower == 'has:image' || lower == 'has:görsel') {
+        fromUser = normalize(part.substring(5).replaceFirst('@', '').trim());
+      } else if (lower == 'has:image' ||
+          lower == 'has:görsel' ||
+          lower == 'has:gorsel') {
         hasImage = true;
       } else if (lower == 'has:link') {
         hasLink = true;
       } else if (lower == 'has:file' || lower == 'has:dosya') {
         hasFile = true;
       } else if (lower.startsWith('after:')) {
-        after = DateTime.tryParse(part.substring(6));
+        after = DateTime.tryParse(part.substring(6).trim());
       } else if (lower.startsWith('before:')) {
-        before = DateTime.tryParse(part.substring(7));
+        final rawDate = part.substring(7).trim();
+        final parsed = DateTime.tryParse(rawDate);
+        if (parsed != null) {
+          // Yalnızca tarih (YYYY-MM-DD) verilmişse o günün tamamını dahil et.
+          before = rawDate.length == 10
+              ? DateTime(
+                  parsed.year, parsed.month, parsed.day, 23, 59, 59, 999)
+              : parsed;
+        }
       } else {
         free.add(lower);
       }
@@ -68,15 +92,11 @@ class MessageSearchFilter {
     required DateTime timestamp,
   }) {
     if (query.fromUser != null &&
-        !senderUsername.toLowerCase().contains(query.fromUser!)) {
+        !normalize(senderUsername).contains(query.fromUser!)) {
       return false;
     }
-    final lowerText = text.toLowerCase();
-    if (query.hasImage &&
-        !lowerText.contains('![') &&
-        !lowerText.contains('.png') &&
-        !lowerText.contains('.jpg') &&
-        !lowerText.contains('.webp')) {
+    final lowerText = normalize(text);
+    if (query.hasImage && !_imageUrlPattern.hasMatch(lowerText)) {
       return false;
     }
     if (query.hasLink &&
@@ -84,7 +104,9 @@ class MessageSearchFilter {
         !lowerText.contains('http://')) {
       return false;
     }
-    if (query.hasFile && !lowerText.startsWith('[dosya:')) {
+    if (query.hasFile &&
+        !lowerText.startsWith('[dosya:') &&
+        !lowerText.contains('[dosya:')) {
       return false;
     }
     if (query.after != null && timestamp.isBefore(query.after!)) {
@@ -102,10 +124,13 @@ class MessageSearchFilter {
   /// Mesajın belirli bir kullanıcıyı (`@username`, `@everyone`, `@herkes`)
   /// etiketleyip etiketlemediğini denetler.
   static bool mentionsUser(String text, String username) {
-    final lower = text.toLowerCase();
+    final lower = normalize(text);
     if (lower.contains('@everyone') || lower.contains('@herkes')) return true;
-    final clean = username.trim().toLowerCase();
+    final clean = normalize(username.trim());
     if (clean.isEmpty) return false;
-    return lower.contains('@$clean');
+    final pattern = RegExp(
+      '(^|[^\\w.])@${RegExp.escape(clean)}(?=\\s|\$|[^\\w.])',
+    );
+    return pattern.hasMatch(lower);
   }
 }

@@ -56,6 +56,12 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     if (AppDataService.instance.screenshotProtectionEnabled) {
       ScreenshotService.instance.enableScreenshotProtection();
     }
+
+    final pendingPeer = AppDataService.instance.takePendingChatPeerUid();
+    if (pendingPeer != null && pendingPeer.isNotEmpty) {
+      _selectedUserUid = pendingPeer;
+      AppDataService.instance.markMessagesAsRead(pendingPeer);
+    }
   }
 
   void _onE2eeChanged() {

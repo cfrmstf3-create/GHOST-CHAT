@@ -98,6 +98,40 @@ class BotApiService extends ChangeNotifier {
 
   final List<GhostBotApp> _bots = [];
 
+  static const Set<String> highRiskScopes = {
+    'admin',
+    'manage_server',
+    'manage_members',
+    'read_private_messages',
+    'export_tokens',
+    'wallet_access',
+  };
+
+  /// Botun istediği izinleri ve yanıt kalıplarını güvenlik açısından denetler.
+  /// Şüpheli kripto/doğrulama linki veya gereksiz yüksek izinler için uyarı listesi döner.
+  static List<String> auditBotSafety(GhostBotApp bot) {
+    final warnings = <String>[];
+    final risky = bot.scopes
+        .where((s) => highRiskScopes.contains(s.trim().toLowerCase()))
+        .toList();
+    if (risky.isNotEmpty) {
+      warnings.add(
+        'Yüksek riskli hesap/sunucu izinleri istiyor: ${risky.join(', ')}',
+      );
+    }
+    final lowerReply = bot.autoReply.toLowerCase();
+    if (lowerReply.contains('seed phrase') ||
+        lowerReply.contains('private key') ||
+        lowerReply.contains('wallet-connect') ||
+        lowerReply.contains('airdrop-claim') ||
+        lowerReply.contains('sms kodunu')) {
+      warnings.add(
+        'Otomatik yanıtında şüpheli kripto veya sahte doğrulama kalıbı bulundu.',
+      );
+    }
+    return warnings;
+  }
+
   List<GhostBotApp> botsForServer(String serverId) =>
       _bots.where((b) => b.serverId == serverId).toList();
 

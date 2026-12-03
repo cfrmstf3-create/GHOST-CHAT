@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
+import 'mssql_api_service.dart';
 
 /// Saf Dart Firestore REST istemcisi.
 ///
@@ -109,6 +110,9 @@ class FirestoreRest {
 
   static Future<Map<String, dynamic>?> getDoc(
       String collection, String id) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.getDoc(collection, id);
+    }
     if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
@@ -129,6 +133,9 @@ class FirestoreRest {
   static Future<bool> setDoc(
       String collection, String id, Map<String, dynamic> data,
       {bool merge = false}) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.setDoc(collection, id, data, merge: merge);
+    }
     if (isQuotaBlocked) return false;
     try {
       var url = '$_base/$collection/$id?key=$apiKey';
@@ -157,6 +164,9 @@ class FirestoreRest {
   /// Otomatik ID ile doküman ekler, yeni ID'yi döndürür.
   static Future<String?> addDoc(
       String collection, Map<String, dynamic> data) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.addDoc(collection, data);
+    }
     if (isQuotaBlocked) return null;
     try {
       final headers = await _headers();
@@ -175,6 +185,9 @@ class FirestoreRest {
   }
 
   static Future<void> deleteDoc(String collection, String id) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.deleteDoc(collection, id);
+    }
     if (isQuotaBlocked) return;
     try {
       final headers = await _headers();
@@ -191,6 +204,9 @@ class FirestoreRest {
   /// Sayısal alanı atomik olarak artırır/azaltır.
   static Future<void> increment(
       String collection, String id, String field, int by) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.increment(collection, id, field, by);
+    }
     if (isQuotaBlocked) return;
     try {
       final headers = await _headers();
@@ -235,6 +251,15 @@ class FirestoreRest {
     bool descending = false,
     int? limit,
   }) async {
+    if (MssqlApiService.handlesCollection(collection)) {
+      return MssqlApiService.query(
+        collection,
+        where: where,
+        orderBy: orderBy,
+        descending: descending,
+        limit: limit,
+      );
+    }
     if (isQuotaBlocked) return [];
     const ops = {
       '==': 'EQUAL',
@@ -317,6 +342,9 @@ class FirestoreRest {
     String collection, {
     int? limit,
   }) async {
+    if (MssqlApiService.handlesCollection('$parent/$collection')) {
+      return MssqlApiService.queryUnder(parent, collection, limit: limit);
+    }
     if (isQuotaBlocked) return [];
     final sq = <String, dynamic>{
       'from': [

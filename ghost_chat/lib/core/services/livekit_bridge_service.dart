@@ -534,6 +534,54 @@ class LiveKitBridgeService extends ChangeNotifier {
     return false;
   }
 
+  /// Belirli bir katılımcının mikrofonunun kapalı (sessizde) olup olmadığını döner.
+  bool isRemoteMuted(String identity) {
+    final r = _room;
+    if (r == null || identity.isEmpty) return false;
+    final p = r.remoteParticipants[identity];
+    if (p == null || p.audioTrackPublications.isEmpty) return false;
+    return p.audioTrackPublications.every((pub) => pub.muted);
+  }
+
+  /// SFU modunda aktif yerel kamerayı (ön/arka) çevirir.
+  Future<void> switchCamera() async {
+    final track = localVideoStream?.getVideoTracks().firstOrNull;
+    if (track == null) return;
+    try {
+      await webrtc.Helper.switchCamera(track);
+      notifyListeners();
+    } catch (e) {
+      debugPrint('LiveKitBridgeService.switchCamera: $e');
+    }
+  }
+
+  /// SFU modunda hoparlör / ahize çıkışını ayarlar.
+  Future<void> setSpeakerphoneOn(bool on) async {
+    try {
+      await webrtc.Helper.setSpeakerphoneOn(on);
+    } catch (e) {
+      debugPrint('LiveKitBridgeService.setSpeakerphoneOn: $e');
+    }
+  }
+
+  /// SFU modunda ses giriş cihazını seçer.
+  Future<void> selectAudioInput(String deviceId) async {
+    try {
+      await webrtc.Helper.selectAudioInput(deviceId);
+    } catch (e) {
+      debugPrint('LiveKitBridgeService.selectAudioInput: $e');
+    }
+  }
+
+  /// SFU modunda ses çıkış cihazını seçer.
+  Future<void> selectAudioOutput(String deviceId) async {
+    try {
+      await webrtc.Helper.selectAudioOutput(deviceId);
+    } catch (e) {
+      debugPrint('LiveKitBridgeService.selectAudioOutput: $e');
+    }
+  }
+
   /// Yerel kullanıcının aktif kamera/ekran [webrtc.MediaStream] akışı.
   webrtc.MediaStream? get localVideoStream {
     final lp = _room?.localParticipant;

@@ -5,7 +5,9 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
+import '../../../../core/services/kvkk_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../home/presentation/pages/kvkk_compliance_page.dart';
 import 'device_unlock_page.dart';
 import 'login_page.dart'
     show GhostAuthLayout, GhostAuthFooterLink, GhostPasswordToggle;
@@ -28,7 +30,11 @@ class _RegisterPageState extends State<RegisterPage> {
   final _confirmFocus = FocusNode();
   bool _isLoading = false;
   bool _isPasswordVisible = false;
+  // 6698 KVKK: Tüm onay kutucukları varsayılan olarak İŞARETSİZ başlar.
   bool _acceptedLegal = false;
+  bool _marketingConsent = false;
+  bool _analyticsConsent = false;
+  bool _crossBorderConsent = false;
 
   Future<void> _openLegalUrl(String url) async {
     final uri = Uri.tryParse(url);
@@ -74,6 +80,12 @@ class _RegisterPageState extends State<RegisterPage> {
       );
 
       AppDataService.instance.setCurrentUser(user);
+      await KvkkService.instance.saveConsents(
+        disclosureAcknowledged: _acceptedLegal,
+        marketingConsent: _marketingConsent,
+        analyticsConsent: _analyticsConsent,
+        crossBorderConsent: _crossBorderConsent,
+      );
       _showEmailVerificationNotice(email);
     } catch (e) {
       _showError(e.toString().replaceAll('Exception: ', ''));
@@ -157,6 +169,41 @@ class _RegisterPageState extends State<RegisterPage> {
         openAuthenticatedHome(context);
       }
     });
+  }
+
+  Widget _kvkkOptionalCheckbox({
+    required bool value,
+    required String label,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 24,
+            height: 24,
+            child: Checkbox(
+              value: value,
+              activeColor: AppColors.accent,
+              onChanged: _isLoading ? null : (v) => onChanged(v ?? false),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showError(String msg) {
@@ -318,12 +365,13 @@ class _RegisterPageState extends State<RegisterPage> {
                             decoration: TextDecoration.underline,
                           ),
                           recognizer: TapGestureRecognizer()
-                            ..onTap = () => _openLegalUrl(AppL10n.kvkkUrl),
+                            ..onTap = () =>
+                                KvkkCompliancePage.showDisclosureModal(context),
                         ),
                         TextSpan(
                           text: AppL10n.instance.tr(
-                            '\'ni okudum ve kabul ediyorum.',
-                            ' — I have read and agree.',
+                            '\'ni okudum ve kabul ediyorum. (Zorunlu)',
+                            ' — I have read and agree. (Required)',
                           ),
                         ),
                       ],
@@ -331,6 +379,26 @@ class _RegisterPageState extends State<RegisterPage> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 8),
+            // 6698 KVKK: Ayrı ve varsayılan olarak işaretsiz isteğe bağlı açık rızalar
+            _kvkkOptionalCheckbox(
+              value: _marketingConsent,
+              label:
+                  'Ürün duyuru ve bilgilendirme bildirimleri için açık rıza veriyorum. (İsteğe bağlı)',
+              onChanged: (v) => setState(() => _marketingConsent = v),
+            ),
+            _kvkkOptionalCheckbox(
+              value: _analyticsConsent,
+              label:
+                  'Hata ve performans analitiği için açık rıza veriyorum. (İsteğe bağlı)',
+              onChanged: (v) => setState(() => _analyticsConsent = v),
+            ),
+            _kvkkOptionalCheckbox(
+              value: _crossBorderConsent,
+              label:
+                  'Anlık mesajlaşma ve arama rölesi (Firebase / LiveKit) yurt dışı aktarımı için açık rıza veriyorum. (İsteğe bağlı)',
+              onChanged: (v) => setState(() => _crossBorderConsent = v),
             ),
             const SizedBox(height: AppSpacing.xl),
             GhostButton(

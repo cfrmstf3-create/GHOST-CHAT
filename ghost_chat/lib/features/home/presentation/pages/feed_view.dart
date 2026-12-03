@@ -22,7 +22,8 @@ import '../widgets/story_rail.dart';
 
 class FeedView extends StatefulWidget {
   final VoidCallback onOpenChat;
-  const FeedView({super.key, required this.onOpenChat});
+  final VoidCallback? onOpenServer;
+  const FeedView({super.key, required this.onOpenChat, this.onOpenServer});
 
   @override
   State<FeedView> createState() => _FeedViewState();
@@ -186,6 +187,12 @@ class _FeedViewState extends State<FeedView> {
             Navigator.of(routeContext).pop();
             widget.onOpenChat();
           },
+          onOpenServer: widget.onOpenServer == null
+              ? null
+              : () {
+                  Navigator.of(routeContext).pop();
+                  widget.onOpenServer!();
+                },
         ),
       ),
     );

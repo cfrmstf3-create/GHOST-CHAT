@@ -18,6 +18,20 @@ class _MobileChatViewState extends State<MobileChatView> {
   int _activeTab = 0; // 0: Tümü, 1: Takipleşenler (GT)
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pendingPeer = AppDataService.instance.takePendingChatPeerUid();
+      if (pendingPeer == null || pendingPeer.isEmpty) return;
+      final user = AppDataService.instance.findUserByUid(pendingPeer);
+      if (user != null) {
+        _openChatWith(context, user);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();

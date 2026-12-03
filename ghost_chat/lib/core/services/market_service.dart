@@ -9,6 +9,7 @@ import '../models/user_inventory_model.dart';
 import '../security/auth_token_manager.dart';
 import 'firestore_rest.dart';
 import 'firestore_service.dart';
+import 'mssql_api_service.dart';
 import 'payment_service.dart';
 
 /// Market servisi - market ürünleri ve kullanıcı envanterini yönetir.
@@ -18,7 +19,8 @@ class MarketService extends ChangeNotifier {
 
   // Lazy: Firebase başlatılana kadar erişilmez
   FirebaseFirestore get _firestore => FirebaseFirestore.instance;
-  bool get _useRest => !FirestoreService.isAvailable;
+  bool get _useRest =>
+      MssqlApiService.isEnabled || !FirestoreService.isAvailable;
   bool get _canRest =>
       (FirestoreService.restUid ?? AuthTokenManager.instance.uid ?? '')
           .isNotEmpty;

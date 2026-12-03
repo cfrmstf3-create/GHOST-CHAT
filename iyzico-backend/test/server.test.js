@@ -9,6 +9,12 @@ const {
   verifyWebhookSignature,
   signLiveKitJwt,
 } = require('../server');
+const { validateCollectionPath, validateDocId } = require('../routes/mssqlApi');
+const { escapeLike, normalizeTr } = require('../db/mssqlRepository');
+const { scoreText } = require('../routes/moderationApi');
+const { encodeFrame, decodeFrame } = require('../realtime/binaryFrameCodec');
+const { InMemoryRouter } = require('../realtime/inMemoryRouter');
+const { ALLOWED_REQUEST_TYPES } = require('../routes/kvkkApi');
 
 function requestJson(server, method, path, { headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -68,6 +74,10 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
     assert.equal(typeof healthJson.services.livekit, 'boolean');
     assert.equal(typeof healthJson.services.turn, 'boolean');
     assert.equal(typeof healthJson.services.fcmPush, 'boolean');
+    assert.equal(typeof healthJson.services.mssql, 'boolean');
+    assert.ok(['mssql+firebase-hybrid', 'firestore'].includes(healthJson.database));
+    assert.equal(healthJson.architecture.authAndLogin, 'firebase-auth');
+    assert.equal(healthJson.architecture.messagesAndNotifications, 'firebase-firestore-fcm');
 
     const healthAlias = await requestJson(server, 'GET', '/health');
     assert.equal(healthAlias.status, 200);
@@ -96,6 +106,9 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
     });
     assert.ok([401, 500].includes(pushRes.status));
 
+    const dbSearchRes = await requestJson(server, 'GET', '/api/db/search?q=ghost');
+    assert.ok([401, 500].includes(dbSearchRes.status));
+
     // Webhook rejects missing/invalid signature with 403
     const webhookRes = await requestJson(server, 'POST', '/payment-callback', {
       headers: { 'x-iyzico-signature': 'forged' },
@@ -122,4 +135,92 @@ test('signLiveKitJwt creates a valid 3-part HS256 JWT with video grant', () => {
   assert.equal(payload.sub, 'uid-42');
   assert.equal(payload.video.room, 'voice-room-1');
   assert.equal(payload.video.roomJoin, true);
+});
+
+test('MSSQL helpers sanitize collection paths, enforce Firebase-only split, LIKE wildcards and Turkish case', () => {
+  assert.equal(validateCollectionPath('users'), 'users');
+  assert.equal(validateCollectionPath('users/u1/inventory'), 'users/u1/inventory');
+  assert.equal(validateCollectionPath('voice_rooms/ch1/participants'), 'voice_rooms/ch1/participants');
+  // Mesajlar, bildirimler ve private push yolları Firebase'de kalır (MSSQL'e yazılmaz)
+  assert.equal(validateCollectionPath('messages'), null);
+  assert.equal(validateCollectionPath('channel_messages'), null);
+  assert.equal(validateCollectionPath('notifications'), null);
+  assert.equal(validateCollectionPath('push_queue'), null);
+  assert.equal(validateCollectionPath('users/u1/private'), null);
+  assert.equal(validateCollectionPath('unknown_table'), null);
+  assert.equal(validateCollectionPath('../users'), null);
+  assert.equal(validateDocId('doc_123-abc'), 'doc_123-abc');
+  assert.equal(validateDocId('bad/id;DROP'), null);
+  assert.equal(escapeLike('100%_test[a]'), '100[%][_]test[[]a]');
+  assert.equal(normalizeTr('İstanbul IŞIK'), 'istanbul ışık');
+});
+
+test('AI moderation scores crypto scams, phishing bots, and violence accurately', () => {
+  const scam = scoreText('Cüzdanını bağla seed phrase gir USDT katla!');
+  assert.ok(scam.score >= 0.7);
+  assert.ok(scam.categories.includes('cryptoScam'));
+
+  const bot = scoreText('Hesabın kapatılacak, doğrulama botu üzerinden sms kodunu gönder');
+  assert.ok(bot.categories.includes('phishingBot'));
+
+  const clean = scoreText('Akşam saat 8de oyuna giriyoruz');
+  assert.equal(clean.score, 0);
+});
+
+test('FunXMPP-inspired binary frame codec round-trips compactly and InMemoryRouter purges on ACK', async () => {
+  const original = {
+    type: 'msg',
+    id: 'm_100',
+    senderUid: 'u1',
+    receiverUid: 'u2',
+    text: 'Merhaba Ghost!',
+    timestamp: 1764770000000,
+    e2ee: true,
+    ephemeral: true,
+  };
+  const bin = encodeFrame(original);
+  const jsonBytes = Buffer.byteLength(JSON.stringify(original), 'utf8');
+  assert.ok(bin.length < jsonBytes);
+  const decoded = decodeFrame(bin);
+  assert.deepEqual(decoded, original);
+
+  const router = new InMemoryRouter();
+  router.setPresence('u1', { status: 'online' });
+  assert.equal(router.getPresence('u1').online, true);
+
+  const item = router.enqueueEphemeral({
+    id: 'm_100',
+    senderUid: 'u1',
+    receiverUid: 'u2',
+    payload: original,
+  });
+  assert.equal(router.drainQueue('u2').length, 1);
+  assert.equal(router.ackAndPurge('u2', [item.id]), 1);
+  assert.equal(router.drainQueue('u2').length, 0);
+
+  const isolated = await router.runIsolated('test', async () => {
+    throw new Error('simulated crash');
+  });
+  assert.equal(isolated.isolatedError, true);
+  assert.equal(router.getStats().isolatedFaults, 1);
+});
+
+test('KVKK API exposes required Article 11 request types and enforces auth', async () => {
+  assert.equal(ALLOWED_REQUEST_TYPES.has('access'), true);
+  assert.equal(ALLOWED_REQUEST_TYPES.has('rectification'), true);
+  assert.equal(ALLOWED_REQUEST_TYPES.has('erasure'), true);
+  assert.equal(ALLOWED_REQUEST_TYPES.has('objection'), true);
+  assert.equal(ALLOWED_REQUEST_TYPES.has('withdrawConsent'), true);
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  try {
+    const kvkkRes = await requestJson(server, 'POST', '/api/kvkk/consent', {
+      body: { disclosureAcknowledged: true, marketingConsent: false },
+    });
+    assert.ok([401, 500].includes(kvkkRes.status));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
