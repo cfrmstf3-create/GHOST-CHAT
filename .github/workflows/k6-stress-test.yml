@@ -1,0 +1,71 @@
+name: Official Grafana k6 Stress Test (SLSA Attested)
+
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "k6 test profile (smoke / stress)"
+        required: false
+        default: "smoke"
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  k6-official-stress:
+    name: Grafana k6 Official Load Test + SLSA Attestation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Grafana k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update && sudo apt-get install -y k6
+
+      - name: Start Ghost Chat Backend
+        working-directory: iyzico-backend
+        run: |
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          nohup node server.js > /tmp/ghost-backend.log 2>&1 &
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:3000/health; then break; fi
+            sleep 1
+          done
+
+      - name: Run Official Grafana k6 Stress Test
+        env:
+          BASE_URL: "http://127.0.0.1:3000"
+          PROFILE: ${{ github.event.inputs.profile || 'smoke' }}
+          OUT_DIR: "tests/load/results/ci"
+        run: |
+          mkdir -p tests/load/results/ci
+          k6 run --out json=tests/load/results/ci/k6_raw_metrics.json tests/load/k6_ghost_chat_stress.js
+          cd tests/load/results/ci
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Attest k6 Official Report (SLSA Level 3)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "tests/load/results/ci/k6_summary.json"
+
+      - name: Upload Official k6 Audit Archive
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghost-chat-k6-official-audit
+          path: tests/load/results/ci/*
