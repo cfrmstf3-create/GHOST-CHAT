@@ -155,4 +155,115 @@ class BinaryMessageCodec {
 
     return result;
   }
+
+  // ─────────────────── ERLPACK / ERLANG ETF (v131) ──────────────────────────
+  static const int _etfVersion = 131; // 0x83
+  static const int _etfSmallInt = 97;
+  static const int _etfInt = 98;
+  static const int _etfBinary = 109;
+  static const int _etfMap = 116;
+  static const int _etfSmallAtomUtf8 = 119;
+
+  /// Elixir/Erlang `erlpack` (ETF v131) ikili map serileştirici.
+  static Uint8List encodeErlpack(Map<String, dynamic> frame) {
+    final b = BytesBuilder(copy: false);
+    b.addByte(_etfVersion);
+    b.addByte(_etfMap);
+    final arity = ByteData(4)..setUint32(0, frame.length, Endian.big);
+    b.add(arity.buffer.asUint8List());
+
+    void writeBin(String s) {
+      final bytes = utf8.encode(s);
+      final hdr = ByteData(4)..setUint32(0, bytes.length, Endian.big);
+      b.addByte(_etfBinary);
+      b.add(hdr.buffer.asUint8List());
+      b.add(bytes);
+    }
+
+    void writeAtom(String atom) {
+      final bytes = utf8.encode(atom);
+      final len = bytes.length > 255 ? 255 : bytes.length;
+      b.addByte(_etfSmallAtomUtf8);
+      b.addByte(len);
+      b.add(bytes.sublist(0, len));
+    }
+
+    for (final entry in frame.entries) {
+      writeBin(entry.key);
+      final v = entry.value;
+      if (v == null) {
+        writeAtom('nil');
+      } else if (v is bool) {
+        writeAtom(v ? 'true' : 'false');
+      } else if (v is int) {
+        if (v >= 0 && v <= 255) {
+          b.addByte(_etfSmallInt);
+          b.addByte(v);
+        } else if (v >= -2147483648 && v <= 2147483647) {
+          b.addByte(_etfInt);
+          final bd = ByteData(4)..setInt32(0, v, Endian.big);
+          b.add(bd.buffer.asUint8List());
+        } else {
+          writeBin('$v');
+        }
+      } else {
+        writeBin(v is String ? v : jsonEncode(v));
+      }
+    }
+    return b.toBytes();
+  }
+
+  /// `erlpack` ETF v131 ikili haritasını `Map<String, dynamic>` olarak çözer.
+  static Map<String, dynamic> decodeErlpack(Uint8List bytes) {
+    if (bytes.length < 6 || bytes[0] != _etfVersion || bytes[1] != _etfMap) {
+      throw const FormatException('Geçersiz Erlpack ETF başlığı');
+    }
+    final arity = ByteData.sublistView(bytes, 2, 6).getUint32(0, Endian.big);
+    var offset = 6;
+
+    dynamic readTerm() {
+      final tag = bytes[offset++];
+      switch (tag) {
+        case _etfSmallInt:
+          return bytes[offset++];
+        case _etfInt:
+          final v = ByteData.sublistView(bytes, offset, offset + 4)
+              .getInt32(0, Endian.big);
+          offset += 4;
+          return v;
+        case _etfBinary:
+          final len = ByteData.sublistView(bytes, offset, offset + 4)
+              .getUint32(0, Endian.big);
+          offset += 4;
+          final s = utf8.decode(bytes.sublist(offset, offset + len));
+          offset += len;
+          return s;
+        case _etfSmallAtomUtf8:
+          final len = bytes[offset++];
+          final a = utf8.decode(bytes.sublist(offset, offset + len));
+          offset += len;
+          if (a == 'nil') return null;
+          if (a == 'true') return true;
+          if (a == 'false') return false;
+          return a;
+        default:
+          throw FormatException('Desteklenmeyen ETF etiketi: $tag');
+      }
+    }
+
+    final out = <String, dynamic>{};
+    for (var i = 0; i < arity; i++) {
+      final k = '${readTerm()}';
+      out[k] = readTerm();
+    }
+    return out;
+  }
+
+  /// Gelen ikili çerçeve FunXMPP (`GC\x01`) veya Erlpack (`0x83`) ise otomatik çözer.
+  static Map<String, dynamic> decodeAuto(Uint8List bytes) {
+    if (bytes.length >= 2 && bytes[0] == _etfVersion && bytes[1] == _etfMap) {
+      return decodeErlpack(bytes);
+    }
+    return decode(bytes);
+  }
 }

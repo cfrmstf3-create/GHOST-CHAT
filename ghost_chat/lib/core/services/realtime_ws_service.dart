@@ -111,7 +111,7 @@ class RealtimeWsService extends ChangeNotifier {
 
   void _handleBinary(Uint8List bytes) {
     try {
-      final frame = BinaryMessageCodec.decode(bytes);
+      final frame = BinaryMessageCodec.decodeAuto(bytes);
       _dispatchFrame(frame);
     } catch (e) {
       debugPrint('RealtimeWsService._handleBinary: $e');

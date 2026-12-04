@@ -11,7 +11,8 @@
 const { getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { routerInstance } = require('./inMemoryRouter');
-const { encodeFrame, decodeFrame } = require('./binaryFrameCodec');
+const { encodeFrame, decodeFrame, encodeEtfMap, decodeEtfMap, isEtfBuffer } = require('./binaryFrameCodec');
+const metrics = require('../infra/prometheusMetrics');
 
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const AUTH_TIMEOUT_MS = 10000;
@@ -30,19 +31,26 @@ async function defaultVerifyToken(token) {
 }
 
 function parseIncomingMessage(raw, isBinary) {
+  if (Buffer.isBuffer(raw) && isEtfBuffer(raw)) {
+    return { frame: decodeEtfMap(raw), binary: true, format: 'erlpack' };
+  }
   if (isBinary || (Buffer.isBuffer(raw) && raw.length >= 3 && raw[0] === 0x47 && raw[1] === 0x43 && raw[2] === 0x01)) {
-    return { frame: decodeFrame(raw), binary: true };
+    return { frame: decodeFrame(raw), binary: true, format: 'funxmpp' };
   }
   const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
   const parsed = JSON.parse(text);
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('Geçersiz JSON çerçevesi');
   }
-  return { frame: parsed, binary: false };
+  return { frame: parsed, binary: false, format: 'json' };
 }
 
-function sendFrame(ws, frame, preferBinary = true) {
+function sendFrame(ws, frame, preferBinary = true, format = 'funxmpp') {
   if (ws.readyState !== 1) return false;
+  if (preferBinary && format === 'erlpack') {
+    ws.send(encodeEtfMap(frame), { binary: true });
+    return true;
+  }
   try {
     if (preferBinary) {
       ws.send(encodeFrame(frame), { binary: true });

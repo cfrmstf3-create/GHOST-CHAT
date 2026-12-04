@@ -1,0 +1,184 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ghost-chat
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ghost-chat-config
+  namespace: ghost-chat
+data:
+  REDIS_URL: "redis://ghost-redis:6379"
+  ELASTICSEARCH_URL: "http://ghost-elasticsearch:9200"
+  RUST_READ_STATES_URL: "http://ghost-rust-read-states:4100"
+  PYTHON_ML_URL: "http://ghost-python-ml-api:4300"
+  ELIXIR_GATEWAY_URL: "http://ghost-elixir-gateway:4200"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ghost-elixir-gateway
+  namespace: ghost-chat
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ghost-elixir-gateway }
+  template:
+    metadata:
+      labels: { app: ghost-elixir-gateway }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4200"
+    spec:
+      containers:
+        - name: elixir-gateway
+          image: ghcr.io/gezgin1314/ghost-elixir-gateway:4.0.0
+          ports: [{ containerPort: 4200 }]
+          resources:
+            requests: { cpu: "250m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ghost-elixir-gateway
+  namespace: ghost-chat
+spec:
+  selector: { app: ghost-elixir-gateway }
+  ports: [{ port: 4200, targetPort: 4200 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ghost-rust-read-states
+  namespace: ghost-chat
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ghost-rust-read-states }
+  template:
+    metadata:
+      labels: { app: ghost-rust-read-states }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4100"
+    spec:
+      containers:
+        - name: rust-read-states
+          image: ghcr.io/gezgin1314/ghost-rust-read-states:4.0.0
+          ports: [{ containerPort: 4100 }]
+          resources:
+            requests: { cpu: "100m", memory: "64Mi" }
+            limits: { cpu: "500m", memory: "256Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ghost-rust-read-states
+  namespace: ghost-chat
+spec:
+  selector: { app: ghost-rust-read-states }
+  ports: [{ port: 4100, targetPort: 4100 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ghost-python-ml-api
+  namespace: ghost-chat
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ghost-python-ml-api }
+  template:
+    metadata:
+      labels: { app: ghost-python-ml-api }
+    spec:
+      containers:
+        - name: python-ml-api
+          image: ghcr.io/gezgin1314/ghost-python-ml-api:4.0.0
+          ports: [{ containerPort: 4300 }]
+          resources:
+            requests: { cpu: "250m", memory: "512Mi" }
+            limits: { cpu: "1000m", memory: "2Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ghost-python-ml-api
+  namespace: ghost-chat
+spec:
+  selector: { app: ghost-python-ml-api }
+  ports: [{ port: 4300, targetPort: 4300 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ghost-backend
+  namespace: ghost-chat
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: ghost-backend }
+  template:
+    metadata:
+      labels: { app: ghost-backend }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
+    spec:
+      containers:
+        - name: backend
+          image: ghcr.io/gezgin1314/ghost-backend:4.0.0
+          ports: [{ containerPort: 3000 }]
+          envFrom:
+            - configMapRef: { name: ghost-chat-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ghost-backend
+  namespace: ghost-chat
+spec:
+  selector: { app: ghost-backend }
+  ports: [{ port: 3000, targetPort: 3000 }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ghost-elixir-gateway-hpa
+  namespace: ghost-chat
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ghost-elixir-gateway
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ghost-rust-read-states-hpa
+  namespace: ghost-chat
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ghost-rust-read-states
+  minReplicas: 2
+  maxReplicas: 16
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65

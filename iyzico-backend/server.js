@@ -26,7 +26,17 @@ const { router: mssqlApiRouter } = require('./routes/mssqlApi');
 const { router: moderationApiRouter } = require('./routes/moderationApi');
 const { router: realtimeApiRouter } = require('./routes/realtimeApi');
 const { router: kvkkApiRouter } = require('./routes/kvkkApi');
+const { router: readStatesApiRouter, getRustBaseUrl } = require('./routes/readStatesApi');
+const { router: searchEsApiRouter } = require('./routes/searchEsApi');
 const { attachWebSocketServer } = require('./realtime/wsServer');
+const redisCache = require('./infra/redisCache');
+const esClient = require('./infra/elasticsearchClient');
+const metrics = require('./infra/prometheusMetrics');
+
+redisCache.setMetricsHooks({
+  onHit: () => metrics.recordRedisHit(),
+  onMiss: () => metrics.recordRedisMiss(),
+});
 
 const app = express();
 app.set('trust proxy', 1);
@@ -108,6 +118,7 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
+app.use(metrics.metricsMiddleware);
 app.use(speedLimiter);
 
 // Firebase Admin SDK (v14 modular API)
@@ -189,6 +200,12 @@ function buildHealthPayload() {
     services: {
       mssql: mssqlReady,
       websocket: true,
+      redis: redisCache.isRedisConfigured(),
+      elasticsearch: esClient.isElasticsearchConfigured(),
+      rustReadStates: Boolean(getRustBaseUrl()),
+      pythonMl: Boolean(process.env.PYTHON_ML_URL),
+      elixirGateway: Boolean(process.env.ELIXIR_GATEWAY_URL),
+      prometheusMetrics: true,
       livekit: Boolean(process.env.LIVEKIT_API_SECRET),
       turn: isTurnConfigured(),
       fcmPush: hasFirebaseApp(),
@@ -196,11 +213,20 @@ function buildHealthPayload() {
   };
 }
 
-// MSSQL REST API (/api/db/*), AI Moderasyon (/api/moderation/*), RAM Yönlendirme (/api/realtime/*) ve KVKK (/api/kvkk/*)
+// MSSQL REST API (/api/db/*), AI Moderasyon (/api/moderation/*), RAM Yönlendirme (/api/realtime/*),
+// KVKK (/api/kvkk/*), Rust Read-States (/api/read-states/*) ve Elasticsearch Arama (/api/search/*)
 app.use('/api/db', mssqlApiRouter);
 app.use('/api/moderation', moderationApiRouter);
 app.use('/api/realtime', realtimeApiRouter);
 app.use('/api/kvkk', kvkkApiRouter);
+app.use('/api/read-states', readStatesApiRouter);
+app.use('/api/search', searchEsApiRouter);
+
+// Prometheus metrik uç noktası (Envoy / Prometheus scraping)
+app.get('/metrics', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(metrics.renderPrometheusMetrics());
+});
 
 // Health check
 app.get('/', generalLimiter, (req, res) => {

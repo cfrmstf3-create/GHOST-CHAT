@@ -243,3 +243,60 @@ test('WebSocket frame parser supports binary and JSON; migration excludes Fireba
   assert.equal(COLLECTIONS_TO_MIGRATE.includes('messages'), false);
   assert.equal(COLLECTIONS_TO_MIGRATE.includes('notifications'), false);
 });
+
+test('v4.0.0 Redis cache, Elasticsearch Turkish search, Erlpack ETF and Prometheus /metrics work end-to-end', async () => {
+  const redisCache = require('../infra/redisCache');
+  const esClient = require('../infra/elasticsearchClient');
+  const { encodeEtfMap, decodeEtfMap, isEtfBuffer } = require('../realtime/binaryFrameCodec');
+
+  // 1. Redis RESP codec + TTL fallback cache & sessions
+  assert.equal(redisCache.encodeRespCommand(['PING']), '*1\r\n$4\r\nPING\r\n');
+  assert.equal(redisCache.parseRespReply(Buffer.from('+PONG\r\n')), 'PONG');
+  redisCache.clearLocalCache();
+  await redisCache.setSession('u_1', 'sess_a', { device: 'windows' }, 120);
+  const sess = await redisCache.getSession('u_1', 'sess_a');
+  assert.equal(sess.device, 'windows');
+
+  // 2. Elasticsearch Turkish-folded index & search
+  esClient.clearLocalIndex();
+  await esClient.indexDocument('ghost_messages', 'm_tr_1', {
+    serverId: 'srv_1',
+    channelId: 'ch_1',
+    authorUid: 'u_1',
+    content: 'İstanbul sunucusunda şifreli görüşme başladı',
+    createdAt: new Date().toISOString(),
+  });
+  const searchRes = await esClient.searchDocuments({
+    index: 'ghost_messages',
+    serverId: 'srv_1',
+    q: 'istanbul sifreli',
+  });
+  assert.equal(searchRes.total, 1);
+  assert.equal(searchRes.hits[0].id, 'm_tr_1');
+
+  // 3. Erlang/Elixir erlpack ETF v131 wire format & WS parser auto-detection
+  const etfBuf = encodeEtfMap({ type: 'broadcast', roomId: 'r1', count: 7, ok: true });
+  assert.equal(isEtfBuffer(etfBuf), true);
+  assert.deepEqual(decodeEtfMap(etfBuf), { type: 'broadcast', roomId: 'r1', count: 7, ok: true });
+  const wsParsed = parseIncomingMessage(etfBuf, true);
+  assert.equal(wsParsed.format, 'erlpack');
+  assert.equal(wsParsed.frame.roomId, 'r1');
+
+  // 4. Live HTTP /metrics (Prometheus) & /api/read-states auth guard
+  const srv = await new Promise((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  try {
+    const { port } = srv.address();
+    const metricsRes = await fetch(`http://127.0.0.1:${port}/metrics`);
+    assert.equal(metricsRes.status, 200);
+    const body = await metricsRes.text();
+    assert.match(body, /ghost_http_requests_total/);
+    assert.match(body, /ghost_redis_cache_hits_total/);
+
+    const rsRes = await fetch(`http://127.0.0.1:${port}/api/read-states`);
+    assert.ok([401, 500].includes(rsRes.status));
+  } finally {
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});

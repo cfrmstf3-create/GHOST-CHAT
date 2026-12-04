@@ -10,8 +10,26 @@ const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const { generalLimiter } = require('../middleware/rateLimiters');
 const { isMssqlConfigured, getPool, loadDriver } = require('../db/mssqlClient');
+const metrics = require('../infra/prometheusMetrics');
 
 const router = express.Router();
+
+async function scoreWithPythonMl(text) {
+  const base = String(process.env.PYTHON_ML_URL || '').trim().replace(/\/+$/, '');
+  if (!base) return null;
+  try {
+    const res = await fetch(`${base}/v1/moderate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      signal: AbortSignal.timeout(1500),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (_) {
+    return null;
+  }
+}
 
 const PATTERNS = {
   cryptoScam: [
@@ -64,6 +82,9 @@ router.post('/analyze', authMiddleware, generalLimiter, async (req, res) => {
     const text = String(req.body?.text || '').slice(0, 4000);
     const targetId = String(req.body?.targetId || '').trim().slice(0, 128);
     const base = scoreText(text);
+    const mlResult = await scoreWithPythonMl(text);
+    const mlScore = mlResult ? Number(mlResult.risk_score || 0) : 0;
+    const engine = mlResult ? 'python-ml+node' : 'node-heuristic';
 
     let reportCount = 0;
     if (targetId && isMssqlConfigured()) {
@@ -83,7 +104,7 @@ router.post('/analyze', authMiddleware, generalLimiter, async (req, res) => {
     }
 
     const reportBoost = Math.min(0.36, reportCount * 0.12);
-    const totalScore = Math.min(1.0, base.score + reportBoost);
+    const totalScore = Math.min(1.0, Math.max(base.score, mlScore) + reportBoost);
     const action =
       totalScore >= 0.78
         ? 'block'
@@ -93,12 +114,15 @@ router.post('/analyze', authMiddleware, generalLimiter, async (req, res) => {
             ? 'warn'
             : 'allow';
 
+    metrics.recordModeration(action, engine);
+
     return res.json({
       success: true,
+      engine,
       riskScore: Number(totalScore.toFixed(2)),
       action,
-      categories: base.categories,
-      reasons: base.reasons,
+      categories: Array.from(new Set([...base.categories, ...(mlResult?.categories || [])])),
+      reasons: Array.from(new Set([...base.reasons, ...(mlResult?.reasons || [])])),
       reportCount,
     });
   } catch (err) {

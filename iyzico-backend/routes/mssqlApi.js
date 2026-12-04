@@ -10,6 +10,8 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { generalLimiter } = require('../middleware/rateLimiters');
 const { isMssqlConfigured, pingMssql } = require('../db/mssqlClient');
 const repo = require('../db/mssqlRepository');
+const redisCache = require('../infra/redisCache');
+const esClient = require('../infra/elasticsearchClient');
 
 const router = express.Router();
 
@@ -124,11 +126,17 @@ router.get('/doc/:collection/:id', authMiddleware, generalLimiter, requireMssql,
     if (!collection || !id) {
       return res.status(400).json({ success: false, error: 'Geçersiz koleksiyon veya doküman kimliği.' });
     }
+    const cacheKey = `mssql:doc:${collection}:${id}`;
+    const cached = await redisCache.getJson(cacheKey);
+    if (cached) {
+      return res.json({ success: true, cached: true, data: cached });
+    }
     const doc = await repo.getDoc(collection, id);
     if (!doc) {
       return res.status(404).json({ success: false, error: 'Doküman bulunamadı.' });
     }
-    return res.json({ success: true, data: doc });
+    await redisCache.setJson(cacheKey, doc, 45);
+    return res.json({ success: true, cached: false, data: doc });
   } catch (err) {
     console.error('❌ MSSQL getDoc error:', err.message);
     return res.status(500).json({ success: false, error: 'Doküman okunamadı.' });
@@ -149,6 +157,17 @@ router.put('/doc/:collection/:id', authMiddleware, generalLimiter, requireMssql,
     const merge = req.body?.merge === true;
     const data = req.body?.data && typeof req.body.data === 'object' ? req.body.data : {};
     const saved = await repo.setDoc(collection, id, data, { merge });
+    await redisCache.del(`mssql:doc:${collection}:${id}`);
+    if (collection === 'posts' || collection === 'servers' || collection === 'users') {
+      esClient
+        .indexDocument(`ghost_${collection}`, id, {
+          ...saved,
+          id,
+          title: saved.name || saved.username || saved.displayName || '',
+          content: saved.content || saved.description || saved.bio || '',
+        })
+        .catch(() => {});
+    }
     return res.json({ success: true, id, data: saved });
   } catch (err) {
     console.error('❌ MSSQL setDoc error:', err.message);
@@ -184,6 +203,7 @@ router.delete('/doc/:collection/:id', authMiddleware, generalLimiter, requireMss
       return res.status(403).json({ success: false, error: 'Başka kullanıcıyı silemezsiniz.' });
     }
     await repo.deleteDoc(collection, id);
+    await redisCache.del(`mssql:doc:${collection}:${id}`);
     return res.json({ success: true });
   } catch (err) {
     console.error('❌ MSSQL deleteDoc error:', err.message);

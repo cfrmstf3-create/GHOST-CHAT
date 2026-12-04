@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:livekit_client/livekit_client.dart' as lk;
 
 import '../security/auth_token_manager.dart';
+import 'media_codec_optimizer.dart';
 import 'voice_fx_service.dart';
 
 enum LiveKitConnectionState {
@@ -328,17 +329,27 @@ class LiveKitBridgeService extends ChangeNotifier {
       }
 
       final fx = VoiceFxService.instance;
+      final codecOpt = MediaCodecOptimizer.instance;
       final roomOptions = lk.RoomOptions(
         adaptiveStream: true,
         dynacast: true,
         encryption: resolvedE2ee,
         defaultAudioCaptureOptions: lk.AudioCaptureOptions(
           echoCancellation: fx.echoCancellation,
-          noiseSuppression: fx.noiseSuppression,
+          noiseSuppression: fx.noiseSuppression || codecOpt.aiNoiseSuppression,
           autoGainControl: fx.autoGainControl,
         ),
         defaultAudioPublishOptions: const lk.AudioPublishOptions(
           dtx: true,
+          red: true,
+        ),
+        defaultVideoPublishOptions: lk.VideoPublishOptions(
+          videoCodec: codecOpt.preferredVideoCodec.wireName,
+          backupVideoCodec: const lk.BackupVideoCodec(
+            enabled: true,
+            codec: 'vp8',
+            simulcast: true,
+          ),
         ),
       );
       lastBuiltRoomOptionsForTest = roomOptions;

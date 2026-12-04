@@ -13,6 +13,7 @@ import '../../../../core/services/desktop_tray_service.dart';
 import '../../../../core/services/webrtc_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
+import '../../../../core/services/media_codec_optimizer.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
 import '../../../auth/presentation/pages/login_page.dart';
@@ -1338,6 +1339,65 @@ class _SettingsViewState extends State<SettingsView> {
               onChanged: data.setAutoGain,
             ),
           ],
+        ),
+        AnimatedBuilder(
+          animation: MediaCodecOptimizer.instance,
+          builder: (context, _) {
+            final codecOpt = MediaCodecOptimizer.instance;
+            return _SettingsGroup(
+              title: 'Medya Motoru (Opus / AV1 / VP9 / VP8 / AI)',
+              children: [
+                _SwitchRow(
+                  title: 'Opus Düşük Gecikme + FEC/DTX',
+                  subtitle:
+                      'Sesli sohbetlerde 10ms paketleme, paket kaybı onarımı ve sessizlikte bant tasarrufu.',
+                  value: codecOpt.opusLowLatency,
+                  onChanged: codecOpt.setOpusLowLatency,
+                ),
+                _SwitchRow(
+                  title: 'AI Gürültü Engelleme (Krisp / RNNoise Modu)',
+                  subtitle:
+                      'Derin öğrenme tabanlı arka plan klavye, fan ve ortam gürültüsü bastırma.',
+                  value: codecOpt.aiNoiseSuppression,
+                  onChanged: codecOpt.setAiNoiseSuppression,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Tercih Edilen Video & Ekran Paylaşımı Kodeki',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final opt in const [
+                            (PreferredVideoCodec.av1, 'AV1 (En yüksek verimlilik)'),
+                            (PreferredVideoCodec.vp9, 'VP9 (Dengeli)'),
+                            (PreferredVideoCodec.vp8, 'VP8 (Maksimum uyumluluk)'),
+                          ])
+                            ChoiceChip(
+                              label: Text(opt.$2),
+                              selected: codecOpt.preferredVideoCodec == opt.$1,
+                              onSelected: (_) =>
+                                  codecOpt.setPreferredVideoCodec(opt.$1),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ],
     );

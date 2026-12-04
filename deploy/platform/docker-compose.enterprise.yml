@@ -1,0 +1,105 @@
+services:
+  envoy:
+    image: envoyproxy/envoy:v1.32-latest
+    container_name: ghost-envoy
+    ports:
+      - "8080:8080"
+      - "9901:9901"
+    volumes:
+      - ./envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+    depends_on:
+      - backend
+      - elixir-gateway
+      - rust-read-states
+      - python-ml-api
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ../../iyzico-backend
+    container_name: ghost-backend
+    environment:
+      PORT: "3000"
+      REDIS_URL: "redis://redis:6379"
+      ELASTICSEARCH_URL: "http://elasticsearch:9200"
+      RUST_READ_STATES_URL: "http://rust-read-states:4100"
+      PYTHON_ML_URL: "http://python-ml-api:4300"
+      ELIXIR_GATEWAY_URL: "http://elixir-gateway:4200"
+    depends_on:
+      - redis
+      - elasticsearch
+      - rust-read-states
+      - python-ml-api
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: ghost-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: ghost-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    restart: unless-stopped
+
+  elixir-gateway:
+    build:
+      context: ../elixir-gateway
+    container_name: ghost-elixir-gateway
+    environment:
+      PORT: "4200"
+    ports:
+      - "4200:4200"
+    restart: unless-stopped
+
+  rust-read-states:
+    build:
+      context: ../rust-read-states
+    container_name: ghost-rust-read-states
+    environment:
+      PORT: "4100"
+    ports:
+      - "4100:4100"
+    restart: unless-stopped
+
+  python-ml-api:
+    build:
+      context: ../python-ml-api
+    container_name: ghost-python-ml-api
+    environment:
+      PORT: "4300"
+    ports:
+      - "4300:4300"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: ghost-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: ghost-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=ghostchat-change-me
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped

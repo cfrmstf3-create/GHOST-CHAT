@@ -13,6 +13,7 @@ import '../security/webrtc_e2ee_service.dart';
 import 'app_data_service.dart';
 import 'call_foreground_service.dart';
 import 'call_signaling_service.dart';
+import 'media_codec_optimizer.dart';
 import 'screen_share_capture.dart';
 
 /// Karşı tarafın medya durumu (kamera açık mı, ekran paylaşıyor mu, mikrofon kapalı mı).
@@ -613,14 +614,17 @@ class WebRTCService {
     if (pc == null || _callId == null) {
       throw StateError('Peer connection hazır değil');
     }
-    final offer = await pc.createOffer({});
+    final rawOffer = await pc.createOffer({});
+    final optimizedSdp = MediaCodecOptimizer.optimizeSdp(rawOffer.sdp ?? '');
+    final offer = RTCSessionDescription(optimizedSdp, rawOffer.type);
     await pc.setLocalDescription(offer);
     await CallSignalingService.instance.sendOffer(_callId!, {
       'type': offer.type,
       'sdp': offer.sdp,
       'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
     });
-    debugPrint('WebRTC: offer gönderildi');
+    debugPrint(
+        'WebRTC: offer gönderildi (Opus+FEC/DTX, Video=${MediaCodecOptimizer.instance.preferredVideoCodec.sdpName})');
   }
 
   /// Aranan taraf: offer'ı uygular, yerel track'leri bağlar, answer gönderir.
@@ -650,14 +654,18 @@ class WebRTCService {
 
       await _attachLocalTracksAfterOffer(sdp);
 
-      final answer = await pc.createAnswer({});
+      final rawAnswer = await pc.createAnswer({});
+      final optimizedAnswerSdp =
+          MediaCodecOptimizer.optimizeSdp(rawAnswer.sdp ?? '');
+      final answer = RTCSessionDescription(optimizedAnswerSdp, rawAnswer.type);
       await pc.setLocalDescription(answer);
       await CallSignalingService.instance.sendAnswer(_callId!, {
         'type': answer.type,
         'sdp': answer.sdp,
         'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
       });
-      debugPrint('WebRTC: answer gönderildi');
+      debugPrint(
+          'WebRTC: answer gönderildi (Opus+FEC/DTX, Video=${MediaCodecOptimizer.instance.preferredVideoCodec.sdpName})');
 
       await _flushPendingIce();
       return true;
