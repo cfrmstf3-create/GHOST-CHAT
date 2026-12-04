@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -349,7 +350,8 @@ class VoiceMeshService extends ChangeNotifier {
 
   bool get _useRest =>
       MssqlApiService.handlesCollection('voice_rooms') ||
-      !FirestoreService.isAvailable;
+      !FirestoreService.isAvailable ||
+      (!kIsWeb && (Platform.isWindows || Platform.isLinux));
 
   /// Belirtilen ses odasına katılır ve odadaki diğer katılımcılarla WebRTC bağlantısı kurar.
   Future<void> joinRoom({

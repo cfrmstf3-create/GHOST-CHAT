@@ -8,7 +8,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kIsWeb, visibleForTesting;
 import '../../firebase_options.dart';
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
@@ -24,12 +25,21 @@ class FirestoreService {
   /// Microsoft SQL Server (MSSQL) birincil veritabanı mı?
   static bool get useMssql => MssqlApiService.isEnabled;
 
-  /// MSSQL aktifse veya yerel Firebase SDK yoksa REST/MSSQL katmanını kullan.
-  static bool get _rest => useMssql || !isAvailable;
+  /// Windows ve Linux masaüstünde Firebase Auth REST akışı kullanıldığı için
+  /// native C++ `cloud_firestore` eklentisi yerine kimlik doğrulamalı
+  /// [FirestoreRest] katmanı kullanılmalıdır.
+  static bool get _useNativeFirestore {
+    if (kIsWeb) return isAvailable;
+    if (Platform.isWindows || Platform.isLinux) return false;
+    return isAvailable;
+  }
 
-  /// Mesajlar ve bildirimler Firebase'de kalır: yerel Firebase SDK yoksa
-  /// Firebase REST'e düşer.
-  static bool get _firebaseRest => !isAvailable;
+  /// MSSQL aktifse veya yerel Firebase SDK yoksa/masaüstünde devre dışıysa REST/MSSQL katmanını kullan.
+  static bool get _rest => useMssql || !_useNativeFirestore;
+
+  /// Mesajlar ve bildirimler Firebase'de kalır: yerel Firebase SDK yoksa veya
+  /// masaüstünde native Firestore devre dışıysa Firebase REST'e düşer.
+  static bool get _firebaseRest => !_useNativeFirestore;
 
   static String? get _myUid {
     try {
@@ -47,10 +57,10 @@ class FirestoreService {
     }
   }
 
-  /// MSSQL aktifken null döner (böylece profil, gönderi, sunucu, arama vb.
-  /// otomatik MSSQL'e yönlenir).
+  /// MSSQL aktifken veya masaüstünde native Firestore devre dışıyken null döner
+  /// (böylece profil, gönderi, sunucu, arama vb. otomatik MSSQL/REST'e yönlenir).
   static FirebaseFirestore? get _db {
-    if (useMssql || !isAvailable) return null;
+    if (useMssql || !_useNativeFirestore) return null;
     try {
       return FirebaseFirestore.instance;
     } catch (_) {
@@ -59,8 +69,9 @@ class FirestoreService {
   }
 
   /// Firebase'de kalan mesajlar ve bildirimler için doğrudan Firestore örneği.
+  /// Masaüstünde native C++ SDK yerine REST kullanılması için null döner.
   static FirebaseFirestore? get _firebaseDb {
-    if (!isAvailable) return null;
+    if (!_useNativeFirestore) return null;
     try {
       return FirebaseFirestore.instance;
     } catch (_) {

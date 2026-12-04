@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
@@ -20,7 +22,9 @@ class MarketService extends ChangeNotifier {
   // Lazy: Firebase başlatılana kadar erişilmez
   FirebaseFirestore get _firestore => FirebaseFirestore.instance;
   bool get _useRest =>
-      MssqlApiService.isEnabled || !FirestoreService.isAvailable;
+      MssqlApiService.isEnabled ||
+      !FirestoreService.isAvailable ||
+      (!kIsWeb && (Platform.isWindows || Platform.isLinux));
   bool get _canRest =>
       (FirestoreService.restUid ?? AuthTokenManager.instance.uid ?? '')
           .isNotEmpty;

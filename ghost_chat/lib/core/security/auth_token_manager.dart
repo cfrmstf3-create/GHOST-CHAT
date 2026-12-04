@@ -34,7 +34,8 @@ class AuthTokenManager {
   Future<String?>? _inflightRefresh;
 
   String? get uid => _uid;
-  bool get hasSession => (_refreshToken ?? '').isNotEmpty;
+  bool get hasSession =>
+      (_refreshToken ?? '').isNotEmpty || (_idToken ?? '').isNotEmpty;
 
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
@@ -54,19 +55,31 @@ class AuthTokenManager {
     final uid = (data['localId'] ?? data['user_id']) as String?;
     final expiresIn =
         int.tryParse('${data['expiresIn'] ?? data['expires_in'] ?? 3600}') ?? 3600;
-    if (id == null || refresh == null) return;
+    if (id == null || id.isEmpty) return;
 
+    await _ensureLoaded();
+    final userChanged = uid != null && uid.isNotEmpty && _uid != null && uid != _uid;
     _idToken = id;
-    _refreshToken = refresh;
-    _uid = uid ?? _uid;
+    if (refresh != null && refresh.isNotEmpty) {
+      _refreshToken = refresh;
+    } else if (userChanged) {
+      _refreshToken = null;
+    }
+    if (uid != null && uid.isNotEmpty) {
+      _uid = uid;
+    }
     _expiry = DateTime.now().add(Duration(seconds: expiresIn));
     _loaded = true;
 
     final s = SecureStorageService.instance;
     await s.write(_kId, id);
-    await s.write(_kRefresh, refresh);
+    if (refresh != null && refresh.isNotEmpty) {
+      await s.write(_kRefresh, refresh);
+    } else if (userChanged) {
+      await s.delete(_kRefresh);
+    }
     await s.write(_kExpiry, _expiry!.toIso8601String());
-    if (_uid != null) await s.write(_kUid, _uid!);
+    if (_uid != null && _uid!.isNotEmpty) await s.write(_kUid, _uid!);
   }
 
   /// Geçerli bir access token döndürür; gerekirse yeniler.

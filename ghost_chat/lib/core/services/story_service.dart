@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -109,6 +110,7 @@ class StoryService extends ChangeNotifier {
 
   bool get _useRest {
     if (MssqlApiService.isEnabled) return true;
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) return true;
     try {
       return Firebase.apps.isEmpty;
     } catch (_) {

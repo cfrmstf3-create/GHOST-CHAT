@@ -623,7 +623,7 @@ class FirebaseAuthRestService {
 
     // 3. Firebase Auth kaydını sil (önce native SDK, olmazsa REST accounts:delete)
     var authDeleted = false;
-    if (!kIsWeb && !Platform.isLinux) {
+    if (!kIsWeb && !Platform.isLinux && !Platform.isWindows) {
       try {
         final fbUser = FirebaseAuth.instance.currentUser;
         if (fbUser != null && fbUser.uid == uid) {

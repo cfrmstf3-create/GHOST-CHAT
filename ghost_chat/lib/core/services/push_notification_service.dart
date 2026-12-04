@@ -161,12 +161,15 @@ class PushNotificationService {
     await DesktopNotificationService.showNotification(title: title, body: body);
   }
 
+  static bool get _useNativeFirestore =>
+      kIsWeb || (!Platform.isWindows && !Platform.isLinux);
+
   Future<void> _saveToken(String uid, String token) async {
     try {
       Map<String, dynamic>? existing;
       var useRest = true;
       try {
-        if (Firebase.apps.isNotEmpty) {
+        if (_useNativeFirestore && Firebase.apps.isNotEmpty) {
           final snap = await FirebaseFirestore.instance
               .doc('users/$uid/private/push')
               .get();
@@ -218,7 +221,7 @@ class PushNotificationService {
     final sender = fromUid ?? '';
     if (sender.isEmpty || sender == targetUid) return;
     try {
-      if (Firebase.apps.isNotEmpty) {
+      if (_useNativeFirestore && Firebase.apps.isNotEmpty) {
         await FirebaseFirestore.instance.collection('push_queue').add({
           'targetUid': targetUid,
           'title': clippedTitle,
