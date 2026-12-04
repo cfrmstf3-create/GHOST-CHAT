@@ -134,7 +134,7 @@ class _KvkkCompliancePageState extends State<KvkkCompliancePage> {
     try {
       final uid = AppDataService.instance.currentUser.uid;
       await KvkkService.instance.deleteAccountAndPersonalData(uid);
-      await AppDataService.instance.logout();
+      AppDataService.instance.logout();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const LoginPage()),
