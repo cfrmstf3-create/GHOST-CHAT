@@ -128,6 +128,10 @@ app.get('/metrics', (req, res) => {
   res.send(metrics.renderPrometheusMetrics());
 });
 
+app.get('/health', (req, res) => {
+  res.json(buildHealthPayload());
+});
+
 app.use(speedLimiter);
 
 // Firebase Admin SDK (v14 modular API)
@@ -235,10 +239,6 @@ app.use('/api', rtcApiRouter);
 
 // Health check
 app.get('/', generalLimiter, (req, res) => {
-  res.json(buildHealthPayload());
-});
-
-app.get('/health', generalLimiter, (req, res) => {
   res.json(buildHealthPayload());
 });
 
