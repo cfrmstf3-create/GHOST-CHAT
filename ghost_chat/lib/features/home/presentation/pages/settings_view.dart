@@ -1468,9 +1468,7 @@ class _SettingsViewState extends State<SettingsView> {
     return AnimatedBuilder(
       animation: GhostGuardService.instance,
       builder: (context, _) {
-        final guard = GhostGuardService.instance;
-        final active = guard.isShieldActive;
-        final color = active ? AppColors.successColor : AppColors.errorColor;
+        final color = AppColors.successColor;
         return GhostCard(
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Row(
@@ -1483,7 +1481,7 @@ class _SettingsViewState extends State<SettingsView> {
                   borderRadius: BorderRadius.circular(AppRadius.md),
                 ),
                 child: Icon(
-                  active ? Icons.shield_rounded : Icons.gpp_bad_outlined,
+                  Icons.shield_rounded,
                   color: color,
                   size: 24,
                 ),
@@ -1507,14 +1505,12 @@ class _SettingsViewState extends State<SettingsView> {
                           ),
                         ),
                         const SizedBox(width: AppSpacing.sm),
-                        GhostChip(
-                            label: active ? 'Aktif' : 'Devre dışı',
-                            color: color),
+                        GhostChip(label: 'Her Zaman Aktif', color: color),
                       ],
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Şifreli mesajlar, bağlantı taraması ve hız sınırlama canlı olarak izlenir.',
+                      'GHOST Guard sistem düzeyinde zorunlu aktiftir; şifreli mesajlar, oltalama taraması ve hız sınırlama kesintisiz korunur.',
                       style: TextStyle(
                           color: AppColors.textSecondary, fontSize: 13),
                     ),
@@ -1522,10 +1518,7 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
               ),
               const SizedBox(width: AppSpacing.md),
-              Switch(
-                value: active,
-                onChanged: (v) => guard.toggleShield(v),
-              ),
+              Icon(Icons.lock_rounded, color: color, size: 20),
             ],
           ),
         );

@@ -127,7 +127,8 @@ class GhostGuardService extends ChangeNotifier {
   // ── KONTROL & AYARLAR ──
 
   void toggleShield(bool enabled) {
-    _isShieldActive = enabled;
+    // GHOST Guard sistem düzeyinde zorunlu aktiftir; kullanıcı tarafından kapatılamaz.
+    _isShieldActive = true;
     notifyListeners();
   }
 

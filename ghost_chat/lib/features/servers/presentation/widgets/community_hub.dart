@@ -540,6 +540,8 @@ Future<void> showMemberCard(BuildContext context, GhostMember member) async {
   if (!context.mounted) return;
   final data = AppDataService.instance;
   final note = TextEditingController(text: CommunityDesk.instance.noteFor(member.userId));
+  final nickCtrl = TextEditingController(text: member.nickname);
+  final rankCtrl = TextEditingController(text: member.customRank);
   final user = data.findUserByUid(member.userId);
   final mine = data.getServersForUser(data.currentUser.uid).map((s) => s.id).toSet();
   final theirs = data.getServersForUser(member.userId);
@@ -554,28 +556,70 @@ Future<void> showMemberCard(BuildContext context, GhostMember member) async {
   await showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text(member.nickname.isNotEmpty
-          ? member.nickname
-          : (user?.fullName.isNotEmpty == true ? user!.fullName : 'Üye')),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(user?.customStatus.isNotEmpty == true
-                ? user!.customStatus
-                : (user?.activity.isNotEmpty == true ? user!.activity : 'Durum yok')),
-            const SizedBox(height: 8),
-            Text('Roller: ${member.roleIds.join(', ')}'),
-            const SizedBox(height: 8),
-            Text('Ortak sunucu: ${mutual.map((s) => s.name).join(', ')}'),
-            const SizedBox(height: 8),
-            TextField(
-              controller: note,
-              decoration: const InputDecoration(labelText: 'Bu kişi hakkında not'),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(member.nickname.isNotEmpty
+                ? member.nickname
+                : (user?.fullName.isNotEmpty == true ? user!.fullName : 'Üye')),
+          ),
+          if (member.customRank.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withOpacity(0.16),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                member.customRank,
+                style: TextStyle(
+                  color: AppColors.accent,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          ],
+        ],
+      ),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(user?.customStatus.isNotEmpty == true
+                  ? user!.customStatus
+                  : (user?.activity.isNotEmpty == true ? user!.activity : 'Durum yok')),
+              const SizedBox(height: 8),
+              Text('Roller: ${member.roleIds.join(', ')}'),
+              const SizedBox(height: 6),
+              Text('Ortak sunucu: ${mutual.map((s) => s.name).join(', ')}'),
+              if (owner || canMod) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nickCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Sunucu içi takma ad (yalnızca bu sunucuda)',
+                    hintText: 'Örn: Kaptan',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: rankCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Sunucu içi özel rütbe adı (yalnızca bu sunucuda)',
+                    hintText: 'Örn: Baş Moderatör, VIP, Komutan',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              TextField(
+                controller: note,
+                decoration: const InputDecoration(labelText: 'Bu kişi hakkında not'),
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -585,47 +629,89 @@ Future<void> showMemberCard(BuildContext context, GhostMember member) async {
               data.removeMember(member.serverId, member.userId);
               Navigator.pop(ctx);
             },
-            child: const Text('At'),
+            child: const Text('Sunucudan At'),
           ),
-          TextButton(
-            onPressed: () async {
+          PopupMenuButton<Duration>(
+            tooltip: 'Süreli Banla',
+            onSelected: (dur) async {
+              final label = dur.inDays >= 1
+                  ? '${dur.inDays} gün süreli ban'
+                  : (dur.inHours >= 1
+                      ? '${dur.inHours} saat süreli ban'
+                      : '${dur.inMinutes} dk süreli ban');
+              await CommunityDesk.instance.timeout(
+                serverId: member.serverId,
+                uid: member.userId,
+                length: dur,
+                actor: data.currentUser.uid,
+                asOwner: owner,
+              );
               await CommunityDesk.instance.ban(
                 serverId: member.serverId,
                 uid: member.userId,
-                reason: 'yasak',
+                reason: label,
                 actor: data.currentUser.uid,
                 asOwner: owner,
               );
               data.removeMember(member.serverId, member.userId);
               if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('Yasakla'),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: Duration(minutes: 10), child: Text('10 dakika süreli ban')),
+              PopupMenuItem(value: Duration(hours: 1), child: Text('1 saat süreli ban')),
+              PopupMenuItem(value: Duration(hours: 24), child: Text('24 saat süreli ban')),
+              PopupMenuItem(value: Duration(days: 7), child: Text('7 gün süreli ban')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Text(
+                'Süreli Banla',
+                style: TextStyle(
+                  color: AppColors.warningColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ),
           TextButton(
-            onPressed: () {
-              CommunityDesk.instance.timeout(
+            onPressed: () async {
+              await CommunityDesk.instance.ban(
                 serverId: member.serverId,
                 uid: member.userId,
-                length: const Duration(minutes: 10),
+                reason: 'Kalıcı ban',
                 actor: data.currentUser.uid,
                 asOwner: owner,
               );
-              Navigator.pop(ctx);
+              data.removeMember(member.serverId, member.userId);
+              if (ctx.mounted) Navigator.pop(ctx);
             },
-            child: const Text('10 dk sustur'),
+            child: Text(
+              'Kalıcı Banla',
+              style: TextStyle(color: AppColors.errorColor),
+            ),
           ),
         ],
         TextButton(
-          onPressed: () {
+          onPressed: () async {
             CommunityDesk.instance.setNote(member.userId, note.text);
-            Navigator.pop(ctx);
+            if (owner || canMod) {
+              await data.updateMemberServerIdentity(
+                serverId: member.serverId,
+                userId: member.userId,
+                nickname: nickCtrl.text,
+                customRank: rankCtrl.text,
+              );
+            }
+            if (ctx.mounted) Navigator.pop(ctx);
           },
-          child: const Text('Notu kaydet'),
+          child: const Text('Kaydet'),
         ),
       ],
     ),
   );
   note.dispose();
+  nickCtrl.dispose();
+  rankCtrl.dispose();
 }
 
 Future<void> showServerSearch(BuildContext context, String serverId) async {

@@ -788,6 +788,7 @@ class GhostMember {
   final String userId;
   final String serverId;
   final String nickname;
+  final String customRank;
   final List<String> roleIds;
   final DateTime joinedAt;
 
@@ -795,15 +796,21 @@ class GhostMember {
     required this.userId,
     required this.serverId,
     required this.nickname,
+    this.customRank = '',
     required this.roleIds,
     required this.joinedAt,
   });
 
-  GhostMember copyWith({String? nickname, List<String>? roleIds}) {
+  GhostMember copyWith({
+    String? nickname,
+    String? customRank,
+    List<String>? roleIds,
+  }) {
     return GhostMember(
       userId: userId,
       serverId: serverId,
       nickname: nickname ?? this.nickname,
+      customRank: customRank ?? this.customRank,
       roleIds: roleIds ?? this.roleIds,
       joinedAt: joinedAt,
     );
@@ -813,6 +820,7 @@ class GhostMember {
         'userId': userId,
         'serverId': serverId,
         'nickname': nickname,
+        'customRank': customRank,
         'roleIds': roleIds,
         'joinedAt': joinedAt.toIso8601String(),
       };
@@ -821,6 +829,7 @@ class GhostMember {
         userId: json['userId'] ?? '',
         serverId: json['serverId'] ?? '',
         nickname: json['nickname'] ?? '',
+        customRank: json['customRank'] ?? '',
         roleIds: List<String>.from(json['roleIds'] ?? []),
         joinedAt: json['joinedAt'] != null
             ? DateTime.tryParse(json['joinedAt']) ?? DateTime.now()
@@ -1571,8 +1580,46 @@ class AppDataService extends ChangeNotifier {
   }
 
   // --- HESAP VE PROFİL İŞLEMLERİ ---
+  /// Sunucuya özel takma ad ve özel rütbe adını yalnızca o sunucu için günceller.
+  Future<void> updateMemberServerIdentity({
+    required String serverId,
+    required String userId,
+    String? nickname,
+    String? customRank,
+  }) async {
+    final idx = _members
+        .indexWhere((m) => m.serverId == serverId && m.userId == userId);
+    if (idx < 0) return;
+    final cleanNick = nickname != null ? nickname.trim() : _members[idx].nickname;
+    final cleanRank =
+        customRank != null ? customRank.trim() : _members[idx].customRank;
+    _members[idx] = _members[idx].copyWith(
+      nickname: cleanNick,
+      customRank: cleanRank,
+    );
+    _saveToStorage();
+    notifyListeners();
+    try {
+      await FirestoreRest.setDoc(
+        'server_members',
+        '${serverId}_$userId',
+        {
+          'serverId': serverId,
+          'userId': userId,
+          'nickname': cleanNick,
+          'customRank': cleanRank,
+        },
+        merge: true,
+      );
+    } catch (e) {
+      debugPrint('updateMemberServerIdentity sync: $e');
+    }
+  }
+
   void setCurrentUser(GhostUserModel user) {
     _currentUser = user;
+    _alertsSessionStartedAt = DateTime.now();
+    _hasCompletedInitialSync = false;
     // Kayıtlı hesaplara ekle veya güncelle
     final index = _savedAccounts.indexWhere((a) => a.uid == user.uid);
     if (index >= 0) {
@@ -1601,6 +1648,8 @@ class AppDataService extends ChangeNotifier {
   bool _notifWatchPrimed = false;
   bool _foreground = true;
   bool _syncing = false;
+  DateTime _alertsSessionStartedAt = DateTime.now();
+  bool _hasCompletedInitialSync = false;
   Future<void>? _e2eeInitFuture;
   String _lastSyncSig = '';
   final Set<String> _cloudMsgIds = {};
@@ -2119,7 +2168,11 @@ class AppDataService extends ChangeNotifier {
         final isRead = m['isRead'] == true;
 
         // Karşıdan gelen yepyeni okunmamış mesaj için masaüstü bildirimi tetikle
-        if (sender != me && !isRead) {
+        // (İlk senkronizasyonda ve oturum açılmadan önceki eski mesajlarda asla bildirim çalma)
+        final msgCreatedAt = _dt(m['createdAt']);
+        final isAfterLogin = msgCreatedAt
+            .isAfter(_alertsSessionStartedAt.subtract(const Duration(seconds: 5)));
+        if (sender != me && !isRead && _hasCompletedInitialSync && isAfterLogin) {
           final isAlreadyKnown =
               _chatMessages[other]?.any((x) => x.id == id) ?? false;
           if (!isAlreadyKnown) {
@@ -2439,6 +2492,7 @@ class AppDataService extends ChangeNotifier {
                 userId: '${m['userId'] ?? ''}',
                 serverId: '${m['serverId'] ?? ''}',
                 nickname: '${m['nickname'] ?? ''}',
+                customRank: '${m['customRank'] ?? ''}',
                 roleIds: ((m['roleIds'] as List?) ?? const [])
                     .map((e) => '$e')
                     .toList(),
@@ -2523,9 +2577,13 @@ class AppDataService extends ChangeNotifier {
           _allUsers.add(model);
         }
       }
-      if (alertsEnabled) {
+      if (alertsEnabled && _hasCompletedInitialSync) {
         for (final n in mergedNotifs) {
           if (n.isRead || n.type != 'mention') continue;
+          if (!n.timestamp.isAfter(
+              _alertsSessionStartedAt.subtract(const Duration(seconds: 5)))) {
+            continue;
+          }
           if (_notifications.any((old) => old.id == n.id)) continue;
           final channelId = n.relatedEntityId ?? '';
           if (channelId.isNotEmpty && isChannelMuted(channelId)) continue;
@@ -2535,6 +2593,7 @@ class AppDataService extends ChangeNotifier {
           );
         }
       }
+      _hasCompletedInitialSync = true;
       _notifications
         ..clear()
         ..addAll(mergedNotifs);

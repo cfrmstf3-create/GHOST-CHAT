@@ -24,6 +24,7 @@ class VoicePeerState {
   String name;
   String? avatar;
   bool muted;
+  bool speaking;
   bool camera;
   bool screen;
   double x;
@@ -50,6 +51,7 @@ class VoicePeerState {
     required this.name,
     this.avatar,
     this.muted = false,
+    this.speaking = false,
     this.camera = false,
     this.screen = false,
     this.x = 0.5,
@@ -78,6 +80,31 @@ class VoiceMeshService extends ChangeNotifier {
 
   bool _usingSfu = false;
   bool get isUsingSfu => _usingSfu && LiveKitBridgeService.instance.isConnected;
+
+  /// Katılımcının şu an gerçekten konuşup konuşmadığını döner (yalnızca aktif konuşmada yeşil ışık).
+  bool isSpeaking(String uid) {
+    if (uid.isEmpty) return false;
+    final isMe = uid == _myUid;
+    if (isMe && _muted) return false;
+
+    if (LiveKitBridgeService.instance.isConnected) {
+      final room = LiveKitBridgeService.instance.room;
+      if (room != null) {
+        if (isMe) return room.localParticipant?.isSpeaking == true;
+        for (final p in room.remoteParticipants.values) {
+          if (p.identity == uid) return p.isSpeaking;
+        }
+      }
+    }
+
+    if (isMe) {
+      if (_pushToTalk) return _pttActive && !_muted;
+      return false;
+    }
+    final peer = _peers[uid];
+    if (peer == null || peer.muted) return false;
+    return peer.speaking;
+  }
 
   void _syncSfuTracks() {
     if (!_usingSfu || !LiveKitBridgeService.instance.isConnected) return;

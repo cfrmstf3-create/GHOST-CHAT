@@ -111,7 +111,8 @@ class FirestoreRest {
   static Future<Map<String, dynamic>?> getDoc(
       String collection, String id) async {
     if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.getDoc(collection, id);
+      final sqlDoc = await MssqlApiService.getDoc(collection, id);
+      if (sqlDoc != null) return sqlDoc;
     }
     if (isQuotaBlocked) return null;
     try {
@@ -134,7 +135,8 @@ class FirestoreRest {
       String collection, String id, Map<String, dynamic> data,
       {bool merge = false}) async {
     if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.setDoc(collection, id, data, merge: merge);
+      final ok = await MssqlApiService.setDoc(collection, id, data, merge: merge);
+      if (ok) return true;
     }
     if (isQuotaBlocked) return false;
     try {
@@ -165,7 +167,8 @@ class FirestoreRest {
   static Future<String?> addDoc(
       String collection, Map<String, dynamic> data) async {
     if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.addDoc(collection, data);
+      final id = await MssqlApiService.addDoc(collection, data);
+      if (id != null && id.isNotEmpty) return id;
     }
     if (isQuotaBlocked) return null;
     try {
@@ -185,8 +188,10 @@ class FirestoreRest {
   }
 
   static Future<void> deleteDoc(String collection, String id) async {
-    if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.deleteDoc(collection, id);
+    if (MssqlApiService.handlesCollection(collection) &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      await MssqlApiService.deleteDoc(collection, id);
+      if (!MssqlApiService.isTemporarilyUnavailable) return;
     }
     if (isQuotaBlocked) return;
     try {
@@ -204,8 +209,10 @@ class FirestoreRest {
   /// Sayısal alanı atomik olarak artırır/azaltır.
   static Future<void> increment(
       String collection, String id, String field, int by) async {
-    if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.increment(collection, id, field, by);
+    if (MssqlApiService.handlesCollection(collection) &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      await MssqlApiService.increment(collection, id, field, by);
+      if (!MssqlApiService.isTemporarilyUnavailable) return;
     }
     if (isQuotaBlocked) return;
     try {
@@ -251,14 +258,16 @@ class FirestoreRest {
     bool descending = false,
     int? limit,
   }) async {
-    if (MssqlApiService.handlesCollection(collection)) {
-      return MssqlApiService.query(
+    if (MssqlApiService.handlesCollection(collection) &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      final rows = await MssqlApiService.query(
         collection,
         where: where,
         orderBy: orderBy,
         descending: descending,
         limit: limit,
       );
+      if (rows.isNotEmpty) return rows;
     }
     if (isQuotaBlocked) return [];
     const ops = {
@@ -342,8 +351,10 @@ class FirestoreRest {
     String collection, {
     int? limit,
   }) async {
-    if (MssqlApiService.handlesCollection('$parent/$collection')) {
-      return MssqlApiService.queryUnder(parent, collection, limit: limit);
+    if (MssqlApiService.handlesCollection('$parent/$collection') &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      final rows = await MssqlApiService.queryUnder(parent, collection, limit: limit);
+      if (rows.isNotEmpty) return rows;
     }
     if (isQuotaBlocked) return [];
     final sq = <String, dynamic>{

@@ -119,17 +119,49 @@ class _MemberTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '$display$presenceLabel',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: isOwner
-                          ? AppColors.textPrimary
-                          : AppColors.textSecondary,
-                      fontSize: 13.5,
-                      fontWeight: isOwner ? FontWeight.w600 : FontWeight.w500,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '$display$presenceLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isOwner
+                                ? AppColors.textPrimary
+                                : AppColors.textSecondary,
+                            fontSize: 13.5,
+                            fontWeight:
+                                isOwner ? FontWeight.w600 : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      if (member.customRank.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent.withOpacity(0.18),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: AppColors.accent.withOpacity(0.45),
+                              width: 0.7,
+                            ),
+                          ),
+                          child: Text(
+                            member.customRank,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppColors.accent,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   if (status.isNotEmpty)
                     Text(

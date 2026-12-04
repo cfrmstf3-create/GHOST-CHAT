@@ -737,7 +737,7 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
       x: _x,
       y: _seat >= 0 ? 1.55 : 1.95,
       z: _z,
-      speaking: !widget.muted,
+      speaking: mesh.isSpeaking(widget.user.uid),
       emote: myFresh ? (_emoteLabel[mesh.myEmote] ?? mesh.myEmote) : null,
     ));
     final seats = _seats(widget.mapId);
@@ -755,7 +755,7 @@ class _VoiceSpaceSceneState extends State<VoiceSpaceScene>
         x: px,
         y: peer.seat >= 0 ? 1.55 : 1.95,
         z: pz,
-        speaking: !peer.muted,
+        speaking: mesh.isSpeaking(peer.uid),
         emote: fresh ? (_emoteLabel[peer.emote] ?? peer.emote) : null,
       ));
     }

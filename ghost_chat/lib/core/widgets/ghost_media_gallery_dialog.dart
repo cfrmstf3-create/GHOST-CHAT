@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -289,8 +290,30 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
         fit: BoxFit.contain,
       );
     } else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
+      final url = widget.imageUrl!.trim();
+      if (url.startsWith('data:image')) {
+        try {
+          final comma = url.indexOf(',');
+          if (comma > 0) {
+            final bytes = base64Decode(url.substring(comma + 1));
+            return Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const _ImageMessage(
+                icon: Icons.broken_image_outlined,
+                text: 'Görsel yüklenemedi',
+              ),
+            );
+          }
+        } catch (_) {
+          return const _ImageMessage(
+            icon: Icons.broken_image_outlined,
+            text: 'Görsel yüklenemedi',
+          );
+        }
+      }
       return CachedNetworkImage(
-        imageUrl: widget.imageUrl!,
+        imageUrl: url,
         fit: BoxFit.contain,
         maxHeightDiskCache: 2048,
         maxWidthDiskCache: 2048,

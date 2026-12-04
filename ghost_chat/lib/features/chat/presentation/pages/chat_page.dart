@@ -1842,39 +1842,6 @@ class ChatMessageBubble extends StatelessWidget {
         final metaRow = Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!item.isEncrypted) ...[
-              Tooltip(
-                message: AppL10n.instance.tr(
-                  'Bu mesaj uçtan uca şifrelenmeden gönderildi',
-                  'This message was sent without end-to-end encryption',
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.lock_open_rounded,
-                      size: 11.5,
-                      color: isMe
-                          ? const Color(0xFFFDE68A)
-                          : AppColors.warningColor,
-                    ),
-                    const SizedBox(width: 2),
-                    Text(
-                      AppL10n.instance.tr('Şifresiz', 'Unencrypted'),
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: isMe
-                            ? const Color(0xFFFDE68A)
-                            : AppColors.warningColor,
-                        height: 1,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                  ],
-                ),
-              ),
-            ],
             if (item.isGhost && isMe && !item.ghostSpent)
               Text(
                 'Tek bakış',
@@ -2072,25 +2039,6 @@ class ChatMessageBubble extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (!item.isEncrypted) ...[
-                                  const Icon(
-                                    Icons.lock_open_rounded,
-                                    size: 11.5,
-                                    color: Color(0xFFFDE68A),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    AppL10n.instance
-                                        .tr('Şifresiz', 'Unencrypted'),
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFFFDE68A),
-                                      height: 1,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 5),
-                                ],
                                 if (item.time != null)
                                   Text(
                                     chatClockTime(item.time!),
