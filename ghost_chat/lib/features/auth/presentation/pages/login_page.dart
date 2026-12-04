@@ -6,6 +6,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/services/desktop_google_auth_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/firebase_auth_rest_service.dart';
 import '../../../../core/services/mfa_service.dart';
@@ -217,12 +218,38 @@ class _LoginPageState extends State<LoginPage> {
     if (_isLoading) return;
     _startLoading(_LoginAction.google);
     try {
-      if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
-        setState(() => _isLoading = false);
-        _showSetPasswordDialog(
-          prefilledEmail: _emailController.text.trim(),
-          reason:
-              'Masaüstünde Google Gmail adresinizle şifrenizi girerek veya sıfırlayarak anında tüm cihazlarınızla senkronize bağlanabilirsiniz.',
+      if (kIsWeb) {
+        final provider = GoogleAuthProvider()
+          ..setCustomParameters({'prompt': 'select_account'});
+        final userCred = await FirebaseAuth.instance.signInWithPopup(provider);
+        if (userCred.user != null) {
+          await _handleFirebaseGoogleUser(userCred.user!);
+        }
+        return;
+      }
+
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        _showSuccessSnackBar(
+          'Tarayıcıda Google hesabınızı seçin, giriş otomatik tamamlanacak.',
+        );
+        final browserResult = await DesktopGoogleAuthService.signInWithBrowser();
+        if (browserResult == null || !browserResult.hasTokens) {
+          if (mounted) {
+            _showErrorSnackBar('Google ile giriş iptal edildi veya zaman aşımına uğradı.');
+          }
+          return;
+        }
+        final loggedInUser = await FirebaseAuthRestService.signInWithGoogleTokens(
+          idToken: browserResult.idToken,
+          accessToken: browserResult.accessToken,
+          fallbackEmail: browserResult.email,
+          fallbackDisplayName: browserResult.displayName,
+          fallbackPhotoUrl: browserResult.photoUrl,
+        );
+        await _completeSignIn(
+          loggedInUser,
+          'Google ile giriş başarılı. Hoş geldin, ${loggedInUser.fullName}!',
+          updateOnline: true,
         );
         return;
       }

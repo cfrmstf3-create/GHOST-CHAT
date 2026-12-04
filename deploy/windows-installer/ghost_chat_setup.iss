@@ -2,7 +2,7 @@
 ; Kullanım: iscc deploy\windows-installer\ghost_chat_setup.iss
 
 #define MyAppName "Ghost Chat"
-#define MyAppVersion "4.1.0"
+#define MyAppVersion "4.2.0"
 #define MyAppPublisher "Ghost Tech"
 #define MyAppURL "https://ghost-chat-ae9f9.web.app"
 #define MyAppExeName "ghost_chat.exe"

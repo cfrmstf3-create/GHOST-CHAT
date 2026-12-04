@@ -1,6 +1,6 @@
 {
-  "version": "4.1.0",
-  "build": 26,
+  "version": "4.2.0",
+  "build": 27,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
   "notes": "v4.0.0: Redis önbellek & oturum, Elasticsearch Türkçe tam-metin arama, Elixir/BEAM (manifold + erlpack) WebSocket Gateway, Rust (lil kilitli) Read-States servisi, Python (FastAPI + PyTorch/TF + Krisp/RNNoise) ML API, C++17 & Flutter Opus/AV1/VP9/VP8 medya motoru, Envoy Proxy + Prometheus/Grafana + Docker/Kubernetes platformu."

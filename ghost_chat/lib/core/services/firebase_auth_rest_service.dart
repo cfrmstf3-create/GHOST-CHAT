@@ -83,6 +83,84 @@ class FirebaseAuthRestService {
     return user;
   }
 
+  /// Masaüstü tarayıcı OAuth2 akışından dönen Google `idToken` / `accessToken` ile
+  /// Firebase Auth (`accounts:signInWithIdp`) oturumu açar.
+  static Future<GhostUserModel> signInWithGoogleTokens({
+    String? idToken,
+    String? accessToken,
+    String? fallbackEmail,
+    String? fallbackDisplayName,
+    String? fallbackPhotoUrl,
+  }) async {
+    // 1. Native FirebaseAuth mevcutsa doğrudan credential ile oturum açmayı dene
+    if (!kIsWeb && !Platform.isLinux) {
+      try {
+        final credential = GoogleAuthProvider.credential(
+          idToken: idToken,
+          accessToken: accessToken,
+        );
+        final cred = await FirebaseAuth.instance.signInWithCredential(credential);
+        final fbUser = cred.user;
+        if (fbUser != null) {
+          return await _fetchOrInitFirestoreUser(
+            uid: fbUser.uid,
+            email: fbUser.email ?? fallbackEmail ?? '${fbUser.uid}@gmail.com',
+            displayName: fbUser.displayName ?? fallbackDisplayName,
+            photoUrl: fbUser.photoURL ?? fallbackPhotoUrl,
+          );
+        }
+      } catch (e) {
+        debugPrint('Native signInWithCredential(Google) başarısız, REST signInWithIdp deneniyor: $e');
+      }
+    }
+
+    // 2. Firebase Auth REST API: accounts:signInWithIdp
+    final postParts = <String>['providerId=google.com'];
+    if (idToken != null && idToken.isNotEmpty) {
+      postParts.add('id_token=${Uri.encodeQueryComponent(idToken)}');
+    }
+    if (accessToken != null && accessToken.isNotEmpty) {
+      postParts.add('access_token=${Uri.encodeQueryComponent(accessToken)}');
+    }
+
+    final url = Uri.parse(
+        'https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$_apiKey');
+    final response = await SecureHttp.client.post(
+      url,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'postBody': postParts.join('&'),
+        'requestUri': 'https://ghost-chat-ae9f9.web.app',
+        'returnIdpCredential': true,
+        'returnSecureToken': true,
+      }),
+    );
+
+    final data = jsonDecode(response.body);
+    if (response.statusCode != 200) {
+      final errorMsg = data['error']?['message'] as String? ?? 'GOOGLE_IDP_ERROR';
+      throw Exception(_translateFirebaseError(errorMsg));
+    }
+
+    if (data is Map) {
+      await AuthTokenManager.instance
+          .saveFromAuthResponse(Map<String, dynamic>.from(data));
+    }
+
+    final uid = (data['localId'] ?? '').toString();
+    final email = (data['email'] ?? fallbackEmail ?? '$uid@gmail.com').toString();
+    final displayName =
+        (data['displayName'] ?? data['fullName'] ?? fallbackDisplayName ?? '').toString();
+    final photoUrl = (data['photoUrl'] ?? fallbackPhotoUrl)?.toString();
+
+    return _fetchOrInitFirestoreUser(
+      uid: uid,
+      email: email,
+      displayName: displayName.isNotEmpty ? displayName : null,
+      photoUrl: photoUrl,
+    );
+  }
+
   /// Yeni kullanıcı kaydı oluştur (Email & Password).
   static Future<GhostUserModel> registerWithEmail({
     required String email,
