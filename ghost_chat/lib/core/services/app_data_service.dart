@@ -3418,11 +3418,16 @@ class AppDataService extends ChangeNotifier {
 
   // --- KULLANICI EKLEME / BAŞLATMA ---
   String? _pendingChatPeerUid;
+  String? _pendingJumpMessageText;
   String? _pendingServerId;
 
-  void requestOpenChatWith(String peerUid) {
+  void requestOpenChatWith(String peerUid, {String? jumpToText}) {
     if (peerUid.trim().isEmpty) return;
     _pendingChatPeerUid = peerUid.trim();
+    _pendingJumpMessageText =
+        (jumpToText != null && jumpToText.trim().isNotEmpty)
+            ? jumpToText.trim()
+            : null;
     notifyListeners();
   }
 
@@ -3430,6 +3435,12 @@ class AppDataService extends ChangeNotifier {
     final uid = _pendingChatPeerUid;
     _pendingChatPeerUid = null;
     return uid;
+  }
+
+  String? takePendingJumpMessageText() {
+    final text = _pendingJumpMessageText;
+    _pendingJumpMessageText = null;
+    return text;
   }
 
   void requestOpenServer(String serverId) {

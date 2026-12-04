@@ -1,7 +1,7 @@
 {
-  "version": "3.8.0",
-  "build": 23,
+  "version": "3.9.0",
+  "build": 24,
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true",
-  "notes": "v3.8.0: Hibrit MSSQL + Firebase mimarisi, Keşfet/Mesaj arama ve WebRTC/LiveKit arama düzeltmeleri, Yapay Zeka destekli aktif moderasyon, aramalarda IP koruma (P2P/Relay), grup davet kısıtlaması, WhatsApp geçici kuyruk & yerel mesaj deposu, FunXMPP ikili protokol ve tam 6698 KVKK uyumluluğu."
+  "notes": "v3.9.0: Canlı WebSocket (/ws) + ikili çerçeve protokolü, AI moderasyon / bot denetimi / grup davet kilidi / WhatsApp yerel deposu canlı arayüz entegrasyonu, aramadan mesaja atlama (jump-to-message) vurgusu, Firestore->MSSQL aktarım aracı ve tam 6698 KVKK uyumluluğu."
 }

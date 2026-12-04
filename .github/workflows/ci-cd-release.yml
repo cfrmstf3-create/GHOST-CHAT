@@ -50,11 +50,11 @@ jobs:
         with:
           name: GHOST_CHAT_Android_APK
           path: ghost_chat/build/app/outputs/flutter-apk/GHOST_CHAT_Android.apk
-      - name: Publish GitHub Release (v3.8.0)
+      - name: Publish GitHub Release (v3.9.0)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.8.0
-          name: "GHOST CHAT v3.8.0"
+          tag_name: v3.9.0
+          name: "GHOST CHAT v3.9.0"
           body: |
             - Hibrit MSSQL + Firebase veritabanı mimarisi
             - Keşfet/Mesaj arama ve WebRTC/LiveKit arama düzeltmeleri

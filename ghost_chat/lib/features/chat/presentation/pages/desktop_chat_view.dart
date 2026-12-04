@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,9 +9,11 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/security/screenshot_service.dart';
+import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/global_shortcut_service.dart';
+import '../../../../core/services/local_message_store.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
@@ -41,6 +44,8 @@ class _DesktopChatViewState extends State<DesktopChatView> {
   bool _showJumpToBottom = false;
 
   int _messageLimit = 20;
+  String? _highlightedMessageText;
+  Timer? _highlightTimer;
   final Map<String, String> _decryptedCache = {};
   final Set<String> _decryptingKeys = {};
 
@@ -58,9 +63,19 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     }
 
     final pendingPeer = AppDataService.instance.takePendingChatPeerUid();
+    final pendingJump = AppDataService.instance.takePendingJumpMessageText();
     if (pendingPeer != null && pendingPeer.isNotEmpty) {
       _selectedUserUid = pendingPeer;
       AppDataService.instance.markMessagesAsRead(pendingPeer);
+      if (pendingJump != null && pendingJump.isNotEmpty) {
+        final total = AppDataService.instance.getMessagesForUser(pendingPeer).length;
+        if (total > _messageLimit) _messageLimit = total;
+        _highlightedMessageText = pendingJump;
+        _highlightTimer?.cancel();
+        _highlightTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _highlightedMessageText = null);
+        });
+      }
     }
   }
 
@@ -133,6 +148,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     E2EEService.instance.removeListener(_onE2eeChanged);
     AppDataService.instance.lastDirectMessageError
         .removeListener(_onDirectMessageError);
@@ -247,6 +263,20 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     final text = _messageController.text.trim();
     if (text.isEmpty && _selectedChatImage == null) return;
 
+    if (AppDataService.instance.aiModerationEnabled && text.isNotEmpty) {
+      final verdict = AiModerationService.instance.analyzeContent(text);
+      if (verdict.shouldBlock) {
+        if (mounted) {
+          showGhostToast(
+            context,
+            '🛡️ Güvenlik Kalkanı: ${verdict.reasons.isNotEmpty ? verdict.reasons.first : 'Şüpheli içerik engellendi.'}',
+            type: GhostToastType.error,
+          );
+        }
+        return;
+      }
+    }
+
     final targetUid = _selectedUserUid!;
     String? imageUrl;
     if (_selectedChatImage != null) {
@@ -289,6 +319,21 @@ class _DesktopChatViewState extends State<DesktopChatView> {
         imageUrl: imageUrl,
         ghostLife: _ghostLife,
       );
+      if (text.isNotEmpty) {
+        final meUid = AppDataService.instance.currentUser.uid;
+        unawaited(
+          LocalMessageStoreService.instance.saveMessage(
+            LocalStoredMessage(
+              id: 'local_${DateTime.now().microsecondsSinceEpoch}',
+              chatId: FirestoreService.getChatId(meUid, targetUid),
+              senderUid: meUid,
+              receiverUid: targetUid,
+              text: text,
+              createdAt: DateTime.now(),
+            ),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
         showGhostToast(context, e.toString(), type: GhostToastType.error);
@@ -834,6 +879,7 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                         messages: items,
                         controller: _scrollController,
                         padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+                        highlightText: _highlightedMessageText,
                         header: allMessages.length <= _messageLimit ? const _EncryptionNotice() : null,
                         onMessageContextMenu: (item, pos) {
                           final msg = item.source as GhostChatMessage;

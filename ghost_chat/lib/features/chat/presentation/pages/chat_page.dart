@@ -18,9 +18,11 @@ import '../../../../core/security/e2ee_service.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/security/screenshot_service.dart';
 import '../../../../core/security/url_security_service.dart';
+import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/firestore_service.dart';
 import '../../../../core/services/ghost_guard_service.dart';
+import '../../../../core/services/local_message_store.dart';
 import '../../../../core/services/media_service.dart';
 import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/voice_note_service.dart';
@@ -315,8 +317,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _scrollController
             .jumpTo(0); // ListView reverse olduğu için 0 = en yeni mesajlar
       }
+      final jump = AppDataService.instance.takePendingJumpMessageText();
+      if (jump != null && jump.isNotEmpty && mounted) {
+        setState(() => _highlightedMessageText = jump);
+        _highlightTimer?.cancel();
+        _highlightTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _highlightedMessageText = null);
+        });
+      }
     });
   }
+
+  String? _highlightedMessageText;
+  Timer? _highlightTimer;
 
   void _onChatPrefs() {
     if (mounted) setState(() {});
@@ -356,6 +369,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     E2EEService.instance.removeListener(_onE2eeChanged);
     AppDataService.instance.lastDirectMessageError
         .removeListener(_onDirectMessageError);
@@ -508,6 +522,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     if (text.isEmpty && _selectedImage == null) return;
 
+    if (AppDataService.instance.aiModerationEnabled && text.isNotEmpty) {
+      final verdict = AiModerationService.instance.analyzeContent(text);
+      if (verdict.shouldBlock) {
+        if (mounted) {
+          showGhostToast(
+            context,
+            '🛡️ Güvenlik Kalkanı: ${verdict.reasons.isNotEmpty ? verdict.reasons.first : 'Şüpheli içerik engellendi.'}',
+            type: GhostToastType.error,
+          );
+        }
+        return;
+      }
+    }
+
     String? imageUrl;
     if (_selectedImage != null) {
       setState(() => _isUploading = true);
@@ -561,6 +589,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         replyToSender: replySenderLabel,
         ghostLife: _ghostLife,
       );
+
+      if (text.isNotEmpty) {
+        final meUid = AppDataService.instance.currentUser.uid;
+        final otherUid = '${widget.otherUser['uid'] ?? ''}';
+        unawaited(
+          LocalMessageStoreService.instance.saveMessage(
+            LocalStoredMessage(
+              id: 'local_${DateTime.now().microsecondsSinceEpoch}',
+              chatId: FirestoreService.getChatId(meUid, otherUid),
+              senderUid: meUid,
+              receiverUid: otherUid,
+              text: text,
+              createdAt: DateTime.now(),
+            ),
+          ),
+        );
+      }
 
       final sendFuture = AppDataService.instance.lastSendFuture;
       final sentOk = sendFuture == null ? true : await sendFuture;
@@ -901,6 +946,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       messages: items,
                       controller: _scrollController,
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                      highlightText: _highlightedMessageText,
                       onMessageLongPress: (item, _) =>
                           _showMobileMessageActions(item),
                       onToggleReaction: (item, emoji) => AppDataService.instance
@@ -1470,6 +1516,7 @@ class ChatMessageList extends StatelessWidget {
       onMessageLongPress;
   final void Function(ChatMessageItem item, String emoji)? onToggleReaction;
   final Widget? header;
+  final String? highlightText;
 
   const ChatMessageList({
     super.key,
@@ -1480,6 +1527,7 @@ class ChatMessageList extends StatelessWidget {
     this.onMessageLongPress,
     this.onToggleReaction,
     this.header,
+    this.highlightText,
   });
 
   static const Duration _groupGap = Duration(minutes: 5);
@@ -1519,6 +1567,19 @@ class ChatMessageList extends StatelessWidget {
         final groupedNext =
             next != null && !nextShowsDate && _grouped(msg, next);
 
+        final isHighlighted = highlightText != null &&
+            highlightText!.isNotEmpty &&
+            msg.text.toLowerCase().contains(highlightText!.toLowerCase());
+
+        final bubble = ChatMessageBubble(
+          item: msg,
+          groupedWithPrevious: groupedPrev,
+          groupedWithNext: groupedNext,
+          onContextMenu: onMessageContextMenu,
+          onLongPress: onMessageLongPress ?? onMessageContextMenu,
+          onToggleReaction: onToggleReaction,
+        );
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1526,14 +1587,20 @@ class ChatMessageList extends StatelessWidget {
             Padding(
               padding:
                   EdgeInsets.only(top: groupedPrev ? 2 : (showDate ? 0 : 10)),
-              child: ChatMessageBubble(
-                item: msg,
-                groupedWithPrevious: groupedPrev,
-                groupedWithNext: groupedNext,
-                onContextMenu: onMessageContextMenu,
-                onLongPress: onMessageLongPress ?? onMessageContextMenu,
-                onToggleReaction: onToggleReaction,
-              ),
+              child: isHighlighted
+                  ? AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppColors.accent.withOpacity(0.55),
+                        ),
+                      ),
+                      child: bubble,
+                    )
+                  : bubble,
             ),
           ],
         );

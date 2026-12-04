@@ -7,6 +7,7 @@ import 'package:ghost_chat/core/services/app_data_service.dart';
 import 'package:ghost_chat/core/services/bot_api_service.dart';
 import 'package:ghost_chat/core/services/kvkk_service.dart';
 import 'package:ghost_chat/core/services/local_message_store.dart';
+import 'package:ghost_chat/core/services/realtime_ws_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -175,6 +176,27 @@ void main() {
       final parsed = jsonDecode(exported) as Map<String, dynamic>;
       expect(parsed['kvkkVersion'], KvkkService.disclosureVersion);
       expect((parsed['consents'] as Map)['marketingConsent'], isFalse);
+    });
+  });
+
+  group('RealtimeWsService & Jump-to-Message UX', () {
+    test('buildWsUri upgrades https to wss and routes /ws path', () {
+      expect(
+        RealtimeWsService.buildWsUri('https://ghost-chat.onrender.com').toString(),
+        'wss://ghost-chat.onrender.com/ws',
+      );
+      expect(
+        RealtimeWsService.buildWsUri('http://localhost:3000').toString(),
+        'ws://localhost:3000/ws',
+      );
+    });
+
+    test('requestOpenChatWith stores and consumes jumpToText once', () {
+      final data = AppDataService.instance;
+      data.requestOpenChatWith('peer_77', jumpToText: 'buluşma saati');
+      expect(data.takePendingChatPeerUid(), 'peer_77');
+      expect(data.takePendingJumpMessageText(), 'buluşma saati');
+      expect(data.takePendingJumpMessageText(), isNull);
     });
   });
 }

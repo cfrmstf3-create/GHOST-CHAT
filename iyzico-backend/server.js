@@ -26,6 +26,7 @@ const { router: mssqlApiRouter } = require('./routes/mssqlApi');
 const { router: moderationApiRouter } = require('./routes/moderationApi');
 const { router: realtimeApiRouter } = require('./routes/realtimeApi');
 const { router: kvkkApiRouter } = require('./routes/kvkkApi');
+const { attachWebSocketServer } = require('./realtime/wsServer');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -187,6 +188,7 @@ function buildHealthPayload() {
     },
     services: {
       mssql: mssqlReady,
+      websocket: true,
       livekit: Boolean(process.env.LIVEKIT_API_SECRET),
       turn: isTurnConfigured(),
       fcmPush: hasFirebaseApp(),
@@ -1068,8 +1070,10 @@ if (require.main === module) {
   server = app.listen(PORT, () => {
     console.log(`🚀 Ghost Chat Backend çalışıyor: ${PORT}`);
     console.log(`🗄️ Aktif veritabanı: ${isMssqlConfigured() ? 'MSSQL (Microsoft SQL Server)' : 'Firestore (fallback)'}`);
+    console.log(`⚡ WebSocket (/ws) + İkili Çerçeve protokolü etkin`);
     console.log(`📦 İyzico URI: ${iyzicoUri}`);
   });
+  attachWebSocketServer(server);
   server.maxHeadersCount = 100;
   server.headersTimeout = 60000;
   server.requestTimeout = 60000;

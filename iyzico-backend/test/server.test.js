@@ -14,7 +14,9 @@ const { escapeLike, normalizeTr } = require('../db/mssqlRepository');
 const { scoreText } = require('../routes/moderationApi');
 const { encodeFrame, decodeFrame } = require('../realtime/binaryFrameCodec');
 const { InMemoryRouter } = require('../realtime/inMemoryRouter');
+const { parseIncomingMessage } = require('../realtime/wsServer');
 const { ALLOWED_REQUEST_TYPES } = require('../routes/kvkkApi');
+const { COLLECTIONS_TO_MIGRATE } = require('../scripts/migrate_firestore_to_mssql');
 
 function requestJson(server, method, path, { headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
@@ -223,4 +225,21 @@ test('KVKK API exposes required Article 11 request types and enforces auth', asy
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('WebSocket frame parser supports binary and JSON; migration excludes Firebase-only collections', () => {
+  const bin = encodeFrame({ type: 'typing', receiverUid: 'u2', typing: true });
+  const parsedBin = parseIncomingMessage(bin, true);
+  assert.equal(parsedBin.binary, true);
+  assert.equal(parsedBin.frame.type, 'typing');
+  assert.equal(parsedBin.frame.typing, true);
+
+  const parsedJson = parseIncomingMessage(JSON.stringify({ type: 'presence', status: 'online' }), false);
+  assert.equal(parsedJson.binary, false);
+  assert.equal(parsedJson.frame.status, 'online');
+
+  assert.equal(COLLECTIONS_TO_MIGRATE.includes('users'), true);
+  assert.equal(COLLECTIONS_TO_MIGRATE.includes('posts'), true);
+  assert.equal(COLLECTIONS_TO_MIGRATE.includes('messages'), false);
+  assert.equal(COLLECTIONS_TO_MIGRATE.includes('notifications'), false);
 });

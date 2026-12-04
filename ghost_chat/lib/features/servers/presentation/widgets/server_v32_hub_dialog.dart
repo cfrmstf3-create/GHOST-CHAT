@@ -399,25 +399,48 @@ class _ServerV32HubDialogState extends State<_ServerV32HubDialog> {
             _botNameCtrl.clear();
             if (mounted) {
               Clipboard.setData(ClipboardData(text: bot.token));
-              showGhostToast(context, 'Bot oluşturuldu, token kopyalandı!');
+              final warnings = BotApiService.auditBotSafety(bot);
+              showGhostToast(
+                context,
+                warnings.isEmpty
+                    ? 'Bot oluşturuldu, token kopyalandı!'
+                    : '⚠️ Bot uyarısı: ${warnings.first}',
+                type: warnings.isEmpty
+                    ? GhostToastType.success
+                    : GhostToastType.warning,
+              );
             }
           },
         ),
         const SizedBox(height: 8),
         for (final b in bots)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text('${b.name} (${b.triggerPrefix})'),
-            subtitle: Text(
-              'Token: ${b.token.substring(0, 12)}...',
-              style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
-            ),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_outline, size: 18),
-              onPressed: () => BotApiService.instance.deleteBot(b.id),
-            ),
-          ),
+          Builder(builder: (_) {
+            final warnings = BotApiService.auditBotSafety(b);
+            final preview =
+                b.token.length > 12 ? '${b.token.substring(0, 12)}...' : b.token;
+            return ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: warnings.isNotEmpty
+                  ? const Icon(Icons.warning_amber_rounded,
+                      color: Colors.amber, size: 20)
+                  : const Icon(Icons.smart_toy_outlined, size: 20),
+              title: Text('${b.name} (${b.triggerPrefix})'),
+              subtitle: Text(
+                warnings.isEmpty
+                    ? 'Token: $preview'
+                    : '⚠️ ${warnings.first}',
+                style: TextStyle(
+                  color: warnings.isEmpty ? AppColors.textMuted : Colors.amber,
+                  fontSize: 11.5,
+                ),
+              ),
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline, size: 18),
+                onPressed: () => BotApiService.instance.deleteBot(b.id),
+              ),
+            );
+          }),
       ],
     );
   }

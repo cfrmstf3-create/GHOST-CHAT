@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
+import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/services/ghost_guard_service.dart';
@@ -150,6 +151,20 @@ class _FeedViewState extends State<FeedView> {
       }
     }
 
+    if (AppDataService.instance.aiModerationEnabled && text.isNotEmpty) {
+      final verdict = AiModerationService.instance.analyzeContent(text);
+      if (verdict.shouldBlock) {
+        if (mounted) {
+          showGhostToast(
+            context,
+            '🛡️ Yapay Zeka Moderasyonu: ${verdict.reasons.isNotEmpty ? verdict.reasons.first : 'Gönderi güvenlik politikasına aykırı bulundu.'}',
+            type: GhostToastType.error,
+          );
+        }
+        return;
+      }
+    }
+
     try {
       AppDataService.instance.addPost(
         text,
@@ -211,22 +226,31 @@ class _FeedViewState extends State<FeedView> {
             data.allUsers.where((u) => u.isRecentlyActive).length +
                 (data.currentUser.isOnline ? 1 : 0);
 
-        final spamFiltered = data.spamFilterEnabled
+        final spamFiltered = (data.spamFilterEnabled || data.aiModerationEnabled)
             ? rawPosts.where((post) {
-                if (SpamDetectionService.isSpamContent(post.content)) {
-                  return false;
+                if (data.aiModerationEnabled) {
+                  final verdict = AiModerationService.instance.analyzeContent(
+                    post.content,
+                    targetId: post.authorUid,
+                  );
+                  if (verdict.shouldBlock) return false;
                 }
-                final author = data.allUsers.firstWhere(
-                  (u) => u.uid == post.authorUid,
-                  orElse: () => GhostUserModel(
-                    uid: post.authorUid,
-                    username: post.authorUsername,
-                    fullName: post.authorName,
-                    email: '',
-                  ),
-                );
-                if (SpamDetectionService.isBotAccount(author)) {
-                  return false;
+                if (data.spamFilterEnabled) {
+                  if (SpamDetectionService.isSpamContent(post.content)) {
+                    return false;
+                  }
+                  final author = data.allUsers.firstWhere(
+                    (u) => u.uid == post.authorUid,
+                    orElse: () => GhostUserModel(
+                      uid: post.authorUid,
+                      username: post.authorUsername,
+                      fullName: post.authorName,
+                      email: '',
+                    ),
+                  );
+                  if (SpamDetectionService.isBotAccount(author)) {
+                    return false;
+                  }
                 }
                 return true;
               }).toList()

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/group_dm_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
@@ -38,9 +39,13 @@ class _GroupDmDialogState extends State<_GroupDmDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final me = AppDataService.instance.currentUser;
-    final allUsers = AppDataService.instance.allUsers
+    final data = AppDataService.instance;
+    final me = data.currentUser;
+    final allUsers = data.allUsers
         .where((u) => u.uid != me.uid)
+        .where((u) => data.groupInvitePolicy == GroupInvitePolicy.everyone ||
+            data.isFollowing(u.uid) ||
+            data.isMutualFollow(u.uid))
         .toList();
 
     return ListenableBuilder(
@@ -152,6 +157,26 @@ class _GroupDmDialogState extends State<_GroupDmDialog> {
             icon: const Icon(Icons.add_rounded, size: 18),
             label: const Text('Grup DM Oluştur'),
             onPressed: () async {
+              final data = AppDataService.instance;
+              if (data.groupInvitePolicy == GroupInvitePolicy.nobody &&
+                  _pickedUids.isNotEmpty) {
+                showGhostToast(
+                  context,
+                  'Grup davet politikanız "Hiç kimse" olarak ayarlı. Ayarlar > Gizlilik\'ten değiştirebilirsiniz.',
+                  type: GhostToastType.warning,
+                );
+                return;
+              }
+              final verdict =
+                  AiModerationService.instance.analyzeContent(_nameCtrl.text);
+              if (verdict.shouldBlock) {
+                showGhostToast(
+                  context,
+                  '🛡️ Grup adı güvenlik filtresi tarafından engellendi.',
+                  type: GhostToastType.error,
+                );
+                return;
+              }
               final g = await GroupDmService.instance.createGroup(
                 name: _nameCtrl.text,
                 memberUids: [me.uid, ..._pickedUids],

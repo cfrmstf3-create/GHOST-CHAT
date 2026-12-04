@@ -503,3 +503,58 @@ chmod +x penetration-test.sh
 ---
 
 **UYARI:** Bu testler sadece kendi sunucunuzda yapılmalıdır! Başkasının sistemine izinsiz test yapmak yasadışıdır.
+
+
+---
+
+## 9️⃣ MSSQL (T-SQL), KVKK, AI Moderasyon ve WebSocket Güvenlik Testleri (v3.9.0)
+
+### Test 9.1: MSSQL Parametreli Arama SQL Injection Koruması
+```bash
+# Arama parametresine T-SQL injection + LIKE wildcard enjeksiyonu
+curl -G "$TARGET_URL/api/db/search" \
+  -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
+  --data-urlencode "q='; DROP TABLE dbo.users; --"
+
+# Beklenen: 200 OK ve boş sonuç (parametreli T-SQL + escapeLike nedeniyle sorgu kırılmaz)
+```
+
+### Test 9.2: Koleksiyon Beyaz Liste & Firebase-Only İzolasyon Testi
+```bash
+# MSSQL API üzerinden Firebase'de kalması gereken mesaj/bildirim koleksiyonuna yazma denemesi
+curl -X PUT "$TARGET_URL/api/db/doc/messages/hack_1" \
+  -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"data":{"text":"bypass"}}'
+
+# Beklenen: 400 Bad Request (validateCollectionPath reddeder)
+
+# Path Traversal denemesi
+curl -X GET "$TARGET_URL/api/db/doc/users/..%2F..%2Fadmin" \
+  -H "Authorization: Bearer $FIREBASE_ID_TOKEN"
+
+# Beklenen: 400 Bad Request
+```
+
+### Test 9.3: Başka Kullanıcının Profilini Değiştirme (IDOR) Testi
+```bash
+curl -X PUT "$TARGET_URL/api/db/doc/users/OTHER_USER_UID" \
+  -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"merge":true,"data":{"isVerified":true}}'
+
+# Beklenen: 403 Forbidden
+```
+
+### Test 9.4: KVKK Yetkisiz Erişim & Silme Testi
+```bash
+curl -X POST "$TARGET_URL/api/kvkk/delete-account" \
+  -H "Content-Type: application/json" \
+  -d '{"uid":"victim_uid"}'
+
+# Beklenen: 401 Unauthorized (token olmadan silme imkânsız; token olsa da yalnızca req.user.uid silinir)
+```
+
+### Test 9.5: WebSocket (`/ws`) Kimliksiz Bağlantı & Flood Koruması
+- Token olmadan `wss://<host>/ws` bağlantısı açıldığında 10 saniye içinde `4001 Auth timeout` ile kapatılır.
+- 5 saniye içinde 30'dan fazla ikili/JSON çerçeve gönderildiğinde `rate_limited` döner; sunucudaki diğer bağlantılar süpervizör hata izolasyonu sayesinde etkilenmez.

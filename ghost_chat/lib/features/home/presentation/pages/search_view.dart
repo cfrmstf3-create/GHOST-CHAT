@@ -542,7 +542,10 @@ class _SearchViewState extends State<SearchView> {
                                                   if (peerUser != null) {
                                                     data.addContact(peerUser);
                                                   }
-                                                  data.requestOpenChatWith(hit.peerUid);
+                                                  data.requestOpenChatWith(
+                                                    hit.peerUid,
+                                                    jumpToText: hit.text,
+                                                  );
                                                   widget.onOpenChat();
                                                 },
                                               ),
