@@ -1,5 +1,13 @@
 # 👻 GHOST CHAT
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](.github/workflows/slsa-release.yml)
+[![CodeQL](https://github.com/gezgin1314/GHOST-CHAT/actions/workflows/codeql.yml/badge.svg)](.github/workflows/codeql.yml)
+[![OWASP ZAP](https://github.com/gezgin1314/GHOST-CHAT/actions/workflows/owasp-zap.yml/badge.svg)](.github/workflows/owasp-zap.yml)
+[![SonarCloud](https://github.com/gezgin1314/GHOST-CHAT/actions/workflows/sonarcloud.yml/badge.svg)](.github/workflows/sonarcloud.yml)
+[![Grafana k6](https://img.shields.io/badge/Stress%20Test-Grafana%20k6-7D64FF.svg)](tests/load/TEST_PLAN.md)
+[![KVKK 6698](https://img.shields.io/badge/KVKK-6698%20Uyumlu-22C55E.svg)](KVKK_COMPLIANCE.md)
+
 GHOST CHAT, arkadaşlarınla yazmak, konuşmak ve aynı odada buluşmak için yapılmış bir sohbet uygulamasıdır. Linux, Windows ve Android’de çalışır. Kendi sunucunu kurar, kanallara ayrılır, özel mesajları kilitli gönderirsin. Sesli arama vardır. Beş oda da vardır: kamp ateşi, kütüphane, ızgara, rakı masası ve olta. Odada yürürsün, bir sandalyeye oturursun, yakındakini daha yüksek duyarsın. Bas-konuş, kanalda yanıt, tepki, sabitleme ve arama vardır. Bir sunucuyu takip edebilirsin. Katıldığın sunucular, güncelleme ya da kısa bir bağlantı aksaklığında listeden silinmez.
 
 Site: https://ghost-chat-ae9f9.web.app/

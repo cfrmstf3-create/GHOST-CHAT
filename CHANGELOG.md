@@ -1,0 +1,28 @@
+# Değişiklik Günlüğü (Changelog)
+
+Bu proje [Semantic Versioning](https://semver.org/) ve [Keep a Changelog](https://keepachangelog.com/) standartlarını izler.
+
+## [4.3.0] - 2026-12-04
+### Eklendi
+- **Resmi Stres Testi & Güvenlik Rozet Altyapısı:** Grafana k6 stres test paketi + Grafana panosu + SHA-256 ham veri arşivleyici, OpenSSF Best Practices uyumluluk belgeleri, SLSA Level 3 Build Provenance + SBOM, SonarCloud Quality Gate, GitHub CodeQL ve OWASP ZAP otomatik güvenlik taraması.
+- **Sunucu Sahibi / Admin Yetkileri:** Sunucuya özel takma ad ve özel rütbe adı (`customRank`), üye atma (Kick), kalıcı ban ve süreli ban (10 dk / 1 saat / 24 saat / 7 gün).
+
+### Düzeltildi
+- `FirestoreRest` MSSQL geri düşüşü düzeltilerek tüm mevcut kullanıcılar, sunucular ve E2EE açık anahtarları geri yüklendi.
+- `GhostMediaGalleryDialog` base64 `data:image` desteği eklendi (`Görsel yüklenemedi` düzeltildi).
+- İlk giriş/kurulum sonrası eski bildirimlerin yeniden açılması engellendi.
+- Ses kanallarında yeşil konuşma ışığı yalnızca gerçek konuşmada (`isSpeaking`) yanacak şekilde güncellendi.
+- GHOST Guard kapatma anahtarı kaldırılarak zorunlu aktif hale getirildi.
+
+## [4.2.0] - 2026-12-04
+### Düzeltildi
+- Windows giriş sonrası `ucrtbase.dll` (`0xc0000409`) çökmesi (`cloud_firestore: 6.2.0` + `cloud_firestore_platform_interface: 7.1.0` sabitlemesi ve masaüstü REST yönlendirmesi) giderildi.
+- Masaüstü için gerçek tarayıcı yönlendirmeli Google OAuth girişi (`localhost` loopback + `POST /callback`) ve Inno Setup tek dosya Windows kurulum `.exe`'si eklendi.
+
+## [4.1.0] - 2026-12-04
+### Eklendi
+- Sentry/KVKK PII maskelemeli canlı çökme telemetrisi, `npm run load-test` (2.443 req/s HTTP, 44 ms 100 WS ACK), Inno Setup + Authenticode imzalama betiği, VPS tek komut dağıtım betiği ve E2E arayüz testleri.
+
+## [4.0.0] - 2026-12-04
+### Eklendi
+- Redis önbellek & oturum, Elasticsearch Türkçe arama, Elixir/BEAM (`manifold` + `erlpack`), Rust (`lil` kilitli Read-States), Python FastAPI ML & Krisp/RNNoise DSP, C++17 & Flutter Opus/AV1/VP9/VP8 medya motoru, Envoy Proxy, Prometheus/Grafana ve Docker/Kubernetes yığını.

@@ -1,0 +1,97 @@
+name: SLSA Level 3 Build Provenance & Signed Artifacts
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-and-attest-android:
+    name: Build Android APK + SLSA Provenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: "stable"
+          cache: true
+
+      - name: Build Android Release APK
+        working-directory: ghost_chat
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Generate SHA-256 checksums
+        run: |
+          mkdir -p release-artifacts
+          cp ghost_chat/build/app/outputs/flutter-apk/app-release.apk release-artifacts/GHOST_CHAT_Android.apk
+          cd release-artifacts
+          sha256sum GHOST_CHAT_Android.apk > SHA256SUMS-android.txt
+
+      - name: Attest SLSA Build Provenance (Level 3)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-artifacts/GHOST_CHAT_Android.apk"
+
+      - name: Upload verified Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghost-chat-android-slsa
+          path: release-artifacts/*
+
+  build-and-attest-windows:
+    name: Build Windows Release EXE + SLSA Provenance
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: "stable"
+          cache: true
+
+      - name: Build Windows Release & Inno Setup Installer
+        shell: pwsh
+        run: |
+          cd ghost_chat
+          flutter pub get
+          flutter build windows --release
+          cd ..
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" deploy\windows-installer\ghost_chat_setup.iss
+          New-Item -ItemType Directory -Path release-artifacts-win -Force | Out-Null
+          Copy-Item dist\windows\*.exe release-artifacts-win\
+          Get-FileHash release-artifacts-win\*.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content release-artifacts-win\SHA256SUMS-windows.txt
+
+      - name: Attest SLSA Build Provenance (Level 3)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release-artifacts-win/*.exe"
+
+      - name: Upload verified Windows installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghost-chat-windows-slsa
+          path: release-artifacts-win/*

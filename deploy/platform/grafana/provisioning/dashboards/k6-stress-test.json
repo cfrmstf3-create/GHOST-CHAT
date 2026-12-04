@@ -1,0 +1,58 @@
+{
+  "title": "Ghost Chat — Grafana k6 Resmi Stres Testi",
+  "uid": "ghost-chat-k6-stress",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Aktif Sanal Kullanıcı (VUs)",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "k6_vus", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "İstek / Saniye (RPS)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "rate(k6_http_reqs_total[30s])", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "P95 Gecikme (ms)",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "k6_http_req_duration_p95", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Hata Oranı (%)",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "k6_http_req_failed_rate * 100", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Gecikme Eğrisi (P50 / P95 / P99) vs Kırılma Noktası",
+      "gridPos": { "x": 0, "y": 4, "w": 16, "h": 8 },
+      "targets": [
+        { "expr": "k6_http_req_duration_p50", "legendFormat": "P50", "refId": "A" },
+        { "expr": "k6_http_req_duration_p95", "legendFormat": "P95", "refId": "B" },
+        { "expr": "k6_http_req_duration_p99", "legendFormat": "P99", "refId": "C" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "WebSocket Bağlantı Başarısı & Kırılma Hataları",
+      "gridPos": { "x": 16, "y": 4, "w": 8, "h": 8 },
+      "targets": [
+        { "expr": "k6_ghost_ws_success_rate * 100", "legendFormat": "WS Başarı %", "refId": "A" },
+        { "expr": "rate(k6_ghost_breakpoint_errors_total[30s])", "legendFormat": "Hata/sn", "refId": "B" }
+      ]
+    }
+  ]
+}
