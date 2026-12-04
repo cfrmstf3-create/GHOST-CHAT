@@ -1328,9 +1328,12 @@ class _SettingsViewState extends State<SettingsView> {
             _SwitchRow(
               title: 'Gürültü engelleme',
               subtitle:
-                  'Klavye sesi ve ortam gürültüsünü filtreler. Sonraki odaya girişte uygulanır.',
+                  'Klavye sesi ve ortam gürültüsünü yapay zeka destekli filtreler.',
               value: data.noiseSuppression,
-              onChanged: data.setNoiseSuppression,
+              onChanged: (v) {
+                data.setNoiseSuppression(v);
+                MediaCodecOptimizer.instance.setAiNoiseSuppression(v);
+              },
             ),
             _SwitchRow(
               title: 'Otomatik ses kazancı',
@@ -1339,65 +1342,6 @@ class _SettingsViewState extends State<SettingsView> {
               onChanged: data.setAutoGain,
             ),
           ],
-        ),
-        AnimatedBuilder(
-          animation: MediaCodecOptimizer.instance,
-          builder: (context, _) {
-            final codecOpt = MediaCodecOptimizer.instance;
-            return _SettingsGroup(
-              title: 'Medya Motoru (Opus / AV1 / VP9 / VP8 / AI)',
-              children: [
-                _SwitchRow(
-                  title: 'Opus Düşük Gecikme + FEC/DTX',
-                  subtitle:
-                      'Sesli sohbetlerde 10ms paketleme, paket kaybı onarımı ve sessizlikte bant tasarrufu.',
-                  value: codecOpt.opusLowLatency,
-                  onChanged: codecOpt.setOpusLowLatency,
-                ),
-                _SwitchRow(
-                  title: 'AI Gürültü Engelleme (Krisp / RNNoise Modu)',
-                  subtitle:
-                      'Derin öğrenme tabanlı arka plan klavye, fan ve ortam gürültüsü bastırma.',
-                  value: codecOpt.aiNoiseSuppression,
-                  onChanged: codecOpt.setAiNoiseSuppression,
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Tercih Edilen Video & Ekran Paylaşımı Kodeki',
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final opt in const [
-                            (PreferredVideoCodec.av1, 'AV1 (En yüksek verimlilik)'),
-                            (PreferredVideoCodec.vp9, 'VP9 (Dengeli)'),
-                            (PreferredVideoCodec.vp8, 'VP8 (Maksimum uyumluluk)'),
-                          ])
-                            ChoiceChip(
-                              label: Text(opt.$2),
-                              selected: codecOpt.preferredVideoCodec == opt.$1,
-                              onSelected: (_) =>
-                                  codecOpt.setPreferredVideoCodec(opt.$1),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
         ),
       ],
     );
