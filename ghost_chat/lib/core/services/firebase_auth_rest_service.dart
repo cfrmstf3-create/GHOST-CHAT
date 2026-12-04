@@ -92,14 +92,18 @@ class FirebaseAuthRestService {
     String? fallbackDisplayName,
     String? fallbackPhotoUrl,
   }) async {
-    // 1. Native FirebaseAuth mevcutsa doğrudan credential ile oturum açmayı dene
-    if (!kIsWeb && !Platform.isLinux) {
+    // 1. Yalnızca mobil (Android/iOS) native FirebaseAuth credential kullanır;
+    // Windows/Linux C++ Firebase SDK web Google token'ında kilitlenebildiği için
+    // masaüstünde doğrudan güvenli HTTP REST `accounts:signInWithIdp` kullanılır.
+    if (!kIsWeb && !Platform.isLinux && !Platform.isWindows) {
       try {
         final credential = GoogleAuthProvider.credential(
           idToken: idToken,
           accessToken: accessToken,
         );
-        final cred = await FirebaseAuth.instance.signInWithCredential(credential);
+        final cred = await FirebaseAuth.instance
+            .signInWithCredential(credential)
+            .timeout(const Duration(seconds: 12));
         final fbUser = cred.user;
         if (fbUser != null) {
           return await _fetchOrInitFirestoreUser(
@@ -114,7 +118,7 @@ class FirebaseAuthRestService {
       }
     }
 
-    // 2. Firebase Auth REST API: accounts:signInWithIdp
+    // 2. Firebase Auth REST API: accounts:signInWithIdp (Windows / Linux / Fallback)
     final postParts = <String>['providerId=google.com'];
     if (idToken != null && idToken.isNotEmpty) {
       postParts.add('id_token=${Uri.encodeQueryComponent(idToken)}');
@@ -125,16 +129,18 @@ class FirebaseAuthRestService {
 
     final url = Uri.parse(
         'https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$_apiKey');
-    final response = await SecureHttp.client.post(
-      url,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'postBody': postParts.join('&'),
-        'requestUri': 'https://ghost-chat-ae9f9.web.app',
-        'returnIdpCredential': true,
-        'returnSecureToken': true,
-      }),
-    );
+    final response = await SecureHttp.client
+        .post(
+          url,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'postBody': postParts.join('&'),
+            'requestUri': 'http://localhost',
+            'returnIdpCredential': true,
+            'returnSecureToken': true,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
 
     final data = jsonDecode(response.body);
     if (response.statusCode != 200) {
