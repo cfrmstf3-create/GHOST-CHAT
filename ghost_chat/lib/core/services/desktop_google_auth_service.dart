@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -7,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 /// Masaüstü (Windows / Linux / macOS) için tarayıcı tabanlı gerçek Google OAuth 2.0 sonucu.
 class DesktopGoogleAuthResult {
+  final String? uid;
   final String? idToken;
   final String? accessToken;
   final String? firebaseIdToken;
@@ -16,6 +18,7 @@ class DesktopGoogleAuthResult {
   final String? photoUrl;
 
   const DesktopGoogleAuthResult({
+    this.uid,
     this.idToken,
     this.accessToken,
     this.firebaseIdToken,
@@ -26,6 +29,7 @@ class DesktopGoogleAuthResult {
   });
 
   bool get hasTokens =>
+      (firebaseIdToken != null && firebaseIdToken!.isNotEmpty) ||
       (idToken != null && idToken!.isNotEmpty) ||
       (accessToken != null && accessToken!.isNotEmpty);
 }
@@ -34,11 +38,9 @@ class DesktopGoogleAuthResult {
 ///
 /// 1. `http://localhost:<rastgele_port>` üzerinde tek kullanımlık yerel HTTP
 ///    sunucusu başlatır (`localhost`, Firebase Auth'ta varsayılan yetkili alan adıdır).
-/// 2. Kullanıcının tarayıcısında `http://localhost:<port>/start` açılır; uzak
-///    sunucuya/hosting'e ihtiyaç duymadan resmi Firebase + Google Hesap Seçici
-///    penceresini başlatır.
-/// 3. Kullanıcı Google hesabını seçtiğinde token'lar CSRF `state` doğrulamasıyla
-///    `http://localhost:<port>/callback` adresine döner ve uygulama oturumu açar.
+/// 2. Tarayıcıda resmi Firebase + Google Hesap Seçici açılır.
+/// 3. Kullanıcı hesabını seçtiğinde tarayıcı `POST /callback` (JSON + CSRF `state`)
+///    ile doğrulanmış Firebase JWT + Google token'larını doğrudan uygulamaya iletir.
 class DesktopGoogleAuthService {
   DesktopGoogleAuthService._();
 
@@ -54,7 +56,6 @@ class DesktopGoogleAuthService {
     return List.generate(32, (_) => chars[rng.nextInt(chars.length)]).join();
   }
 
-  /// Klasik tarayıcı yönlendirmeli Google girişini başlatır ve sonucu bekler.
   static Future<DesktopGoogleAuthResult?> signInWithBrowser({
     Duration timeout = const Duration(minutes: 3),
   }) async {
@@ -65,7 +66,6 @@ class DesktopGoogleAuthService {
     final state = _randomState();
     final completer = Completer<DesktopGoogleAuthResult?>();
 
-    // `localhost` Firebase Auth'ta varsayılan yetkili alan adıdır (127.0.0.1 yerine).
     final authUri = Uri.parse('http://localhost:$port/start?state=$state');
 
     final sub = server.listen((HttpRequest req) async {
@@ -79,45 +79,34 @@ class DesktopGoogleAuthService {
           return;
         }
 
-        if (req.uri.path == '/callback') {
-          final params = req.uri.queryParameters;
+        if (req.uri.path == '/callback' && req.method == 'POST') {
+          final bodyText = await utf8.decoder.bind(req).join();
+          final payload = jsonDecode(bodyText) as Map<String, dynamic>;
 
-          if (params['state'] != state) {
+          if (payload['state'] != state) {
             req.response
               ..statusCode = HttpStatus.forbidden
-              ..headers.contentType = ContentType.html
-              ..write(
-                  _resultHtml(false, 'Güvenlik doğrulaması (state) eşleşmedi.'));
+              ..headers.contentType = ContentType.json
+              ..write(jsonEncode({'ok': false, 'error': 'state_mismatch'}));
             await req.response.close();
-            return;
-          }
-
-          if (params['error'] != null && params['error']!.isNotEmpty) {
-            req.response
-              ..statusCode = HttpStatus.ok
-              ..headers.contentType = ContentType.html
-              ..write(_resultHtml(
-                  false, 'Google girişi iptal edildi: ${params['error']}'));
-            await req.response.close();
-            if (!completer.isCompleted) completer.complete(null);
             return;
           }
 
           final result = DesktopGoogleAuthResult(
-            idToken: params['id_token'],
-            accessToken: params['access_token'],
-            firebaseIdToken: params['firebase_id_token'],
-            firebaseRefreshToken: params['refresh_token'],
-            email: params['email'],
-            displayName: params['name'],
-            photoUrl: params['photo'],
+            uid: payload['uid']?.toString(),
+            idToken: payload['id_token']?.toString(),
+            accessToken: payload['access_token']?.toString(),
+            firebaseIdToken: payload['firebase_id_token']?.toString(),
+            firebaseRefreshToken: payload['refresh_token']?.toString(),
+            email: payload['email']?.toString(),
+            displayName: payload['name']?.toString(),
+            photoUrl: payload['photo']?.toString(),
           );
 
           req.response
             ..statusCode = HttpStatus.ok
-            ..headers.contentType = ContentType.html
-            ..write(_resultHtml(true,
-                'Google ile giriş tamamlandı! Ghost Chat uygulamasına dönebilirsiniz.'));
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'ok': true}));
           await req.response.close();
 
           if (!completer.isCompleted) {
@@ -130,6 +119,12 @@ class DesktopGoogleAuthService {
         await req.response.close();
       } catch (e) {
         debugPrint('DesktopGoogleAuthService callback error: $e');
+        try {
+          req.response
+            ..statusCode = HttpStatus.internalServerError
+            ..write('error');
+          await req.response.close();
+        } catch (_) {}
       }
     });
 
@@ -171,6 +166,7 @@ class DesktopGoogleAuthService {
       background: #6366F1; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
     }
     button:hover { background: #4F46E5; }
+    .ok { color: #4ADE80; font-weight: 600; }
     .err { color: #F87171; margin-top: 14px; font-size: 13px; word-break: break-word; }
   </style>
 </head>
@@ -207,19 +203,33 @@ class DesktopGoogleAuthService {
         const result = await signInWithPopup(auth, provider);
         const cred = GoogleAuthProvider.credentialFromResult(result);
         const user = result.user;
-        const cb = new URL('http://localhost:$port/callback');
-        cb.searchParams.set('state', '$state');
-        if (cred?.idToken) cb.searchParams.set('id_token', cred.idToken);
-        if (cred?.accessToken) cb.searchParams.set('access_token', cred.accessToken);
-        if (user?.email) cb.searchParams.set('email', user.email);
-        if (user?.displayName) cb.searchParams.set('name', user.displayName);
-        if (user?.photoURL) cb.searchParams.set('photo', user.photoURL);
-        statusEl.textContent = 'Giriş başarılı! Ghost Chat uygulamasına yönlendiriliyorsunuz...';
-        window.location.replace(cb.toString());
+        const firebaseIdToken = await user.getIdToken();
+
+        statusEl.textContent = 'Oturum Ghost Chat uygulamasına aktarılıyor...';
+        const resp = await fetch('http://localhost:$port/callback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            state: '$state',
+            uid: user.uid || '',
+            firebase_id_token: firebaseIdToken || '',
+            refresh_token: user.refreshToken || '',
+            id_token: cred?.idToken || '',
+            access_token: cred?.accessToken || '',
+            email: user.email || '',
+            name: user.displayName || '',
+            photo: user.photoURL || '',
+          }),
+        });
+        if (!resp.ok) throw new Error('Uygulama yanıt vermedi (' + resp.status + ')');
+
+        btn.style.display = 'none';
+        statusEl.className = 'ok';
+        statusEl.textContent = '✅ Google ile giriş tamamlandı! Ghost Chat uygulamasına dönebilirsiniz, bu sekmeyi kapatabilirsiniz.';
       } catch (e) {
         btn.disabled = false;
         errEl.textContent = e?.message || String(e);
-        statusEl.textContent = 'Google penceresi açılamadı veya iptal edildi. Tekrar deneyin.';
+        statusEl.textContent = 'Google girişi tamamlanamadı. Tekrar deneyebilirsiniz.';
       }
     }
 
@@ -227,17 +237,5 @@ class DesktopGoogleAuthService {
   </script>
 </body>
 </html>
-''';
-
-  static String _resultHtml(bool ok, String message) => '''
-<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><title>Ghost Chat - Google Giriş</title></head>
-<body style="background:#0B0E14;color:#F8FAFC;font-family:-apple-system,Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-  <div style="background:#141923;border:1px solid ${ok ? '#22C55E' : '#EF4444'};border-radius:16px;padding:32px 36px;max-width:420px;text-align:center;">
-    <div style="font-size:40px;margin-bottom:12px;">${ok ? '✅' : '⚠️'}</div>
-    <h2 style="margin:0 0 10px 0;">Ghost Chat</h2>
-    <p style="color:#CBD5E1;line-height:1.5;margin:0;">$message</p>
-    <p style="color:#64748B;font-size:12px;margin-top:16px;">Bu sekmeyi kapatabilirsiniz.</p>
-  </div>
-</body></html>
 ''';
 }

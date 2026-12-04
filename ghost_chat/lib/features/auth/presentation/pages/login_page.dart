@@ -240,6 +240,9 @@ class _LoginPageState extends State<LoginPage> {
           return;
         }
         final loggedInUser = await FirebaseAuthRestService.signInWithGoogleTokens(
+          uid: browserResult.uid,
+          firebaseIdToken: browserResult.firebaseIdToken,
+          firebaseRefreshToken: browserResult.firebaseRefreshToken,
           idToken: browserResult.idToken,
           accessToken: browserResult.accessToken,
           fallbackEmail: browserResult.email,

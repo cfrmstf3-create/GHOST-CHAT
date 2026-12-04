@@ -22,8 +22,10 @@ class FirebaseAuthRestService {
     required String email,
     required String password,
   }) async {
-    // 1. Eğer Linux değilse standart FirebaseAuth dene
-    if (!kIsWeb && !Platform.isLinux) {
+    // 1. Yalnızca mobilde (Android/iOS) native FirebaseAuth kullan;
+    // Windows/Linux'ta C++ FirebaseAuth plugin'i unknown-error/takılma üretebildiği
+    // için doğrudan saf HTTP REST API kullanılır.
+    if (!kIsWeb && !Platform.isLinux && !Platform.isWindows) {
       try {
         final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
           email: email.trim(),
@@ -86,12 +88,42 @@ class FirebaseAuthRestService {
   /// Masaüstü tarayıcı OAuth2 akışından dönen Google `idToken` / `accessToken` ile
   /// Firebase Auth (`accounts:signInWithIdp`) oturumu açar.
   static Future<GhostUserModel> signInWithGoogleTokens({
+    String? uid,
+    String? firebaseIdToken,
+    String? firebaseRefreshToken,
     String? idToken,
     String? accessToken,
     String? fallbackEmail,
     String? fallbackDisplayName,
     String? fallbackPhotoUrl,
   }) async {
+    // 0. Masaüstü tarayıcı Firebase signInWithPopup'tan doğrudan doğrulanmış
+    //    Firebase ID Token + UID geldiyse, C++ SDK veya ek IDP turu olmadan
+    //    anında oturumu kaydet ve kullanıcı profilini yükle.
+    if (firebaseIdToken != null &&
+        firebaseIdToken.isNotEmpty &&
+        uid != null &&
+        uid.isNotEmpty) {
+      await AuthTokenManager.instance.saveFromAuthResponse({
+        'idToken': firebaseIdToken,
+        if (firebaseRefreshToken != null && firebaseRefreshToken.isNotEmpty)
+          'refreshToken': firebaseRefreshToken,
+        'localId': uid,
+        'expiresIn': '3600',
+      });
+      final email = (fallbackEmail != null && fallbackEmail.isNotEmpty)
+          ? fallbackEmail
+          : '$uid@gmail.com';
+      return _fetchOrInitFirestoreUser(
+        uid: uid,
+        email: email,
+        displayName: (fallbackDisplayName != null && fallbackDisplayName.isNotEmpty)
+            ? fallbackDisplayName
+            : null,
+        photoUrl: fallbackPhotoUrl,
+      );
+    }
+
     // 1. Yalnızca mobil (Android/iOS) native FirebaseAuth credential kullanır;
     // Windows/Linux C++ Firebase SDK web Google token'ında kilitlenebildiği için
     // masaüstünde doğrudan güvenli HTTP REST `accounts:signInWithIdp` kullanılır.
@@ -153,14 +185,14 @@ class FirebaseAuthRestService {
           .saveFromAuthResponse(Map<String, dynamic>.from(data));
     }
 
-    final uid = (data['localId'] ?? '').toString();
-    final email = (data['email'] ?? fallbackEmail ?? '$uid@gmail.com').toString();
+    final resolvedUid = (data['localId'] ?? '').toString();
+    final email = (data['email'] ?? fallbackEmail ?? '$resolvedUid@gmail.com').toString();
     final displayName =
         (data['displayName'] ?? data['fullName'] ?? fallbackDisplayName ?? '').toString();
     final photoUrl = (data['photoUrl'] ?? fallbackPhotoUrl)?.toString();
 
     return _fetchOrInitFirestoreUser(
-      uid: uid,
+      uid: resolvedUid,
       email: email,
       displayName: displayName.isNotEmpty ? displayName : null,
       photoUrl: photoUrl,
@@ -174,8 +206,10 @@ class FirebaseAuthRestService {
     required String username,
     String? fullName,
   }) async {
-    // 1. Eğer Linux değilse standart FirebaseAuth dene
-    if (!kIsWeb && !Platform.isLinux) {
+    // 1. Yalnızca mobilde (Android/iOS) native FirebaseAuth kullan;
+    // Windows/Linux'ta C++ FirebaseAuth plugin'i unknown-error/takılma üretebildiği
+    // için doğrudan saf HTTP REST API kullanılır.
+    if (!kIsWeb && !Platform.isLinux && !Platform.isWindows) {
       try {
         final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
           email: email.trim(),
@@ -448,8 +482,8 @@ class FirebaseAuthRestService {
     required String currentPassword,
     required String newPassword,
   }) async {
-    // 1. Eğer Linux değilse ve FirebaseAuth aktifse standart yöntem dene
-    if (!kIsWeb && !Platform.isLinux) {
+    // 1. Yalnızca mobilde native FirebaseAuth reauth/updatePassword kullan
+    if (!kIsWeb && !Platform.isLinux && !Platform.isWindows) {
       try {
         final currentUser = FirebaseAuth.instance.currentUser;
         if (currentUser != null && currentUser.email != null) {
