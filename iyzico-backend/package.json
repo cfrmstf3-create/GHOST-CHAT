@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/server.test.js",
+    "load-test": "node scripts/load_test.js",
     "migrate:mssql": "node scripts/migrate_firestore_to_mssql.js"
   },
   "engines": {

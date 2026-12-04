@@ -28,6 +28,8 @@ const { router: realtimeApiRouter } = require('./routes/realtimeApi');
 const { router: kvkkApiRouter } = require('./routes/kvkkApi');
 const { router: readStatesApiRouter, getRustBaseUrl } = require('./routes/readStatesApi');
 const { router: searchEsApiRouter } = require('./routes/searchEsApi');
+const { router: telemetryApiRouter } = require('./routes/telemetryApi');
+const { router: rtcApiRouter, signLiveKitJwt } = require('./routes/rtcApi');
 const { attachWebSocketServer } = require('./realtime/wsServer');
 const redisCache = require('./infra/redisCache');
 const esClient = require('./infra/elasticsearchClient');
@@ -119,6 +121,13 @@ const corsOptions = {
 
 app.use(cors(corsOptions));
 app.use(metrics.metricsMiddleware);
+
+// Sağlık kontrolü ve Prometheus metrikleri hız sınırlayıcıdan (speedLimiter) önce servis edilir
+app.get('/metrics', (req, res) => {
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(metrics.renderPrometheusMetrics());
+});
+
 app.use(speedLimiter);
 
 // Firebase Admin SDK (v14 modular API)
@@ -221,12 +230,8 @@ app.use('/api/realtime', realtimeApiRouter);
 app.use('/api/kvkk', kvkkApiRouter);
 app.use('/api/read-states', readStatesApiRouter);
 app.use('/api/search', searchEsApiRouter);
-
-// Prometheus metrik uç noktası (Envoy / Prometheus scraping)
-app.get('/metrics', (req, res) => {
-  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
-  res.send(metrics.renderPrometheusMetrics());
-});
+app.use('/api/telemetry', telemetryApiRouter);
+app.use('/api', rtcApiRouter);
 
 // Health check
 app.get('/', generalLimiter, (req, res) => {
@@ -774,14 +779,6 @@ app.post('/api/upload', authMiddleware, uploadMiddleware, scanMiddleware, async 
       return res.status(400).json({ success: false, error: 'Dosya yüklenmedi' });
     }
 
-    if (isMssqlConfigured()) {
-      const status = await mssqlRepo.getSupporterStatus(userId);
-      return res.json({
-        success: true,
-        ...status,
-      });
-    }
-
     if (!hasFirebaseApp()) {
       return res.status(500).json({ success: false, error: 'Veritabanı bağlantısı yok' });
     }
@@ -817,160 +814,6 @@ app.post('/api/upload', authMiddleware, uploadMiddleware, scanMiddleware, async 
       success: false,
       error: 'Dosya yükleme hatası',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined,
-    });
-  }
-});
-
-// LiveKit SFU (500 kişilik ses/video) için güvenli JWT oda jetonu üretici.
-// API Secret yalnızca sunucu ortam değişkeninde (LIVEKIT_API_SECRET) tutulur.
-function signLiveKitJwt({ apiKey, apiSecret, identity, name, room, ttlSeconds = 3600 }) {
-  const b64url = (obj) =>
-    Buffer.from(JSON.stringify(obj))
-      .toString('base64')
-      .replace(/=/g, '')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_');
-  const now = Math.floor(Date.now() / 1000);
-  const header = b64url({ alg: 'HS256', typ: 'JWT' });
-  const payload = b64url({
-    iss: apiKey,
-    sub: identity,
-    name: name || identity,
-    nbf: now - 5,
-    exp: now + ttlSeconds,
-    video: {
-      roomJoin: true,
-      room,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true,
-    },
-  });
-  const sig = crypto
-    .createHmac('sha256', apiSecret)
-    .update(`${header}.${payload}`)
-    .digest('base64')
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
-  return `${header}.${payload}.${sig}`;
-}
-
-app.post('/api/livekit/token', authMiddleware, generalLimiter, (req, res) => {
-  const apiKey = process.env.LIVEKIT_API_KEY || 'APIHb2jotQtbZz5';
-  const apiSecret = process.env.LIVEKIT_API_SECRET || '';
-  const livekitUrl =
-    process.env.LIVEKIT_URL || 'wss://ghost-chat-9ek9qk4e.livekit.cloud';
-
-  if (!apiSecret) {
-    return res.status(503).json({
-      success: false,
-      error: 'LIVEKIT_API_SECRET sunucuda tanımlı değil.',
-    });
-  }
-
-  const room = String(req.body?.room || '').trim().slice(0, 128);
-  const participantName = String(
-    req.body?.name || req.user?.name || req.user?.uid || 'ghost'
-  )
-    .trim()
-    .slice(0, 64);
-
-  if (!room) {
-    return res.status(400).json({ success: false, error: 'Oda adı gerekli.' });
-  }
-
-  const token = signLiveKitJwt({
-    apiKey,
-    apiSecret,
-    identity: req.user.uid,
-    name: participantName,
-    room,
-  });
-
-  return res.json({
-    success: true,
-    url: livekitUrl,
-    token,
-    room,
-    identity: req.user.uid,
-  });
-});
-
-// Dinamik WebRTC TURN kimlik bilgileri (Spark planı uyumlu — Blaze gerektirmez).
-// Öncelik sırası:
-// 1. Cloudflare Calls TURN (1 TB/ay ücretsiz)
-// 2. Metered TURN API (50 GB/ay ücretsiz)
-// 3. Doğrudan TURN_URL / TURN_USERNAME / TURN_CREDENTIAL ortam değişkenleri
-app.get('/api/turn/credentials', authMiddleware, generalLimiter, async (req, res) => {
-  try {
-    const cfTokenId = (process.env.CLOUDFLARE_TURN_TOKEN_ID || '').trim();
-    const cfApiToken = (process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
-    if (cfTokenId && cfApiToken) {
-      const cfResp = await fetch(
-        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate-ice-servers`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cfApiToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ ttl: 3600 }),
-          signal: AbortSignal.timeout(6000),
-        }
-      );
-      if (cfResp.ok) {
-        const data = await cfResp.json();
-        const iceServers = Array.isArray(data?.iceServers) ? data.iceServers : [];
-        if (iceServers.length > 0) {
-          return res.json({ success: true, provider: 'cloudflare', iceServers });
-        }
-      }
-    }
-
-    const meteredDomain = (process.env.METERED_DOMAIN || '').trim();
-    const meteredApiKey = (process.env.METERED_API_KEY || '').trim();
-    if (meteredDomain && meteredApiKey) {
-      const mResp = await fetch(
-        `https://${encodeURIComponent(meteredDomain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredApiKey)}`,
-        { signal: AbortSignal.timeout(6000) }
-      );
-      if (mResp.ok) {
-        const iceServers = await mResp.json();
-        if (Array.isArray(iceServers) && iceServers.length > 0) {
-          return res.json({ success: true, provider: 'metered', iceServers });
-        }
-      }
-    }
-
-    const turnUrl = (process.env.TURN_URL || '').trim();
-    if (turnUrl) {
-      const turnUsername = (process.env.TURN_USERNAME || '').trim();
-      const turnCredential = (process.env.TURN_CREDENTIAL || '').trim();
-      const urls = turnUrl.includes('transport=')
-        ? [turnUrl]
-        : [turnUrl, `${turnUrl}?transport=tcp`];
-      const serverEntry = {
-        urls,
-        ...(turnUsername ? { username: turnUsername } : {}),
-        ...(turnCredential ? { credential: turnCredential } : {}),
-      };
-      return res.json({
-        success: true,
-        provider: 'static',
-        iceServers: [serverEntry],
-      });
-    }
-
-    return res.status(503).json({
-      success: false,
-      error: 'TURN sunucusu yapılandırılmamış (LiveKit SFU fallback aktif).',
-    });
-  } catch (error) {
-    console.error('❌ TURN credential error:', error.message);
-    return res.status(502).json({
-      success: false,
-      error: 'TURN kimlik bilgileri alınamadı.',
     });
   }
 });

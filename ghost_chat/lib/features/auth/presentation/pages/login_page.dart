@@ -1456,12 +1456,14 @@ class _FooterLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 2,
       children: [
         Text(prompt,
             style: TextStyle(color: AppColors.textSecondary, fontSize: 14)),
-        const SizedBox(width: 4),
         _TextLink(label: action, onTap: onTap),
       ],
     );

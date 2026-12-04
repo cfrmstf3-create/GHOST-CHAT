@@ -119,6 +119,9 @@ function attachWebSocketServer(httpServer, { verifyToken = defaultVerifyToken } 
       } catch (_) {}
     }
   }, HEARTBEAT_MS);
+  if (typeof heartbeat.unref === 'function') {
+    heartbeat.unref();
+  }
 
   wss.on('close', () => clearInterval(heartbeat));
 

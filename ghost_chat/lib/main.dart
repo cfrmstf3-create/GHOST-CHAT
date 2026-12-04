@@ -18,9 +18,11 @@ import 'core/security/root_detection_service.dart';
 import 'core/security/screenshot_service.dart';
 import 'core/services/bot_api_service.dart';
 import 'core/services/channel_mute_service.dart';
+import 'core/services/crash_telemetry_service.dart';
 import 'core/services/custom_status_service.dart';
 import 'core/services/ghost_error_log.dart';
 import 'core/services/group_dm_service.dart';
+import 'core/services/media_codec_optimizer.dart';
 import 'core/services/scheduled_event_service.dart';
 import 'core/services/server_folder_service.dart';
 import 'core/services/server_governance_service.dart';
@@ -29,10 +31,15 @@ import 'core/services/push_notification_service.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Merkezi hata yakalama (Crashlytics / Sentry entegrasyon kancası)
+  // Merkezi hata yakalama (Sentry / Backend Telemetri entegrasyonu)
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
     GhostErrorLog.instance.record(details.exceptionAsString());
+    CrashTelemetryService.instance.captureError(
+      details.exception,
+      stack: details.stack,
+      source: 'flutter_error',
+    );
     GhostGuardService.instance.logSecurityEvent(
       type: 'Uygulama Hatası',
       details: details.exceptionAsString(),
@@ -41,6 +48,11 @@ void main() async {
   };
   PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
     GhostErrorLog.instance.record(error);
+    CrashTelemetryService.instance.captureError(
+      error,
+      stack: stack,
+      source: 'platform_dispatcher',
+    );
     return true;
   };
 
@@ -70,6 +82,7 @@ void main() async {
     GroupDmService.instance.load(),
     ServerGovernanceService.instance.load(),
     BotApiService.instance.load(),
+    MediaCodecOptimizer.instance.init(),
   ]);
   RootDetectionService.instance.isRooted().then((rooted) {
     if (rooted) {
@@ -134,21 +147,22 @@ class _GhostChatAppState extends State<GhostChatApp> {
 
   @override
   Widget build(BuildContext context) {
-    return Focus(
-      autofocus: true,
-      onKeyEvent: (node, event) =>
-          GlobalShortcutService.instance.handleKeyEvent(node, event),
-      child: ScreenshotGuard(
-        child: MaterialApp(
-          title: 'GHOST CHAT',
-          debugShowCheckedModeBanner: false,
-          theme: AppTheme.getThemeByName(_themeName),
-          builder: (context, child) => AppL10nScope(
-            notifier: AppL10n.instance,
+    return ScreenshotGuard(
+      child: MaterialApp(
+        title: 'GHOST CHAT',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.getThemeByName(_themeName),
+        builder: (context, child) => AppL10nScope(
+          notifier: AppL10n.instance,
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (node, event) =>
+                GlobalShortcutService.instance.handleKeyEvent(node, event),
             child: child ?? const SizedBox.shrink(),
           ),
-          home: const SplashPage(),
         ),
+        home: const SplashPage(),
       ),
     );
   }
