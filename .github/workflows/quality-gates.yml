@@ -36,7 +36,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [iyzico-backend, ghost_chat/functions]
+        include:
+          # firebase-admin 14, @google-cloud/* ve mssql'in Azure bağımlılıkları Node >= 22 ister.
+          - project: iyzico-backend
+            node: '24'
+          # Firebase Functions çalışma ortamı package.json engines ile Node 20'ye sabit.
+          - project: ghost_chat/functions
+            node: '20'
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -44,7 +50,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: ${{ matrix.project }}/package-lock.json
       - run: npm ci --no-audit --no-fund
@@ -64,3 +70,43 @@ jobs:
         --recursive
         ./
       fail-on-vuln: true
+
+  # OSV bulgularını herkese açık annotation ve iş özeti olarak yazar; SARIF
+  # artifact'i ve Code scanning sekmesi giriş yapmadan görülemez.
+  dependency-report:
+    name: Dependency scan findings
+    needs: dependency-scan
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*OSV Scanner SARIF file'
+          path: osv
+          merge-multiple: true
+      - name: Summarize findings
+        shell: python
+        run: |
+          import glob, json, os
+          rows = []
+          for path in glob.glob("osv/**/*", recursive=True):
+              if not os.path.isfile(path):
+                  continue
+              try:
+                  sarif = json.load(open(path, encoding="utf-8"))
+              except ValueError:
+                  continue
+              for run in sarif.get("runs", []):
+                  for r in run.get("results", []):
+                      loc = (r.get("locations") or [{}])[0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", "?")
+                      msg = r.get("message", {}).get("text", "").splitlines()[0][:200]
+                      rows.append((r.get("ruleId", "?"), loc, msg))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write(f"### OSV findings: {len(rows)}\n\n| Advisory | File | Detail |\n|---|---|---|\n")
+              for rule, loc, msg in rows:
+                  s.write(f"| {rule} | {loc} | {msg.replace('|', '/')} |\n")
+          for rule, loc, msg in rows[:40]:
+              print(f"::warning file={loc},title=OSV {rule}::{msg}")
+          print(f"OSV findings: {len(rows)}")

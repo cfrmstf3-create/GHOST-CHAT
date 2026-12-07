@@ -10,7 +10,7 @@
     "migrate:mssql": "node scripts/migrate_firestore_to_mssql.js"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "dependencies": {
     "cors": "^2.8.5",
