@@ -1,0 +1,63 @@
+# Build artifacts & installers
+*.apk
+*.aab
+*.exe
+*.ipa
+*.dmg
+*.AppImage
+ghost_chat/dist/
+ghost_chat/build/
+ghost_chat/android/build/
+ghost_chat/website/downloads/
+dist/
+ghost_chat/crash-dumps/
+GHOST_CHAT_Linux_Kurulum_x64.sh
+GHOST_CHAT_Reels.mp4
+
+# Test tool installs and oversized raw dumps (GitHub rejects files > 100 MB)
+**/zap-home/
+tests/load/results/**/k6_raw_metrics.json
+
+# Logs & analysis dumps
+*.log
+analyze_output.txt
+flutter_*.log
+firebase-debug.log
+
+# Secrets & signing keys
+.env
+.env.*
+!.env.example
+*.jks
+*.jks.*
+*.keystore
+keystore.properties
+google-services.json
+GoogleService-Info.plist
+serviceAccountKey.json
+
+# Dependencies
+node_modules/
+ghost_chat/functions/node_modules/
+iyzico-backend/node_modules/
+.dart_tool/
+ghost_chat/.dart_local/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Unity player and editor cache
+ghost_chat/unity/GhostRoom/Library/
+ghost_chat/unity/GhostRoom/Logs/
+ghost_chat/unity/GhostRoom/Temp/
+ghost_chat/unity/GhostRoom/obj/
+ghost_chat/unity/GhostRoom/UserSettings/
+ghost_chat/unity/GhostRoom/*.csproj
+ghost_chat/unity/GhostRoom/*.sln
+ghost_chat/unity/build/
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+node_modules

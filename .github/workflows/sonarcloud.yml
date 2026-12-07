@@ -1,0 +1,70 @@
+name: SonarCloud Quality Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud Analysis & Coverage
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: "stable"
+          cache: true
+
+      - name: Flutter analyze & tests with coverage
+        working-directory: ghost_chat
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub --coverage
+          # Sonar yolları depo kökünden çözer: lib/... -> ghost_chat/lib/...
+          sed -i 's#^SF:lib/#SF:ghost_chat/lib/#' coverage/lcov.info
+
+      - name: Setup Node.js & run backend tests
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Backend unit tests with coverage
+        working-directory: iyzico-backend
+        run: |
+          npm ci --no-audit --no-fund
+          mkdir -p coverage
+          node --test --experimental-test-coverage \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \
+            test/server.test.js
+          sed -i -E "s#^SF:(${GITHUB_WORKSPACE}/)?(iyzico-backend/)?#SF:iyzico-backend/#" coverage/lcov.info
+
+      - name: SonarCloud Scan
+        if: ${{ env.SONAR_TOKEN != '' }}
+        uses: SonarSource/sonarqube-scan-action@v8
+        with:
+          args: >-
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ env.SONAR_TOKEN }}
+
+      - name: Explain skipped SonarCloud analysis
+        if: ${{ env.SONAR_TOKEN == '' }}
+        run: |
+          echo 'SonarCloud analysis was not run: configure SONAR_TOKEN to receive a Quality Gate result.' >> "$GITHUB_STEP_SUMMARY"

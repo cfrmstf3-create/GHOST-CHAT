@@ -1,0 +1,72 @@
+### Ghost Chat — Erlang/BEAM + Ejabberd (Mnesia RAM + Ephemeral Offline Queue)
+hosts:
+  - "chat.ghostchat.im"
+
+loglevel: info
+
+listen:
+  - port: 5222
+    ip: "::"
+    module: ejabberd_c2s
+    starttls: true
+    max_stanza_size: 262144
+    shaper: c2s_shaper
+    access: c2s
+  - port: 5280
+    ip: "::"
+    module: ejabberd_http
+    request_handlers:
+      /ws: ejabberd_http_ws
+      /upload: mod_http_upload
+      /api: mod_http_api
+
+# Erlang Mnesia (dağıtık bellek içi yönlendirme tabloları)
+default_db: mnesia
+default_ram_db: mnesia
+
+shaper:
+  normal:
+    rate: 3000
+    burst_size: 20000
+  fast: 100000
+
+shaper_rules:
+  max_user_sessions: 10
+  max_user_offline_messages:
+    admin: 5000
+    all: 500
+  c2s_shaper:
+    admin: none
+    all: normal
+
+acl:
+  local:
+    user_regexp: ""
+
+access_rules:
+  c2s:
+    allow: all
+
+modules:
+  # Mnesia RAM tabanlı çevrimiçi durum & yönlendirme
+  mod_presence: {}
+  mod_roster:
+    db_type: mnesia
+  mod_ping:
+    send_pings: true
+    ping_interval: 60s
+    timeout_action: kill
+  # WhatsApp modeli geçici çevrimdışı kuyruk:
+  # Alıcı çevrimiçi olup mesajı teslim aldığında sunucudan silinir (mod_mam kapalı).
+  mod_offline:
+    access_max_user_messages: max_user_offline_messages
+    store_empty_body: false
+  mod_stream_mgmt:
+    resume_timeout: 300
+  # Medya dosyalarının (fotoğraf/video/sesli mesaj) hızlı HTTP aktarımı
+  mod_http_upload:
+    put_url: "https://@HOST@:5443/upload"
+    docroot: "/home/ejabberd/upload"
+    max_size: 26214400 # 25 MB
+  mod_carboncopy: {}
+  mod_client_state: {}

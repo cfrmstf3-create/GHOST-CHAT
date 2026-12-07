@@ -1,0 +1,32 @@
+{
+  "dependencyCount": 273,
+  "displayTargetFile": "package.json",
+  "filesystemPolicy": false,
+  "filtered": {
+    "ignore": [],
+    "patch": []
+  },
+  "hasUnknownVersions": false,
+  "ignoreSettings": {
+    "adminOnly": false,
+    "autoApproveIgnores": false,
+    "disregardFilesystemIgnores": false,
+    "reasonRequired": false
+  },
+  "isPrivate": true,
+  "licensesPolicy": {
+    "orgLicenseRules": null,
+    "severities": null
+  },
+  "ok": true,
+  "org": "cfrmstf",
+  "packageManager": "npm",
+  "path": "C:\\Users\\PC\\Desktop\\GHOST-CHAT-main\\ghost_chat\\functions",
+  "policy": "",
+  "projectId": "44578624-e414-48f3-a6ce-f9b015829f9e",
+  "projectName": "ghost-chat-functions",
+  "summary": "No known vulnerabilities",
+  "targetFile": "",
+  "uniqueCount": 0,
+  "vulnerabilities": []
+}

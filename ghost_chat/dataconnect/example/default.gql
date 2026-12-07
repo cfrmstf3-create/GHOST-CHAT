@@ -1,0 +1,12 @@
+mutation CreatePost($contentText: String!, $mediaUrl: String!) @auth(level: USER) {
+  post_insert(data: {contentText: $contentText, mediaUrl: $mediaUrl, author: {id_expr: "auth.uid"}, createdAt_expr: "request.time"})
+}
+
+query GetMyPosts @auth(level: USER) {
+  posts(where: {author: {id: {eq_expr: "auth.uid"}}}) {
+    id
+    contentText
+    mediaUrl
+    createdAt
+  }
+}

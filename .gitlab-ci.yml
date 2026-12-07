@@ -1,0 +1,147 @@
+# GHOST CHAT — GitLab CI/CD
+#
+#   test              → flutter-test (dart analyze + tüm Flutter testleri + LCOV)
+#                       backend-test (iyzico-backend testleri + JUnit + LCOV)
+#   security          → GitLab SAST (Semgrep; Ultimate'ta Advanced SAST + Dart)
+#                       GitLab Secret Detection (Dart dahil tüm dosyalar)
+#   sonarcloud-check  → SonarCloud analizi + Quality Gate
+#
+# Gerekli CI/CD değişkeni: SONAR_TOKEN (Settings > CI/CD > Variables, Masked).
+# Token tanımlı değilse sonarcloud-check işi atlanır; diğer işler çalışır.
+
+stages:
+  - test
+  - security
+  - sonarcloud-check
+
+include:
+  - template: Security/SAST.gitlab-ci.yml
+  - template: Security/Secret-Detection.gitlab-ci.yml
+
+variables:
+  FLUTTER_VERSION: "3.50.1"
+  # flutter_linux_3.50.1-stable.tar.xz için resmî SHA-256 (releases_linux.json)
+  FLUTTER_SHA256: "4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678"
+
+  # Ultimate (veya GitLab for Open Source) varsa Advanced SAST açılır ve Dart'ı da
+  # tarar. Free katmanda bu işler kendiliğinden atlanır, Semgrep tam kapsamla çalışır.
+  GITLAB_ADVANCED_SAST_ENABLED: "true"
+  # Varsayılanlar (spec, test, tests, tmp) + yerel önbellek ve derleme çıktıları.
+  DEFAULT_SAST_EXCLUDED_PATHS: "spec, test, tests, tmp, **/node_modules, **/build, **/.dart_tool, ghost_chat/.dart_local, ghost_chat/crash-dumps, dist"
+  SECRET_DETECTION_EXCLUDED_PATHS: "**/node_modules, **/build, **/.dart_tool, ghost_chat/.dart_local, ghost_chat/crash-dumps, dist, tests/load/results"
+  # deploy/elixir-gateway bir Phoenix uygulaması değil (yalnızca Plug); Sobelow
+  # yalnızca Phoenix projelerini analiz eder.
+  SAST_EXCLUDED_ANALYZERS: "sobelow"
+
+# ---------------------------------------------------------------- test
+
+flutter-test:
+  stage: test
+  image: debian:bookworm-slim
+  variables:
+    PUB_CACHE: "$CI_PROJECT_DIR/.pub-cache"
+  cache:
+    key:
+      files:
+        - ghost_chat/pubspec.lock
+    paths:
+      - .pub-cache/
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends ca-certificates curl git unzip xz-utils zip libglu1-mesa > /dev/null
+    - |
+      curl -fsSL -o /tmp/flutter.tar.xz \
+        "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+      echo "${FLUTTER_SHA256}  /tmp/flutter.tar.xz" | sha256sum -c -
+      tar -xJf /tmp/flutter.tar.xz --no-same-owner -C /opt
+      rm -f /tmp/flutter.tar.xz
+    - git config --global --add safe.directory '*'
+    - export PATH="/opt/flutter/bin:$PATH"
+    - flutter --version
+  script:
+    - cd ghost_chat
+    - flutter pub get
+    - dart analyze lib test
+    - flutter test --coverage --reporter expanded
+    # Sonar dosyaları depo kökünden çözer: lib/... → ghost_chat/lib/...
+    - sed -i 's#^SF:lib/#SF:ghost_chat/lib/#' coverage/lcov.info
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ghost_chat/coverage/lcov.info
+
+backend-test:
+  stage: test
+  image: node:24-bookworm-slim
+  cache:
+    key:
+      files:
+        - iyzico-backend/package-lock.json
+    paths:
+      - .npm/
+  script:
+    - cd iyzico-backend
+    - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline --no-audit --no-fund
+    - mkdir -p coverage
+    - |
+      node --test --experimental-test-coverage \
+        --test-reporter=spec --test-reporter-destination=stdout \
+        --test-reporter=junit --test-reporter-destination=coverage/junit.xml \
+        --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \
+        test/server.test.js
+    # db/x.js → iyzico-backend/db/x.js (Sonar yolları depo kökünden çözer)
+    - sed -i -E "s#^SF:(${CI_PROJECT_DIR}/)?(iyzico-backend/)?#SF:iyzico-backend/#" coverage/lcov.info
+  artifacts:
+    when: always
+    expire_in: 1 week
+    reports:
+      junit: iyzico-backend/coverage/junit.xml
+    paths:
+      - iyzico-backend/coverage/lcov.info
+
+# ---------------------------------------------------------------- security
+# Şablondaki tüm SAST analizörleri `sast` işinden, Secret Detection ise
+# `secret_detection` işinden türer; burada yalnızca aşamaları değiştirilir.
+# needs: [] → testleri beklemeden hemen başlar.
+
+sast:
+  stage: security
+  needs: []
+
+secret_detection:
+  stage: security
+  needs: []
+
+# ---------------------------------------------------------------- sonarcloud-check
+
+sonarcloud-check:
+  stage: sonarcloud-check
+  image:
+    name: sonarsource/sonar-scanner-cli:12
+    entrypoint: [""]
+  needs:
+    - job: flutter-test
+      artifacts: true
+    - job: backend-test
+      artifacts: true
+  variables:
+    SONAR_HOST_URL: "https://sonarcloud.io"
+    SONAR_USER_HOME: "$CI_PROJECT_DIR/.sonar"
+    GIT_DEPTH: "0"
+  cache:
+    key: "$CI_JOB_NAME"
+    paths:
+      - .sonar/cache
+  script:
+    - |
+      APP_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' ghost_chat/pubspec.yaml)"
+      sonar-scanner \
+        -Dsonar.projectVersion="${APP_VERSION:-0.0.0}" \
+        -Dsonar.qualitygate.wait=true \
+        -Dsonar.qualitygate.timeout=300
+  # Quality Gate düşerse iş uyarı (!) olarak görünür; asıl durum SonarCloud
+  # rozetindedir. Kapı düşünce pipeline'ın kırmızı olmasını istiyorsanız silin.
+  allow_failure: true
+  rules:
+    - if: $SONAR_TOKEN && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

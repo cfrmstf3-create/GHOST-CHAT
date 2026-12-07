@@ -1,0 +1,348 @@
+# GHOST CHAT - GraphQL Queries
+
+# ========== USER QUERIES ==========
+
+query GetMyProfile @auth(level: USER) {
+  users(where: { uid: { eq_expr: "auth.uid" } }) {
+    uid
+    username
+    email
+    bio
+    profileImageUrl
+    isOnline
+    lastSeen
+    createdAt
+  }
+}
+
+query GetUserByUid($uid: String!) @auth(level: USER) {
+  users(where: { uid: { eq: $uid } }) {
+    uid
+    username
+    email
+    bio
+    profileImageUrl
+    isOnline
+    lastSeen
+    createdAt
+  }
+}
+
+query GetUserByUsername($username: String!) @auth(level: USER) {
+  users(where: { username: { eq: $username } }) {
+    uid
+    username
+    email
+    bio
+    profileImageUrl
+    isOnline
+    lastSeen
+    createdAt
+  }
+}
+
+query SearchUsers($query: String!) @auth(level: USER) {
+  users(where: { username: { contains: $query } }, limit: 20) {
+    uid
+    username
+    profileImageUrl
+    bio
+    isOnline
+  }
+}
+
+# ========== POST QUERIES ==========
+
+query GetMyPosts @auth(level: USER) {
+  posts(where: { author: { uid: { eq_expr: "auth.uid" } } }, orderBy: [{ createdAt: DESC }]) {
+    id
+    contentText
+    mediaUrl
+    mediaType
+    createdAt
+  }
+}
+
+query GetFeedPosts($limit: Int!) @auth(level: USER) {
+  posts(orderBy: [{ createdAt: DESC }], limit: $limit) {
+    id
+    contentText
+    mediaUrl
+    mediaType
+    createdAt
+    author {
+      uid
+      username
+      profileImageUrl
+      isOnline
+    }
+  }
+}
+
+query GetUserPosts($uid: String!, $limit: Int!) @auth(level: USER) {
+  posts(
+    where: { author: { uid: { eq: $uid } } }
+    orderBy: [{ createdAt: DESC }]
+    limit: $limit
+  ) {
+    id
+    contentText
+    mediaUrl
+    mediaType
+    createdAt
+  }
+}
+
+# ========== FOLLOW QUERIES ==========
+
+query GetMyFollowers @auth(level: USER) {
+  follows(where: { followed: { uid: { eq_expr: "auth.uid" } } }) {
+    createdAt
+    follower {
+      uid
+      username
+      profileImageUrl
+      bio
+      isOnline
+    }
+  }
+}
+
+query GetMyFollowing @auth(level: USER) {
+  follows(where: { follower: { uid: { eq_expr: "auth.uid" } } }) {
+    createdAt
+    followed {
+      uid
+      username
+      profileImageUrl
+      bio
+      isOnline
+    }
+  }
+}
+
+query GetUserFollowers($uid: String!) @auth(level: USER) {
+  follows(where: { followed: { uid: { eq: $uid } } }) {
+    createdAt
+    follower {
+      uid
+      username
+      profileImageUrl
+      bio
+      isOnline
+    }
+  }
+}
+
+query GetUserFollowing($uid: String!) @auth(level: USER) {
+  follows(where: { follower: { uid: { eq: $uid } } }) {
+    createdAt
+    followed {
+      uid
+      username
+      profileImageUrl
+      bio
+      isOnline
+    }
+  }
+}
+
+query IsFollowing($followedUid: String!) @auth(level: USER) {
+  follows(
+    where: {
+      follower: { uid: { eq_expr: "auth.uid" } }
+      followed: { uid: { eq: $followedUid } }
+    }
+  ) {
+    createdAt
+  }
+}
+
+query AreMutualFollowers($otherUid: String!) @auth(level: USER) {
+  follows(
+    where: {
+      or: [
+        { follower: { uid: { eq_expr: "auth.uid" } }, followed: { uid: { eq: $otherUid } } }
+        { follower: { uid: { eq: $otherUid } }, followed: { uid: { eq_expr: "auth.uid" } } }
+      ]
+    }
+  ) {
+    follower { uid username }
+    followed { uid username }
+  }
+}
+
+# ========== BLOCK QUERIES ==========
+
+query IsBlocked($otherUid: String!) @auth(level: USER) {
+  blocks(
+    where: {
+      blocker: { uid: { eq_expr: "auth.uid" } }
+      blocked: { uid: { eq: $otherUid } }
+    }
+  ) {
+    createdAt
+  }
+}
+
+query GetMyBlockedUsers @auth(level: USER) {
+  blocks(where: { blocker: { uid: { eq_expr: "auth.uid" } } }) {
+    createdAt
+    blocked {
+      uid
+      username
+      profileImageUrl
+    }
+  }
+}
+
+# ========== CHAT QUERIES ==========
+
+query GetChatMessages($otherUid: String!, $limit: Int!) @auth(level: USER) {
+  chatMessages(
+    where: {
+      or: [
+        { sender: { uid: { eq_expr: "auth.uid" } }, receiver: { uid: { eq: $otherUid } } }
+        { sender: { uid: { eq: $otherUid } }, receiver: { uid: { eq_expr: "auth.uid" } } }
+      ]
+    }
+    orderBy: [{ createdAt: DESC }]
+    limit: $limit
+  ) {
+    id
+    messageText
+    isRead
+    createdAt
+    sender {
+      uid
+      username
+      profileImageUrl
+    }
+    receiver {
+      uid
+      username
+    }
+  }
+}
+
+query GetMyRecentChats @auth(level: USER) {
+  chatMessages(
+    where: {
+      or: [
+        { sender: { uid: { eq_expr: "auth.uid" } } }
+        { receiver: { uid: { eq_expr: "auth.uid" } } }
+      ]
+    }
+    orderBy: [{ createdAt: DESC }]
+    limit: 100
+  ) {
+    id
+    messageText
+    isRead
+    createdAt
+    sender {
+      uid
+      username
+      profileImageUrl
+      isOnline
+    }
+    receiver {
+      uid
+      username
+      profileImageUrl
+      isOnline
+    }
+  }
+}
+
+query GetUnreadMessageCount($otherUid: String!) @auth(level: USER) {
+  chatMessages_aggregate(
+    where: {
+      sender: { uid: { eq: $otherUid } }
+      receiver: { uid: { eq_expr: "auth.uid" } }
+      isRead: { eq: false }
+    }
+  ) {
+    count
+  }
+}
+
+# ========== TYPING STATUS QUERIES ==========
+
+query GetTypingStatus($chattingWithUid: String!) @auth(level: USER) {
+  typingStatuses(
+    where: {
+      userUid: { eq: $chattingWithUid }
+      chattingWithUid: { eq_expr: "auth.uid" }
+    }
+  ) {
+    isTyping
+    updatedAt
+  }
+}
+
+# ========== NOTIFICATION QUERIES ==========
+
+query GetMyNotifications($limit: Int!) @auth(level: USER) {
+  notifications(
+    where: { user: { uid: { eq_expr: "auth.uid" } } }
+    orderBy: [{ createdAt: DESC }]
+    limit: $limit
+  ) {
+    id
+    type
+    title
+    body
+    isRead
+    createdAt
+    relatedUserUid
+  }
+}
+
+query GetUnreadNotificationCount @auth(level: USER) {
+  notifications_aggregate(
+    where: {
+      user: { uid: { eq_expr: "auth.uid" } }
+      isRead: { eq: false }
+    }
+  ) {
+    count
+  }
+}
+
+# ========== COMMENT & LIKE QUERIES ==========
+
+query GetPostComments($postId: UUID!) @auth(level: USER) {
+  comments(where: { post: { id: { eq: $postId } } }, orderBy: [{ createdAt: DESC }]) {
+    id
+    text
+    createdAt
+    user {
+      uid
+      username
+      profileImageUrl
+    }
+  }
+}
+
+query GetPostLikes($postId: UUID!) @auth(level: USER) {
+  likes(where: { post: { id: { eq: $postId } } }) {
+    createdAt
+    user {
+      uid
+      username
+      profileImageUrl
+    }
+  }
+}
+
+query IsPostLiked($postId: UUID!) @auth(level: USER) {
+  likes(
+    where: {
+      user: { uid: { eq_expr: "auth.uid" } }
+      post: { id: { eq: $postId } }
+    }
+  ) {
+    createdAt
+  }
+}

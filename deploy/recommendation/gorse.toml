@@ -1,0 +1,26 @@
+[database]
+data_store = "postgres://ghost:ghost_change_me@postgres:5432/ghost_rec?sslmode=disable"
+cache_store = "redis://redis:6379/0"
+
+[master]
+port = 8086
+host = "0.0.0.0"
+n_jobs = 2
+meta_timeout = "10s"
+
+[server]
+default_n = 20
+api_key = ""
+
+[recommend]
+popular_window = "168h"
+fit_period = "30m"
+search_period = "60m"
+refresh_recommend_period = "15m"
+explore_recommend = { popular = 0.15, latest = 0.05 }
+
+[recommend.data_source]
+positive_feedback_types = ["click", "watch_75", "dwell_4s", "like", "comment", "save", "share"]
+read_feedback_types = ["read", "skip", "not_interested"]
+positive_feedback_ttl = 0
+item_ttl = 0

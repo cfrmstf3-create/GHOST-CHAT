@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mustafa Ekizoğlu — CTO &amp; Software Architect</title>
+  <meta name="description" content="Mustafa Ekizoğlu — Chief Technology Officer at Tripoza Software, Software Architect, Cybersecurity Researcher & Creator of Orbit Guard." />
+  <meta property="og:title" content="Mustafa Ekizoğlu — CTO & Software Architect" />
+  <meta property="og:description" content="CTO at Tripoza Software (3% Equity) · Software Architecture, Cybersecurity, Flutter Cross-Platform & Space Situational Awareness (Orbit Guard)." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://gezgin1314.github.io" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #07080d;
+      --surface: #0e1018;
+      --surface-2: #141824;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f3f5f9;
+      --text-2: #a0a8bd;
+      --muted: #6c748a;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --emerald: #34d399;
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle grid + radial glow */
+    .bg-mesh {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      background-image:
+        radial-gradient(circle at 18% 12%, rgba(56, 189, 248, 0.12), transparent 42%),
+        radial-gradient(circle at 82% 24%, rgba(129, 140, 248, 0.12), transparent 45%),
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px;
+      pointer-events: none;
+    }
+
+    #orbit-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      opacity: 0.45;
+      pointer-events: none;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      background: rgba(7, 8, 13, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-size: 1.05rem;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.7);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+    }
+    .nav-links a {
+      color: var(--text-2);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.18s;
+    }
+    .nav-links a:hover { color: var(--text); }
+
+    .lang-toggle {
+      display: inline-flex;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px;
+    }
+    .lang-toggle button {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .lang-toggle button.active {
+      background: var(--accent);
+      color: #05070c;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 88px 0 64px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.09);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      padding: 6px 13px;
+      border-radius: 999px;
+      margin-bottom: 22px;
+    }
+    .status-pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 8px var(--emerald);
+    }
+    h1 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(2.5rem, 6vw, 4.1rem);
+      font-weight: 700;
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      margin-bottom: 16px;
+    }
+    .gradient-text {
+      background: linear-gradient(135deg, #ffffff 10%, #38bdf8 55%, #818cf8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-role {
+      font-size: clamp(1.05rem, 2.2vw, 1.32rem);
+      color: var(--text-2);
+      max-width: 740px;
+      margin-bottom: 28px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 44px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 12px 20px;
+      border-radius: 12px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: transform 0.15s, border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #05070c;
+    }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+    .btn-secondary:hover { border-color: var(--accent); }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+    .kpi-card {
+      background: rgba(14, 16, 24, 0.85);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+    .kpi-val {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.7rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.15;
+    }
+    .kpi-label {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Sections */
+    section {
+      padding: 64px 0;
+      border-top: 1px solid var(--border);
+    }
+    .sec-kicker {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+      margin-bottom: 8px;
+      display: block;
+    }
+    h2 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(1.65rem, 3.2vw, 2.25rem);
+      letter-spacing: -0.02em;
+      margin-bottom: 18px;
+    }
+    .lead {
+      color: var(--text-2);
+      font-size: 1.02rem;
+      max-width: 820px;
+    }
+    .lead + .lead { margin-top: 14px; }
+
+    /* Cards & Grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+      margin-top: 28px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+      margin-top: 24px;
+    }
+    .card {
+      background: rgba(14, 16, 24, 0.88);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+    .card:hover {
+      border-color: rgba(56, 189, 248, 0.35);
+      transform: translateY(-2px);
+    }
+    .card-featured {
+      background: linear-gradient(180deg, rgba(20, 24, 36, 0.95), rgba(12, 14, 22, 0.95));
+      border-color: rgba(56, 189, 248, 0.26);
+    }
+    .badge {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--accent);
+      margin-bottom: 14px;
+    }
+    .badge-purple {
+      background: rgba(129, 140, 248, 0.14);
+      color: #a5b4fc;
+    }
+    .card h3 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.25rem;
+      margin-bottom: 10px;
+    }
+    .card p {
+      color: var(--text-2);
+      font-size: 0.93rem;
+    }
+    .feature-list {
+      list-style: none;
+      margin-top: 16px;
+      display: grid;
+      gap: 10px;
+    }
+    .feature-list li {
+      display: flex;
+      gap: 10px;
+      font-size: 0.9rem;
+      color: var(--text-2);
+    }
+    .feature-list strong { color: var(--text); }
+    .dot-bullet {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      margin-top: 9px;
+      flex-shrink: 0;
+    }
+
+    /* Tags */
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 5px 11px;
+      border-radius: 8px;
+    }
+
+    /* Achievement list */
+    .ach-item {
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+    .ach-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 40px 0 56px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      gap: 18px;
+    }
+    .footer-links a {
+      color: var(--text-2);
+      text-decoration: none;
+    }
+    .footer-links a:hover { color: var(--accent); }
+
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .hero { padding: 56px 0 44px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-mesh"></div>
+  <canvas id="orbit-canvas" aria-hidden="true"></canvas>
+
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <span class="brand-dot"></span>
+        <span>Mustafa Ekizoğlu</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#about" data-en="About" data-tr="Hakkımda">About</a>
+        <a href="#projects" data-en="Projects" data-tr="Projeler">Projects</a>
+        <a href="#achievements" data-en="Achievements" data-tr="Başarılar">Achievements</a>
+        <a href="#skills" data-en="Skills" data-tr="Yetenekler">Skills</a>
+        <a href="#education" data-en="Education" data-tr="Eğitim">Education</a>
+      </nav>
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button id="btn-en" class="active" onclick="setLang('en')">EN</button>
+        <button id="btn-tr" onclick="setLang('tr')">TR</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <div class="container hero">
+      <div class="eyebrow">
+        <span class="status-pulse"></span>
+        <span data-en="CTO @ Tripoza Software · 3% Equity Partner" data-tr="CTO @ Tripoza Software · %3 Hisse Ortağı">CTO @ Tripoza Software · 3% Equity Partner</span>
+      </div>
+
+      <h1><span class="gradient-text">Mustafa Ekizoğlu</span></h1>
+
+      <p class="hero-role"
+         data-en="CTO (Chief Technology Officer) & Software Architect specializing in scalable cross-platform ecosystems, cybersecurity engineering, and orbital mechanics software."
+         data-tr="Ölçeklenebilir çoklu-platform ekosistemleri, siber güvenlik mühendisliği ve yörünge mekaniği yazılımları üzerine uzmanlaşmış CTO ve Yazılım Mimarı.">
+        CTO (Chief Technology Officer) &amp; Software Architect specializing in scalable cross-platform ecosystems, cybersecurity engineering, and orbital mechanics software.
+      </p>
+
+      <div class="hero-actions">
+        <a href="https://github.com/gezgin1314" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+          <span>GitHub · gezgin1314</span>
+        </a>
+        <a href="https://www.linkedin.com/in/mustafa-ekizo%C4%9Flu-1a664a39a" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+          <span>LinkedIn</span>
+        </a>
+        <a href="#projects" class="btn btn-secondary" data-en="Explore Projects" data-tr="Projeleri İncele">Explore Projects</a>
+        <a href="mailto:cfrmstf@gmail.com" class="btn btn-secondary" data-en="Get in Touch" data-tr="İletişime Geç">Get in Touch</a>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-val">5+ Yrs</div>
+          <div class="kpi-label" data-en="Multidisciplinary Engineering" data-tr="Çok Disiplinli Mühendislik">Multidisciplinary Engineering</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val">CTO · 3%</div>
+          <div class="kpi-label" data-en="Equity Stake at Tripoza" data-tr="Tripoza Software Hisse Ortağı">Equity Stake at Tripoza</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val">17+</div>
+          <div class="kpi-label" data-en="Professional Certifications" data-tr="Profesyonel Sertifika & Başarı">Professional Certifications</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-val">1st Place</div>
+          <div class="kpi-label" data-en="Deneyap National Captain" data-tr="Deneyap Ulusal Takım Kaptanı">Deneyap National Captain</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ABOUT -->
+    <section id="about">
+      <div class="container">
+        <span class="sec-kicker" data-en="EXECUTIVE PROFILE" data-tr="YÖNETİCİ PROFİLİ">EXECUTIVE PROFILE</span>
+        <h2 data-en="About Me" data-tr="Hakkımda">About Me</h2>
+        <p class="lead"
+           data-en="I am a results-oriented technology leader and architect with a focus on Software Architecture, Cybersecurity, and Technical Management. Currently serving as the CTO at Tripoza Software, I lead the technical vision, manage development teams, and oversee the end-to-end execution of our digital ecosystem. In recognition of my strategic leadership and technical contributions, I hold a 3% equity stake in the company."
+           data-tr="Yazılım Mimarisi, Siber Güvenlik ve Teknik Yönetim odaklı, sonuç üreten bir teknoloji lideri ve yazılım mimarıyım. Şu anda Tripoza Software bünyesinde CTO (Teknoloji Direktörü) olarak teknik vizyonu yönetiyor, geliştirme ekiplerine liderlik ediyor ve dijital ekosistemimizin uçtan uca hayata geçirilmesini sağlıyorum. Stratejik liderliğim ve teknik katkılarım doğrultusunda şirkette %3 hisse payına sahibim.">
+          I am a results-oriented technology leader and architect with a focus on Software Architecture, Cybersecurity, and Technical Management. Currently serving as the CTO at Tripoza Software, I lead the technical vision, manage development teams, and oversee the end-to-end execution of our digital ecosystem. In recognition of my strategic leadership and technical contributions, I hold a 3% equity stake in the company.
+        </p>
+        <p class="lead"
+           data-en="With over 5 years of multidisciplinary experience, I specialize in building scalable cross-platform systems. I am responsible for both the high-level management of our development cycles and the hands-on architecture of our Flutter-based mobile solutions, ensuring robust performance and security."
+           data-tr="5 yılı aşkın çok disiplinli deneyimimle ölçeklenebilir çoklu-platform sistemler inşa etme konusunda uzmanım. Hem geliştirme süreçlerinin üst düzey yönetiminden hem de Flutter tabanlı mobil çözümlerimizin yüksek performans ve güvenlik standartlarıyla mimari tasarımından sorumluyum.">
+          With over 5 years of multidisciplinary experience, I specialize in building scalable cross-platform systems. I am responsible for both the high-level management of our development cycles and the hands-on architecture of our Flutter-based mobile solutions, ensuring robust performance and security.
+        </p>
+      </div>
+    </section>
+
+    <!-- PROJECTS -->
+    <section id="projects">
+      <div class="container">
+        <span class="sec-kicker" data-en="FLAGSHIP ENGINEERING" data-tr="ÖNE ÇIKAN MÜHENDİSLİK">FLAGSHIP ENGINEERING</span>
+        <h2 data-en="Featured Projects" data-tr="Öne Çıkan Projeler">Featured Projects</h2>
+
+        <div class="grid-2">
+          <!-- Orbit Guard -->
+          <article class="card card-featured">
+            <span class="badge" data-en="SPACE SITUATIONAL AWARENESS" data-tr="UZAY DURUMSAL FARKINDALIĞI">SPACE SITUATIONAL AWARENESS</span>
+            <h3>Orbit Guard</h3>
+            <p data-en="A high-precision system engineered for real-time satellite tracking, orbital mechanics analysis, and global space debris monitoring."
+               data-tr="Gerçek zamanlı uydu takibi, yörünge mekaniği analizi ve küresel uzay enkazı izleme için tasarlanmış yüksek hassasiyetli sistem.">
+              A high-precision system engineered for real-time satellite tracking, orbital mechanics analysis, and global space debris monitoring.
+            </p>
+            <ul class="feature-list">
+              <li>
+                <span class="dot-bullet"></span>
+                <span><strong data-en="Dynamic Analysis:" data-tr="Dinamik Analiz:">Dynamic Analysis:</strong> <span data-en="Complex calculations including solar radiation pressure and orbital inclination drifts." data-tr="Güneş radyasyon basıncı ve yörünge eğim sapmalarını içeren hassas hesaplamalar.">Complex calculations including solar radiation pressure and orbital inclination drifts.</span></span>
+              </li>
+              <li>
+                <span class="dot-bullet"></span>
+                <span><strong data-en="Collision Warning System:" data-tr="Çarpışma Uyarı Sistemi:">Collision Warning System:</strong> <span data-en="Risk assessment engine built to predict potential satellite conjunctions and collisions." data-tr="Olası uydu çarpışmalarını önceden tahmin eden risk değerlendirme motoru.">Risk assessment engine built to predict potential satellite conjunctions and collisions.</span></span>
+              </li>
+              <li>
+                <span class="dot-bullet"></span>
+                <span><strong data-en="3D Visualization:" data-tr="3D Görselleştirme:">3D Visualization:</strong> <span data-en="Comprehensive 3D orbital environment monitoring global space debris and active satellites." data-tr="Küresel uzay enkazını ve uydu hareketlerini izleyen kapsamlı 3D görselleştirme ortamı.">Comprehensive 3D orbital environment monitoring global space debris and active satellites.</span></span>
+              </li>
+            </ul>
+            <div class="tags">
+              <span class="tag">Orbital Mechanics</span>
+              <span class="tag">3D Engine</span>
+              <span class="tag">Collision Risk</span>
+              <span class="tag">Python</span>
+            </div>
+          </article>
+
+          <!-- Ghost Chat -->
+          <article class="card">
+            <span class="badge badge-purple" data-en="ZERO-TRUST COMMUNICATION" data-tr="SIFIR-GÜVEN İLETİŞİM PLATFORMU">ZERO-TRUST COMMUNICATION</span>
+            <h3>Ghost Chat</h3>
+            <p data-en="Cross-platform encrypted communication & community platform featuring X25519 + AES-256-GCM E2EE, hardware-backed device keys, WebRTC/LiveKit SFU voice rooms, and walkable 3D audio spaces."
+               data-tr="X25519 + AES-256-GCM uçtan uca şifreleme, donanım anahtarı, WebRTC/LiveKit SFU ses odaları ve yürünebilir 3D ses mekânlarına sahip çoklu-platform iletişim altyapısı.">
+              Cross-platform encrypted communication &amp; community platform featuring X25519 + AES-256-GCM E2EE, hardware-backed device keys, WebRTC/LiveKit SFU voice rooms, and walkable 3D audio spaces.
+            </p>
+            <ul class="feature-list">
+              <li>
+                <span class="dot-bullet"></span>
+                <span><strong data-en="End-to-End Security:" data-tr="Uçtan Uca Güvenlik:">End-to-End Security:</strong> <span data-en="X25519 ECDH, AES-256-GCM, TOTP MFA, and OS Keystore hardware locks." data-tr="X25519 ECDH, AES-256-GCM, TOTP MFA ve işletim sistemi kasası kilidi.">X25519 ECDH, AES-256-GCM, TOTP MFA, and OS Keystore hardware locks.</span></span>
+              </li>
+              <li>
+                <span class="dot-bullet"></span>
+                <span><strong data-en="Multi-Platform Delivery:" data-tr="Çoklu Platform:">Multi-Platform Delivery:</strong> <span data-en="Native builds shipped for Android, Linux (x86_64), and Windows." data-tr="Android, Linux (x86_64) ve Windows için imzalı kararlı sürümler.">Native builds shipped for Android, Linux (x86_64), and Windows.</span></span>
+              </li>
+            </ul>
+            <div class="tags">
+              <span class="tag">Flutter</span>
+              <span class="tag">WebRTC / LiveKit</span>
+              <span class="tag">E2EE</span>
+              <span class="tag">Firebase</span>
+            </div>
+            <div style="margin-top:18px;">
+              <a href="https://ghost-chat-ae9f9.web.app" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="padding:9px 14px;font-size:0.84rem;" data-en="Visit Live Platform →" data-tr="Canlı Platformu Gör →">Visit Live Platform →</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACHIEVEMENTS -->
+    <section id="achievements">
+      <div class="container">
+        <span class="sec-kicker" data-en="TRACK RECORD" data-tr="BAŞARI GEÇMİŞİ">TRACK RECORD</span>
+        <h2 data-en="Key Achievements" data-tr="Öne Çıkan Başarılar">Key Achievements</h2>
+
+        <div class="grid-2">
+          <div class="card ach-item">
+            <div class="ach-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </div>
+            <div>
+              <h3 data-en="CTO & 3% Equity — Tripoza Software" data-tr="CTO & %3 Hisse — Tripoza Software">CTO &amp; 3% Equity — Tripoza Software</h3>
+              <p data-en="Appointed as Chief Technology Officer and awarded 3% company equity for outstanding leadership in technical strategy, architecture, and team management."
+                 data-tr="Teknik strateji, mimari ve ekip yönetimindeki liderliği doğrultusunda CTO olarak atandı ve %3 şirket hissesi ile ödüllendirildi.">
+                Appointed as Chief Technology Officer and awarded 3% company equity for outstanding leadership in technical strategy, architecture, and team management.
+              </p>
+            </div>
+          </div>
+
+          <div class="card ach-item">
+            <div class="ach-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+            </div>
+            <div>
+              <h3 data-en="1st Place — Deneyap Phase 3 National Competition" data-tr="1. Lik — Deneyap 3. Aşama Ulusal Yarışması">1st Place — Deneyap Phase 3 National Competition</h3>
+              <p data-en="Led the team as Team Captain to 1st Place nationwide with the National Emission Gas Calculation System."
+                 data-tr="Ulusal Emisyon Gazı Hesaplama Sistemi projesiyle Takım Kaptanı olarak Türkiye 1.'liği elde etti.">
+                Led the team as Team Captain to 1st Place nationwide with the National Emission Gas Calculation System.
+              </p>
+            </div>
+          </div>
+
+          <div class="card ach-item">
+            <div class="ach-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+            </div>
+            <div>
+              <h3 data-en="Jury Special Award — TUA Astro Hackathon" data-tr="Jüri Özel Ödülü — TUA Astro Hackathon">Jury Special Award — TUA Astro Hackathon</h3>
+              <p data-en="Recipient of the Jury Special Award at the Turkish Space Agency (TUA) Astro Hackathon for space technology innovation."
+                 data-tr="Türkiye Uzay Ajansı (TUA) Astro Hackathon yarışmasında uzay teknolojileri inovasyonuyla Jüri Özel Ödülü kazandı.">
+                Recipient of the Jury Special Award at the Turkish Space Agency (TUA) Astro Hackathon for space technology innovation.
+              </p>
+            </div>
+          </div>
+
+          <div class="card ach-item">
+            <div class="ach-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </div>
+            <div>
+              <h3 data-en="17+ Certifications & Teknofest Semi-Finalist" data-tr="17+ Sertifika & Teknofest Yarı Finalisti">17+ Certifications &amp; Teknofest Semi-Finalist</h3>
+              <p data-en="Holds 17+ professional certifications across software development, cybersecurity, and emerging technologies; Teknofest semi-finalist using Arduino & Raspberry Pi."
+                 data-tr="Yazılım geliştirme, siber güvenlik ve yeni nesil teknolojilerde 17'den fazla sertifika sahibi; Arduino ve Raspberry Pi tabanlı projelerle Teknofest yarı finalisti.">
+                Holds 17+ professional certifications across software development, cybersecurity, and emerging technologies; Teknofest semi-finalist using Arduino &amp; Raspberry Pi.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SKILLS -->
+    <section id="skills">
+      <div class="container">
+        <span class="sec-kicker" data-en="TECHNICAL STACK" data-tr="TEKNİK YETKİNLİKLER">TECHNICAL STACK</span>
+        <h2 data-en="Technical Skills & Leadership" data-tr="Teknik Yetenekler ve Liderlik">Technical Skills &amp; Leadership</h2>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3 data-en="Leadership & Management" data-tr="Liderlik ve Yönetim">Leadership &amp; Management</h3>
+            <div class="tags">
+              <span class="tag">Technical Roadmapping</span>
+              <span class="tag">Team Leadership</span>
+              <span class="tag">Equity Strategy</span>
+              <span class="tag">Agile Methodologies</span>
+              <span class="tag">Software Architecture</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-en="Mobile & Cross-Platform" data-tr="Mobil ve Çoklu Platform">Mobile &amp; Cross-Platform</h3>
+            <div class="tags">
+              <span class="tag">Flutter</span>
+              <span class="tag">Dart</span>
+              <span class="tag">React Native</span>
+              <span class="tag">Android</span>
+              <span class="tag">Web Development</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-en="Systems Engineering" data-tr="Sistem Mühendisliği">Systems Engineering</h3>
+            <div class="tags">
+              <span class="tag">Python</span>
+              <span class="tag">Java</span>
+              <span class="tag">C / C++</span>
+              <span class="tag">Linux Kernel Optimization (Garuda/Zen)</span>
+              <span class="tag">Arduino &amp; Raspberry Pi</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-en="Cybersecurity" data-tr="Siber Güvenlik">Cybersecurity</h3>
+            <div class="tags">
+              <span class="tag">Cybersecurity Research</span>
+              <span class="tag">Network Vulnerability Analysis</span>
+              <span class="tag">IoT Security</span>
+              <span class="tag">Zero-Trust &amp; E2EE</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EDUCATION -->
+    <section id="education">
+      <div class="container">
+        <span class="sec-kicker" data-en="FOUNDATION" data-tr="EĞİTİM">FOUNDATION</span>
+        <h2 data-en="Education" data-tr="Eğitim">Education</h2>
+        <div class="card" style="margin-top:20px;">
+          <span class="badge" data-en="3-YEAR ENGINEERING CURRICULUM" data-tr="3 YILLIK MÜHENDİSLİK PROGRAMI">3-YEAR ENGINEERING CURRICULUM</span>
+          <h3 data-en="Deneyap Technology Workshops Graduate" data-tr="Deneyap Teknoloji Atölyeleri Mezunu">Deneyap Technology Workshops Graduate</h3>
+          <p data-en="Completed a comprehensive 3-year engineering curriculum covering Artificial Intelligence, Internet of Things (IoT), Robotics, Cybersecurity, and Advanced Application Engineering."
+             data-tr="Yapay Zekâ, Nesnelerin İnterneti (IoT), Robotik, Siber Güvenlik ve İleri Uygulama Mühendisliğini kapsayan 3 yıllık yoğun teknoloji eğitim programını başarıyla tamamladı.">
+            Completed a comprehensive 3-year engineering curriculum covering Artificial Intelligence, Internet of Things (IoT), Robotics, Cybersecurity, and Advanced Application Engineering.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© 2026 Mustafa Ekizoğlu · CTO &amp; Software Architect</div>
+      <div class="footer-links">
+        <a href="https://www.linkedin.com/in/mustafa-ekizo%C4%9Flu-1a664a39a" target="_blank" rel="noopener noreferrer">LinkedIn</a>
+        <a href="https://github.com/gezgin1314" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://ghost-chat-ae9f9.web.app" target="_blank" rel="noopener noreferrer">Ghost Chat</a>
+        <a href="mailto:cfrmstf@gmail.com">cfrmstf@gmail.com</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Bilingual EN / TR toggle
+    function setLang(lang) {
+      const target = lang === 'tr' ? 'tr' : 'en';
+      localStorage.setItem('mustafa_portfolio_lang', target);
+      document.documentElement.lang = target;
+      document.getElementById('btn-en').classList.toggle('active', target === 'en');
+      document.getElementById('btn-tr').classList.toggle('active', target === 'tr');
+      document.querySelectorAll('[data-en]').forEach((el) => {
+        const val = el.getAttribute(target === 'tr' ? 'data-tr' : 'data-en');
+        if (val) el.textContent = val;
+      });
+    }
+    const saved = localStorage.getItem('mustafa_portfolio_lang');
+    if (saved) setLang(saved);
+
+    // Subtle orbital animation canvas (Orbit Guard nod)
+    (function () {
+      const canvas = document.getElementById('orbit-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let w = 0, h = 0;
+      const sats = Array.from({ length: 5 }, (_, i) => ({
+        rx: 180 + i * 95,
+        ry: 70 + i * 38,
+        angle: i * 1.3,
+        speed: 0.0022 + i * 0.0005,
+        tilt: -0.22 + i * 0.09,
+      }));
+      function resize() {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+      }
+      window.addEventListener('resize', resize);
+      resize();
+      function draw() {
+        ctx.clearRect(0, 0, w, h);
+        const cx = w * 0.78;
+        const cy = h * 0.28;
+        sats.forEach((s) => {
+          s.angle += s.speed;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(s.tilt);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, s.rx, s.ry, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          const x = Math.cos(s.angle) * s.rx;
+          const y = Math.sin(s.angle) * s.ry;
+          ctx.beginPath();
+          ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fill();
+          ctx.restore();
+        });
+        requestAnimationFrame(draw);
+      }
+      draw();
+    })();
+  </script>
+</body>
+</html>

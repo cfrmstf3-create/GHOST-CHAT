@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "@redis/client": "^6.3.1",
+    "@sentry/node": "^11.23.0",
+    "@sentry/tracing": "^7.120.4"
+  }
+}

@@ -1,0 +1,34 @@
+env:
+  contexts:
+    - name: Ghost Chat local backend
+      urls:
+        - "http://127.0.0.1:3000"
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: spider
+    parameters:
+      url: "http://127.0.0.1:3000"
+      maxDuration: 2
+      maxDepth: 3
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: report
+    parameters:
+      template: traditional-html
+      reportDir: "C:/Users/PC/Desktop/GHOST-CHAT-main/tests/security/results/20261204_143955"
+      reportFile: zap-baseline.html
+      reportTitle: Ghost Chat Local Backend — ZAP Baseline
+      reportDescription: Passive baseline scan; not a penetration-test certification.
+      displayReport: false
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: "C:/Users/PC/Desktop/GHOST-CHAT-main/tests/security/results/20261204_143955"
+      reportFile: zap-baseline.json
+      reportTitle: Ghost Chat Local Backend — ZAP Baseline
+      reportDescription: Passive baseline scan; not a penetration-test certification.
+      displayReport: false

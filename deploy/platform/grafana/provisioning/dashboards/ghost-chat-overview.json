@@ -1,0 +1,64 @@
+{
+  "title": "Ghost Chat Enterprise Observability",
+  "uid": "ghost-chat-enterprise",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Elixir BEAM Online Users",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "ghost_elixir_online_users", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Rust Read-States ACKs/s",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "rate(ghost_rust_read_states_acks_total[1m])", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Redis Cache Hit Ratio",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "expr": "ghost_redis_cache_hits_total / clamp_min(ghost_redis_cache_hits_total + ghost_redis_cache_misses_total, 1)",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Python ML Moderations/m",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{ "expr": "rate(ghost_python_ml_moderate_requests_total[1m]) * 60", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "HTTP P95 Latency (ms)",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(ghost_http_request_duration_ms_bucket[5m])) by (le))",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Rust lil Lock Acquires vs Spins",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "rate(ghost_rust_lil_lock_acquires_total[1m])", "refId": "A" },
+        { "expr": "rate(ghost_rust_lil_lock_spins_total[1m])", "refId": "B" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "ghost-chat-functions",
+  "description": "Ghost Chat Firebase Functions - İyzico Payment Integration",
+  "version": "1.0.0",
+  "main": "lib/index.js",
+  "scripts": {
+    "lint": "eslint --ext .js,.ts .",
+    "build": "tsc",
+    "build:worker-engine": "tsc src/server_games_engine.ts --target ES2022 --module ES2022 --skipLibCheck --outDir ../workers/livekit-token/src/generated",
+    "build:watch": "tsc --watch",
+    "test": "node --test lib/__tests__/*.test.js",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "shell": "npm run build && firebase functions:shell",
+    "start": "npm run shell",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.10.0",
+    "firebase-functions": "^7.4.0",
+    "iyzipay": "^2.0.71"
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^5.12.0",
+    "@typescript-eslint/parser": "^5.12.0",
+    "eslint": "^8.9.0",
+    "eslint-config-google": "^0.14.0",
+    "eslint-plugin-import": "^2.25.4",
+    "typescript": "^4.9.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.1",
+    "glob": "^14.0.6",
+    "fast-xml-parser": "^5.12.1",
+    "qs": "^6.16.2",
+    "uuid": "^11.1.1"
+  },
+  "private": true
+}
