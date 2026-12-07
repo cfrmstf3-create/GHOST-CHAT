@@ -105,11 +105,16 @@ class WebRTCService {
         'https://ghost-chat-backend-voae.onrender.com/api/turn/credentials',
   );
 
+  static const Duration _turnFastTimeout = Duration(seconds: 3);
+  static const Duration _turnColdStartTimeout = Duration(seconds: 25);
+
   static String _runtimeTurnUrl = '';
   static String _runtimeTurnUsername = '';
   static String _runtimeTurnCredential = '';
   static List<Map<String, dynamic>> _runtimeIceServers = const [];
   static DateTime? _runtimeTurnFetchedAt;
+  static bool _turnEndpointMissing = false;
+  static Future<bool>? _turnLoadInFlight;
 
   /// Çalışma zamanında (ör. uzak yapılandırmadan) TURN sunucusu tanımlamak için.
   static void configureRuntimeTurn({
@@ -130,26 +135,57 @@ class WebRTCService {
     _runtimeTurnCredential = '';
     _runtimeIceServers = const [];
     _runtimeTurnFetchedAt = null;
+    _turnEndpointMissing = false;
+    _turnLoadInFlight = null;
+  }
+
+  /// Derleme zamanı TURN'ü veya backend'den gelen ICE sunucusu var mı?
+  static bool get hasTurnRelay {
+    if (_turnUrl.isNotEmpty || _runtimeTurnUrl.isNotEmpty) return true;
+    return _runtimeIceServers.isNotEmpty;
   }
 
   /// Backend (`/api/turn/credentials`) üzerinden dinamik TURN ICE sunucularını
   /// yükler. `--dart-define=GHOST_TURN_URL` veya manuel `configureRuntimeTurn`
-  /// tanımlıysa istek atmaz. Hata/503 durumunda sessizce STUN + LiveKit SFU
-  /// fallback yoluna devam eder.
+  /// tanımlıysa istek atmaz. 404 (eski backend) oturum boyunca tekrar denenmez.
+  /// Hata/503 durumunda sessizce STUN yoluna devam edilir.
   static Future<bool> ensureRuntimeTurnLoaded({
     http.Client? client,
     Future<String?> Function()? authTokenResolver,
+    Duration? timeout,
   }) async {
     if (_turnUrl.isNotEmpty || _runtimeTurnUrl.isNotEmpty) {
       return true;
     }
+    if (_turnEndpointMissing) return false;
     final fetchedAt = _runtimeTurnFetchedAt;
     if (_runtimeIceServers.isNotEmpty &&
         fetchedAt != null &&
         DateTime.now().difference(fetchedAt) < const Duration(minutes: 10)) {
       return true;
     }
+    final inflight = _turnLoadInFlight;
+    if (inflight != null) return inflight;
+    final future = _fetchRuntimeTurn(
+      client: client,
+      authTokenResolver: authTokenResolver,
+      timeout: timeout ?? _turnFastTimeout,
+    );
+    _turnLoadInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_turnLoadInFlight, future)) {
+        _turnLoadInFlight = null;
+      }
+    }
+  }
 
+  static Future<bool> _fetchRuntimeTurn({
+    http.Client? client,
+    Future<String?> Function()? authTokenResolver,
+    required Duration timeout,
+  }) async {
     String? idToken;
     if (authTokenResolver != null) {
       idToken = await authTokenResolver();
@@ -172,12 +208,14 @@ class WebRTCService {
     final httpClient = client ?? http.Client();
     final shouldClose = client == null;
     try {
-      final resp = await httpClient
-          .get(
-            Uri.parse(_turnEndpoint),
-            headers: {'Authorization': 'Bearer $idToken'},
-          )
-          .timeout(const Duration(seconds: 3));
+      final resp = await httpClient.get(
+        Uri.parse(_turnEndpoint),
+        headers: {'Authorization': 'Bearer $idToken'},
+      ).timeout(timeout);
+      if (resp.statusCode == 404) {
+        _turnEndpointMissing = true;
+        return false;
+      }
       if (resp.statusCode != 200) {
         return false;
       }
@@ -429,7 +467,8 @@ class WebRTCService {
         throw StateError('Mikrofon açıldı ama ses track bulunamadı');
       }
       if (needsVideo && stream.getVideoTracks().isEmpty) {
-        debugPrint('WebRTC: UYARI - Kamera açıldı ama görüntü track bulunamadı');
+        debugPrint(
+            'WebRTC: UYARI - Kamera açıldı ama görüntü track bulunamadı');
         await _disposeStream(stream);
         throw StateError('Kamera açıldı ama görüntü track bulunamadı');
       }
@@ -459,6 +498,33 @@ class WebRTCService {
     );
   }
 
+  Map<String, dynamic> _peerConnectionConfig({required bool forceRelay}) {
+    return {
+      'iceServers': iceServers,
+      'sdpSemantics': 'unified-plan',
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
+      'iceCandidatePoolSize': 2,
+      if (forceRelay) 'iceTransportPolicy': 'relay',
+      if (kIsWeb && WebRTCE2EEService.isSupported)
+        'encodedInsertableStreams': true,
+    };
+  }
+
+  /// Soğuk başlayan TURN uç noktası geç yanıt verirse açık eşleşmenin ICE
+  /// sunucularını günceller. Uç nokta yoksa (404) yeniden beklemez.
+  Future<void> _upgradeIceWithTurn() async {
+    final ok = await ensureRuntimeTurnLoaded(timeout: _turnColdStartTimeout);
+    final pc = _pc;
+    if (!ok || _closed || pc == null || _peerConnected) return;
+    try {
+      await pc.setConfiguration(_peerConnectionConfig(forceRelay: _forceRelay));
+      await pc.restartIce();
+    } catch (e) {
+      debugPrint('WebRTCService TURN ICE yenileme: $e');
+    }
+  }
+
   // =====================================================================
   // PEER CONNECTION
   // =====================================================================
@@ -484,25 +550,15 @@ class WebRTCService {
     }
 
     // Dinamik TURN sunucusu varsa hızlıca (en fazla 3 sn) yükle.
+    // Render soğuk başlangıcı bu süreyi aşarsa bağlantı STUN ile açılır ve
+    // kimlik bilgisi gelince ICE yenilenir.
     try {
-      await ensureRuntimeTurnLoaded();
+      await ensureRuntimeTurnLoaded(
+        timeout: forceRelay ? _turnColdStartTimeout : _turnFastTimeout,
+      );
     } catch (_) {}
 
-    final config = {
-      'iceServers': iceServers,
-      'sdpSemantics': 'unified-plan',
-      'bundlePolicy': 'max-bundle',
-      'rtcpMuxPolicy': 'require',
-      'iceCandidatePoolSize': 2,
-      // IP koruma modu aktifse P2P yerel/genel IP adayları asla gönderilmez.
-      if (forceRelay) 'iceTransportPolicy': 'relay',
-    };
-
-    // Web için encodedInsertableStreams desteği ekle (E2EE için gerekli)
-    if (kIsWeb && WebRTCE2EEService.isSupported) {
-      config['encodedInsertableStreams'] = true;
-    }
-
+    final config = _peerConnectionConfig(forceRelay: forceRelay);
     final created = await createPeerConnection(config);
 
     if (_closed) {
@@ -511,6 +567,9 @@ class WebRTCService {
     }
     _pc = created;
     final pc = created;
+    if (!hasTurnRelay && !_turnEndpointMissing && !_closed) {
+      unawaited(_upgradeIceWithTurn());
+    }
 
     pc.onIceCandidate = (candidate) {
       if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
@@ -717,7 +776,8 @@ class WebRTCService {
       throw StateError('Peer connection hazır değil');
     }
     final rawOffer = await pc.createOffer({});
-    final optimizedSdp = MediaCodecOptimizer.optimizeSdp(rawOffer.sdp ?? '', preferredVideo: p2pVideoCodec);
+    final optimizedSdp = MediaCodecOptimizer.optimizeSdp(rawOffer.sdp ?? '',
+        preferredVideo: p2pVideoCodec);
     final offer = RTCSessionDescription(optimizedSdp, rawOffer.type);
     await pc.setLocalDescription(offer);
     final e2ee = WebRTCE2EEService.instance;
@@ -770,8 +830,9 @@ class WebRTCService {
       await _attachLocalTracksAfterOffer(sdp);
 
       final rawAnswer = await pc.createAnswer({});
-      final optimizedAnswerSdp =
-          MediaCodecOptimizer.optimizeSdp(rawAnswer.sdp ?? '', preferredVideo: p2pVideoCodec);
+      final optimizedAnswerSdp = MediaCodecOptimizer.optimizeSdp(
+          rawAnswer.sdp ?? '',
+          preferredVideo: p2pVideoCodec);
       final answer = RTCSessionDescription(optimizedAnswerSdp, rawAnswer.type);
       await pc.setLocalDescription(answer);
       await CallSignalingService.instance.sendAnswer(_callId!, {
@@ -1322,7 +1383,8 @@ class WebRTCService {
   ///
   /// [closePeerConnection] `false` olduğunda `_pc` açık tutulur ve SFU bağlantısı
   /// başarısız olursa [reacquireLocalMedia] ile P2P akışa geri dönülebilir.
-  Future<void> releaseLocalMediaForSfu({bool closePeerConnection = true}) async {
+  Future<void> releaseLocalMediaForSfu(
+      {bool closePeerConnection = true}) async {
     if (!closePeerConnection) {
       try {
         await _audioSender?.replaceTrack(null);

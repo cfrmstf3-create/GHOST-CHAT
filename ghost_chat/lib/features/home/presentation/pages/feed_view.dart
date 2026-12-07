@@ -36,7 +36,7 @@ class _FeedViewState extends State<FeedView> {
   final _postController = TextEditingController();
   File? _selectedImage;
   File? _selectedVideo;
-  bool _isUploadingImage = false;
+  bool _isSubmittingPost = false;
   int _feedFilterIndex = 0; // 0: En yeniler, 1: Popüler
   String _selectedTopicTag = ''; // '' = Tümü
   String _composerTag = '#genel';
@@ -102,90 +102,92 @@ class _FeedViewState extends State<FeedView> {
   }
 
   Future<void> _submitPost() async {
+    if (_isSubmittingPost) return;
+
     final text = _postController.text.trim();
     if (text.isEmpty && _selectedImage == null && _selectedVideo == null) {
       return;
     }
 
-    String? uploadedUrl;
-    if (_selectedImage != null) {
-      setState(() => _isUploadingImage = true);
+    final selectedImage = _selectedImage;
+    final selectedVideo = _selectedVideo;
+    setState(() => _isSubmittingPost = true);
+    var posted = false;
 
-      try {
-        uploadedUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
-      } on BackendUnavailableException catch (e) {
-        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
-        uploadedUrl = await MediaService.processAndUploadImage(_selectedImage!);
-      } catch (e) {
-        if (mounted) {
-          setState(() => _isUploadingImage = false);
-          showGhostToast(
-            context,
-            '❌ Yükleme hatası: $e',
-            type: GhostToastType.error,
-          );
+    try {
+      String? uploadedUrl;
+      if (selectedImage != null) {
+        try {
+          uploadedUrl = await MediaSecurityService.uploadSecure(selectedImage);
+        } on BackendUnavailableException catch (e) {
+          debugPrint('⚠️ Güvenli yükleme kullanılamıyor, yedek deneniyor: $e');
+          uploadedUrl = await MediaService.processAndUploadImage(selectedImage);
         }
-        return;
+        if (uploadedUrl == null) {
+          throw StateError('Image upload failed');
+        }
       }
 
-      if (mounted) setState(() => _isUploadingImage = false);
-    }
-
-    String? videoUrl;
-    if (_selectedVideo != null) {
-      setState(() => _isUploadingImage = true);
-      videoUrl = await MediaService.processAndUploadVideo(_selectedVideo!);
-      if (mounted) setState(() => _isUploadingImage = false);
-      if (videoUrl == null) {
-        if (mounted) {
+      String? videoUrl;
+      if (selectedVideo != null) {
+        videoUrl = await MediaService.processAndUploadVideo(selectedVideo);
+        if (videoUrl == null && mounted) {
           showGhostToast(
             context,
             AppL10n.instance.tr(
-              'Video buluta yüklenemedi (boyut sınırı veya depolama kapalı). Kısa klip deneyin.',
-              'Could not upload video (size limit or cloud storage not enabled).',
+              'Video yüklenemedi. Kısa bir klip deneyebilir veya metin olarak paylaşabilirsin.',
+              'Video upload failed. Try a shorter clip or share as text.',
             ),
             type: GhostToastType.warning,
           );
         }
-        if (text.isEmpty && uploadedUrl == null) return;
-      }
-    }
-
-    if (AppDataService.instance.aiModerationEnabled && text.isNotEmpty) {
-      final verdict = AiModerationService.instance.analyzeContent(text);
-      if (verdict.shouldBlock) {
-        if (mounted) {
-          showGhostToast(
-            context,
-            '🛡️ Yapay Zeka Moderasyonu: ${verdict.reasons.isNotEmpty ? verdict.reasons.first : 'Gönderi güvenlik politikasına aykırı bulundu.'}',
-            type: GhostToastType.error,
-          );
+        if (videoUrl == null && text.isEmpty && uploadedUrl == null) {
+          return;
         }
-        return;
       }
-    }
 
-    try {
+      if (AppDataService.instance.aiModerationEnabled && text.isNotEmpty) {
+        final verdict = AiModerationService.instance.analyzeContent(text);
+        if (verdict.shouldBlock) {
+          if (mounted) {
+            showGhostToast(
+              context,
+              '🛡️ Yapay Zeka Moderasyonu: ${verdict.reasons.isNotEmpty ? verdict.reasons.first : 'Gönderi güvenlik politikasına aykırı bulundu.'}',
+              type: GhostToastType.error,
+            );
+          }
+          return;
+        }
+      }
+
       AppDataService.instance.addPost(
         text,
         tag: _composerTag,
         mediaUrl: uploadedUrl,
         videoUrl: videoUrl,
       );
+      posted = true;
     } catch (e) {
       if (mounted) {
-        showGhostToast(context, '$e', type: GhostToastType.error);
+        showGhostToast(
+          context,
+          AppL10n.instance.tr(
+            'Gönderi paylaşılırken bir hata oluştu.',
+            'Something went wrong while posting.',
+          ),
+          type: GhostToastType.error,
+        );
       }
-      return;
+    } finally {
+      if (mounted) setState(() => _isSubmittingPost = false);
     }
 
+    if (!posted || !mounted) return;
     _postController.clear();
-    if (!mounted) return;
     setState(() {
       _selectedImage = null;
       _selectedVideo = null;
     });
-
     showGhostToast(
       context,
       AppL10n.instance.tr('Gönderin yayınlandı.', 'Your post is live.'),
@@ -226,35 +228,37 @@ class _FeedViewState extends State<FeedView> {
             data.allUsers.where((u) => u.isRecentlyActive).length +
                 (data.currentUser.isOnline ? 1 : 0);
 
-        final spamFiltered = (data.spamFilterEnabled || data.aiModerationEnabled)
-            ? rawPosts.where((post) {
-                if (data.aiModerationEnabled) {
-                  final verdict = AiModerationService.instance.analyzeContent(
-                    post.content,
-                    targetId: post.authorUid,
-                  );
-                  if (verdict.shouldBlock) return false;
-                }
-                if (data.spamFilterEnabled) {
-                  if (SpamDetectionService.isSpamContent(post.content)) {
-                    return false;
-                  }
-                  final author = data.allUsers.firstWhere(
-                    (u) => u.uid == post.authorUid,
-                    orElse: () => GhostUserModel(
-                      uid: post.authorUid,
-                      username: post.authorUsername,
-                      fullName: post.authorName,
-                      email: '',
-                    ),
-                  );
-                  if (SpamDetectionService.isBotAccount(author)) {
-                    return false;
-                  }
-                }
-                return true;
-              }).toList()
-            : rawPosts;
+        final spamFiltered =
+            (data.spamFilterEnabled || data.aiModerationEnabled)
+                ? rawPosts.where((post) {
+                    if (data.aiModerationEnabled) {
+                      final verdict =
+                          AiModerationService.instance.analyzeContent(
+                        post.content,
+                        targetId: post.authorUid,
+                      );
+                      if (verdict.shouldBlock) return false;
+                    }
+                    if (data.spamFilterEnabled) {
+                      if (SpamDetectionService.isSpamContent(post.content)) {
+                        return false;
+                      }
+                      final author = data.allUsers.firstWhere(
+                        (u) => u.uid == post.authorUid,
+                        orElse: () => GhostUserModel(
+                          uid: post.authorUid,
+                          username: post.authorUsername,
+                          fullName: post.authorName,
+                          email: '',
+                        ),
+                      );
+                      if (SpamDetectionService.isBotAccount(author)) {
+                        return false;
+                      }
+                    }
+                    return true;
+                  }).toList()
+                : rawPosts;
 
         final topicFiltered = _selectedTopicTag.isEmpty
             ? spamFiltered
@@ -431,7 +435,8 @@ class _FeedViewState extends State<FeedView> {
                                             horizontal: 8, vertical: 2),
                                         decoration: BoxDecoration(
                                           color: AppColors.surfaceAlt,
-                                          borderRadius: BorderRadius.circular(6),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
                                           border: Border.all(
                                               color: AppColors.border),
                                         ),
@@ -509,8 +514,8 @@ class _FeedViewState extends State<FeedView> {
                                   _TopicPill(
                                     label: l10n.tr('Tümü', 'All'),
                                     selected: _selectedTopicTag.isEmpty,
-                                    onTap: () => setState(
-                                        () => _selectedTopicTag = ''),
+                                    onTap: () =>
+                                        setState(() => _selectedTopicTag = ''),
                                   ),
                                   for (final t in _feedTopics) ...[
                                     const SizedBox(width: 6),
@@ -617,7 +622,7 @@ class _FeedViewState extends State<FeedView> {
   Widget _buildComposer(GhostUserModel currentUser) {
     final l10n = AppL10n.instance;
     final charCount = _postController.text.length;
-    final canSubmit = !_isUploadingImage &&
+    final canSubmit = !_isSubmittingPost &&
         (_postController.text.trim().isNotEmpty ||
             _selectedImage != null ||
             _selectedVideo != null);
@@ -643,6 +648,7 @@ class _FeedViewState extends State<FeedView> {
               Expanded(
                 child: TextField(
                   controller: _postController,
+                  enabled: !_isSubmittingPost,
                   maxLines: 8,
                   minLines: 2,
                   maxLength: 500,
@@ -695,7 +701,7 @@ class _FeedViewState extends State<FeedView> {
                     size: 32,
                     color: Colors.white,
                     background: Colors.black.withOpacity(0.65),
-                    onPressed: _removeSelectedImage,
+                    onPressed: _isSubmittingPost ? null : _removeSelectedImage,
                   ),
                 ),
               ],
@@ -752,7 +758,7 @@ class _FeedViewState extends State<FeedView> {
                     icon: Icons.close_rounded,
                     tooltip: l10n.tr('Videoyu kaldır', 'Remove video'),
                     size: 32,
-                    onPressed: _removeSelectedVideo,
+                    onPressed: _isSubmittingPost ? null : _removeSelectedVideo,
                   ),
                 ],
               ),
@@ -777,7 +783,7 @@ class _FeedViewState extends State<FeedView> {
                     color: _selectedImage != null ? AppColors.accent : null,
                     background:
                         _selectedImage != null ? AppColors.accentSoft : null,
-                    onPressed: _pickImage,
+                    onPressed: _isSubmittingPost ? null : _pickImage,
                   ),
                   const SizedBox(width: 4),
                   GhostIconButton(
@@ -787,11 +793,12 @@ class _FeedViewState extends State<FeedView> {
                     color: _selectedVideo != null ? AppColors.accent : null,
                     background:
                         _selectedVideo != null ? AppColors.accentSoft : null,
-                    onPressed: _pickVideo,
+                    onPressed: _isSubmittingPost ? null : _pickVideo,
                   ),
                   const SizedBox(width: 8),
                   PopupMenuButton<String>(
                     tooltip: l10n.tr('Konu etiketi seç', 'Choose topic'),
+                    enabled: !_isSubmittingPost,
                     onSelected: (v) => setState(() => _composerTag = v),
                     itemBuilder: (_) => [
                       for (final t in _feedTopics)
@@ -848,7 +855,7 @@ class _FeedViewState extends State<FeedView> {
                     label: l10n.tr('Paylaş', 'Post'),
                     icon: Icons.send_rounded,
                     compact: true,
-                    loading: _isUploadingImage,
+                    loading: _isSubmittingPost,
                     onPressed: canSubmit ? _submitPost : null,
                   ),
                 ],
@@ -1617,8 +1624,7 @@ class _FeedViewState extends State<FeedView> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      AppL10n.instance
-                          .tr('Videoyu Oynat', 'Tap to Play Video'),
+                      AppL10n.instance.tr('Videoyu Oynat', 'Tap to Play Video'),
                       style: TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 12,

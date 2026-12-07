@@ -18,6 +18,18 @@ import 'firestore_rest.dart';
 import 'mssql_api_service.dart';
 import 'push_notification_service.dart';
 
+class E2EEPublicKeyLookup {
+  final List<String> keys;
+  final bool confirmedMissing;
+  final bool transportFailed;
+
+  const E2EEPublicKeyLookup({
+    this.keys = const [],
+    this.confirmedMissing = false,
+    this.transportFailed = false,
+  });
+}
+
 class FirestoreService {
   /// Linux gibi FirebaseAuth SDK'sı olmayan platformlarda aktif kullanıcı UID'si.
   /// AppDataService tarafından ayarlanır.
@@ -262,38 +274,150 @@ class FirestoreService {
 
   /// E2EE: Kullanıcının X25519 açık anahtarını profil dokümanına yazar.
   /// (Gizli anahtar asla cihazdan çıkmaz.)
+  ///
+  /// Açık anahtar hem Firestore'a hem de (var olan MSSQL profiline) yazılır.
+  /// MSSQL'de profil satırı yokken kısmi doküman oluşturulmaz; aksi halde
+  /// ilişkisel kullanıcı adı/e-posta alanları kimlik yerine geçer.
   static Future<void> publishE2EEPublicKey(
       String uid, String publicKeyB64) async {
     final data = {'e2eePublicKey': publicKeyB64, 'e2eeVersion': 1};
-    if (_rest) {
-      await FirestoreRest.setDoc(_usersCollection, uid, data, merge: true);
-      return;
-    }
-    try {
-      await _db?.collection(_usersCollection).doc(uid).set(
+    var wrote = false;
+    Object? lastError;
+
+    if (MssqlApiService.handlesCollection(_usersCollection) &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      try {
+        final existing = await MssqlApiService.getDoc(_usersCollection, uid);
+        if (!MssqlApiService.isTemporarilyUnavailable && existing != null) {
+          final ok = await MssqlApiService.setDoc(
+            _usersCollection,
+            uid,
             data,
-            SetOptions(merge: true),
+            merge: true,
           );
-    } catch (_) {
-      await FirestoreRest.setDoc(_usersCollection, uid, data, merge: true);
+          if (ok) wrote = true;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    try {
+      if (_useNativeFirestore) {
+        final db = _db;
+        if (db != null) {
+          await db.collection(_usersCollection).doc(uid).set(
+                data,
+                SetOptions(merge: true),
+              );
+          wrote = true;
+        }
+      }
+    } catch (e) {
+      lastError = e;
+    }
+
+    if (!_useNativeFirestore || !wrote) {
+      try {
+        final ok = await FirestoreRest.setDoc(
+          _usersCollection,
+          uid,
+          data,
+          merge: true,
+          firestoreOnly: true,
+        );
+        if (ok) wrote = true;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    if (!wrote) {
+      throw Exception('E2EE açık anahtar yazılamadı: $lastError');
     }
   }
 
-  /// E2EE: Bir kullanıcının açık anahtarını getirir (yoksa null).
-  static Future<String?> fetchE2EEPublicKey(String uid) async {
-    Map<String, dynamic>? doc;
-    if (_rest) {
-      doc = await FirestoreRest.getDoc(_usersCollection, uid);
-    } else {
-      try {
-        final snap = await _db?.collection(_usersCollection).doc(uid).get();
-        doc = snap?.data();
-      } catch (_) {
-        doc = await FirestoreRest.getDoc(_usersCollection, uid);
-      }
-    }
+  static String? _e2eeKeyOf(Map<String, dynamic>? doc) {
     final k = doc?['e2eePublicKey'];
     return (k is String && k.isNotEmpty) ? k : null;
+  }
+
+  /// E2EE açık anahtarını MSSQL ve Firestore'dan okur.
+  ///
+  /// MSSQL profili anahtarsız dönerse Firestore'daki anahtar yine de kullanılır.
+  /// İki depo farklı anahtar verirse ikisi de döner; çağıran sessizce seçmez.
+  /// Ağ hatası, anahtarın silinmesiyle aynı sonuç değildir.
+  static Future<E2EEPublicKeyLookup> lookupE2EEPublicKey(String uid) async {
+    final keys = <String>[];
+    void addKey(String? key) {
+      if (key != null && key.isNotEmpty && !keys.contains(key)) {
+        keys.add(key);
+      }
+    }
+
+    var mssqlDocWithoutKey = false;
+    if (MssqlApiService.handlesCollection(_usersCollection) &&
+        !MssqlApiService.isTemporarilyUnavailable) {
+      try {
+        final sqlDoc = await MssqlApiService.getDoc(_usersCollection, uid);
+        if (!MssqlApiService.isTemporarilyUnavailable) {
+          final sqlKey = _e2eeKeyOf(sqlDoc);
+          if (sqlKey != null) {
+            addKey(sqlKey);
+          } else if (sqlDoc != null) {
+            mssqlDocWithoutKey = true;
+          }
+        }
+      } catch (e) {
+        debugPrint('E2EE MSSQL anahtar okuma: $e');
+      }
+    }
+
+    FirestoreReadResult firestore;
+    if (_useNativeFirestore) {
+      try {
+        final snap = await _db?.collection(_usersCollection).doc(uid).get();
+        if (snap == null) {
+          firestore = const FirestoreReadResult(transportFailed: true);
+        } else if (!snap.exists) {
+          firestore = const FirestoreReadResult(confirmed: true, missing: true);
+        } else {
+          firestore = FirestoreReadResult(doc: snap.data(), confirmed: true);
+        }
+      } catch (_) {
+        firestore = await FirestoreRest.getDocResult(
+          _usersCollection,
+          uid,
+          firestoreOnly: true,
+        );
+      }
+    } else {
+      firestore = await FirestoreRest.getDocResult(
+        _usersCollection,
+        uid,
+        firestoreOnly: true,
+      );
+    }
+    addKey(_e2eeKeyOf(firestore.doc));
+
+    if (keys.isNotEmpty) {
+      return E2EEPublicKeyLookup(keys: keys);
+    }
+    if (firestore.transportFailed) {
+      return const E2EEPublicKeyLookup(transportFailed: true);
+    }
+    if (firestore.confirmed || mssqlDocWithoutKey) {
+      return const E2EEPublicKeyLookup(confirmedMissing: true);
+    }
+    return const E2EEPublicKeyLookup(transportFailed: true);
+  }
+
+  /// E2EE: Bir kullanıcının açık anahtarını getirir.
+  /// Anahtar yoksa, depolar çelişiyorsa veya okuma doğrulanamadıysa null.
+  static Future<String?> fetchE2EEPublicKey(String uid) async {
+    final lookup = await lookupE2EEPublicKey(uid);
+    if (lookup.keys.length == 1) return lookup.keys.first;
+    return null;
   }
 
   static Future<void> setPresence(String mode) async {
@@ -866,9 +990,8 @@ class FirestoreService {
     if (db != null) {
       try {
         final col = db.collection(collection);
-        final q = orderBy != null
-            ? col.orderBy(orderBy, descending: true)
-            : col;
+        final q =
+            orderBy != null ? col.orderBy(orderBy, descending: true) : col;
         final snap = await q.limit(limit).get();
         return snap.docs.map((d) => _withDocId(d.id, d.data())).toList();
       } catch (e) {
@@ -891,7 +1014,8 @@ class FirestoreService {
   }) async {
     final key = '$collection|$limit|${orderBy ?? ''}';
     final cached = _directoryCache[key];
-    if (cached != null && DateTime.now().difference(cached.at) < _directoryTtl) {
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _directoryTtl) {
       return cached.rows;
     }
     final pending = _directoryInflight[key];
@@ -899,8 +1023,8 @@ class FirestoreService {
 
     final future = () async {
       try {
-        final rows = await _loadDirectory(collection,
-            limit: limit, orderBy: orderBy);
+        final rows =
+            await _loadDirectory(collection, limit: limit, orderBy: orderBy);
         if (rows.isNotEmpty) {
           _directoryCache[key] = (at: DateTime.now(), rows: rows);
           return rows;

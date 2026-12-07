@@ -114,6 +114,7 @@ async function syncRelationalUpsert(pool, collection, id, doc) {
 
   switch (collection) {
     case 'users': {
+      const hasText = (field) => doc[field] != null && String(doc[field]).trim() !== '';
       const username = String(doc.username || id).slice(0, 100);
       const fullName = String(doc.fullName || doc.displayName || username).slice(0, 150);
       const email = String(doc.email || `${id}@ghostchat.im`).slice(0, 255);
@@ -122,6 +123,15 @@ async function syncRelationalUpsert(pool, collection, id, doc) {
         : doc.badge != null
           ? String(doc.badge)
           : null;
+      const touchUsername = hasText('username') ? 1 : 0;
+      const touchFullName = hasText('fullName') || hasText('displayName') ? 1 : 0;
+      const touchEmail = hasText('email') ? 1 : 0;
+      const touchBio = Object.prototype.hasOwnProperty.call(doc, 'bio') && doc.bio != null ? 1 : 0;
+      const touchPhoto = hasText('profileImageUrl') || hasText('photoUrl') ? 1 : 0;
+      const touchVerified = Object.prototype.hasOwnProperty.call(doc, 'isVerified') ? 1 : 0;
+      const touchPrivate = Object.prototype.hasOwnProperty.call(doc, 'isPrivate') ? 1 : 0;
+      const touchOnline = Object.prototype.hasOwnProperty.call(doc, 'isOnline') ? 1 : 0;
+      const touchLastSeen = Object.prototype.hasOwnProperty.call(doc, 'lastSeen') && doc.lastSeen != null ? 1 : 0;
 
       await req
         .input('id', sql.NVarChar(128), id)
@@ -140,24 +150,33 @@ async function syncRelationalUpsert(pool, collection, id, doc) {
         .input('is_online', sql.Bit, doc.isOnline ? 1 : 0)
         .input('last_seen', sql.DateTime2(3), toDateOrNull(doc.lastSeen) || new Date())
         .input('extra_json', sql.NVarChar(sql.MAX), json)
+        .input('touch_username', sql.Bit, touchUsername)
+        .input('touch_full_name', sql.Bit, touchFullName)
+        .input('touch_email', sql.Bit, touchEmail)
+        .input('touch_bio', sql.Bit, touchBio)
+        .input('touch_photo', sql.Bit, touchPhoto)
+        .input('touch_verified', sql.Bit, touchVerified)
+        .input('touch_private', sql.Bit, touchPrivate)
+        .input('touch_online', sql.Bit, touchOnline)
+        .input('touch_last_seen', sql.Bit, touchLastSeen)
         .query(`
           MERGE dbo.users AS target
           USING (SELECT @id AS id) AS src ON target.id = src.id
           WHEN MATCHED THEN UPDATE SET
-            username = @username,
-            username_lower = @username_lower,
-            email = @email,
-            full_name = @full_name,
-            full_name_lower = @full_name_lower,
-            bio = @bio,
-            profile_image_url = @profile_image_url,
+            username = CASE WHEN @touch_username = 1 THEN @username ELSE target.username END,
+            username_lower = CASE WHEN @touch_username = 1 THEN @username_lower ELSE target.username_lower END,
+            email = CASE WHEN @touch_email = 1 THEN @email ELSE target.email END,
+            full_name = CASE WHEN @touch_full_name = 1 THEN @full_name ELSE target.full_name END,
+            full_name_lower = CASE WHEN @touch_full_name = 1 THEN @full_name_lower ELSE target.full_name_lower END,
+            bio = CASE WHEN @touch_bio = 1 THEN @bio ELSE target.bio END,
+            profile_image_url = CASE WHEN @touch_photo = 1 THEN @profile_image_url ELSE target.profile_image_url END,
             badge = COALESCE(@badge, target.badge),
             supporter_plan = COALESCE(@supporter_plan, target.supporter_plan),
             supporter_since = COALESCE(@supporter_since, target.supporter_since),
-            is_verified = @is_verified,
-            is_private = @is_private,
-            is_online = @is_online,
-            last_seen = @last_seen,
+            is_verified = CASE WHEN @touch_verified = 1 THEN @is_verified ELSE target.is_verified END,
+            is_private = CASE WHEN @touch_private = 1 THEN @is_private ELSE target.is_private END,
+            is_online = CASE WHEN @touch_online = 1 THEN @is_online ELSE target.is_online END,
+            last_seen = CASE WHEN @touch_last_seen = 1 THEN @last_seen ELSE target.last_seen END,
             extra_json = @extra_json,
             updated_at = SYSUTCDATETIME()
           WHEN NOT MATCHED THEN INSERT (

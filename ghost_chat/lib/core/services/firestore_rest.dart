@@ -10,6 +10,20 @@ import 'mssql_api_service.dart';
 /// `cloud_firestore` eklentisinin yerel desteği olmayan platformlarda (Linux)
 /// Firestore'a doğrudan HTTPS üzerinden erişir. Sertifika sabitleme ve JWT
 /// kimlik doğrulama başlığı içerir.
+class FirestoreReadResult {
+  final Map<String, dynamic>? doc;
+  final bool confirmed;
+  final bool missing;
+  final bool transportFailed;
+
+  const FirestoreReadResult({
+    this.doc,
+    this.confirmed = false,
+    this.missing = false,
+    this.transportFailed = false,
+  });
+}
+
 class FirestoreRest {
   static const String apiKey = 'AIzaSyCck-ZZg8qWRthly8gs4JSQbF9M8_AYkIQ';
   static const String projectId = 'ghost-chat-ae9f9';
@@ -109,12 +123,35 @@ class FirestoreRest {
   // ───────────────────────── CRUD ─────────────────────────
 
   static Future<Map<String, dynamic>?> getDoc(
-      String collection, String id) async {
-    if (MssqlApiService.handlesCollection(collection)) {
+    String collection,
+    String id, {
+    bool firestoreOnly = false,
+  }) async {
+    final result = await getDocResult(
+      collection,
+      id,
+      firestoreOnly: firestoreOnly,
+    );
+    return result.doc;
+  }
+
+  /// Firestore okumasının sonucunu ayırır: doküman, bilinçli yokluk (404)
+  /// veya taşıma hatası. E2EE anahtarı yokluğu ile ağ hatasını karıştırmamak
+  /// için kullanılır.
+  static Future<FirestoreReadResult> getDocResult(
+    String collection,
+    String id, {
+    bool firestoreOnly = false,
+  }) async {
+    if (!firestoreOnly && MssqlApiService.handlesCollection(collection)) {
       final sqlDoc = await MssqlApiService.getDoc(collection, id);
-      if (sqlDoc != null) return sqlDoc;
+      if (sqlDoc != null) {
+        return FirestoreReadResult(doc: sqlDoc, confirmed: true);
+      }
     }
-    if (isQuotaBlocked) return null;
+    if (isQuotaBlocked) {
+      return const FirestoreReadResult(transportFailed: true);
+    }
     try {
       final headers = await _headers();
       final res = await _client
@@ -122,20 +159,31 @@ class FirestoreRest {
               headers: headers)
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'getDoc $collection/$id');
-      if (res.statusCode != 200) return null;
-      return _decodeDoc(jsonDecode(res.body));
+      if (res.statusCode == 404) {
+        return const FirestoreReadResult(confirmed: true, missing: true);
+      }
+      if (res.statusCode != 200) {
+        return const FirestoreReadResult(transportFailed: true);
+      }
+      return FirestoreReadResult(
+        doc: _decodeDoc(jsonDecode(res.body)),
+        confirmed: true,
+      );
     } catch (e) {
       debugPrint('FirestoreRest.getDoc $collection/$id: $e');
-      return null;
+      return const FirestoreReadResult(transportFailed: true);
     }
   }
 
   /// Dokümanı yazar. [merge] true ise yalnızca verilen alanlar güncellenir.
+  /// [firestoreOnly] true ise MSSQL katmanı atlanır; açık anahtar her iki
+  /// depoya da yazılabilsin diye kullanılır.
   static Future<bool> setDoc(
       String collection, String id, Map<String, dynamic> data,
-      {bool merge = false}) async {
-    if (MssqlApiService.handlesCollection(collection)) {
-      final ok = await MssqlApiService.setDoc(collection, id, data, merge: merge);
+      {bool merge = false, bool firestoreOnly = false}) async {
+    if (!firestoreOnly && MssqlApiService.handlesCollection(collection)) {
+      final ok =
+          await MssqlApiService.setDoc(collection, id, data, merge: merge);
       if (ok) return true;
     }
     if (isQuotaBlocked) return false;
@@ -355,7 +403,8 @@ class FirestoreRest {
   }) async {
     if (MssqlApiService.handlesCollection('$parent/$collection') &&
         !MssqlApiService.isTemporarilyUnavailable) {
-      final rows = await MssqlApiService.queryUnder(parent, collection, limit: limit);
+      final rows =
+          await MssqlApiService.queryUnder(parent, collection, limit: limit);
       if (rows.isNotEmpty) return rows;
     }
     if (isQuotaBlocked) return [];

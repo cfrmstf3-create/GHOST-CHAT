@@ -11,7 +11,9 @@ void main() {
   });
 
   group('E2EEService', () {
-    test('encrypts and decrypts DM between Alice and Bob with X25519 + AES-256-GCM', () async {
+    test(
+        'encrypts and decrypts DM between Alice and Bob with X25519 + AES-256-GCM',
+        () async {
       final aliceKp = await x25519.newKeyPair();
       final bobKp = await x25519.newKeyPair();
       final alicePub = base64Encode((await aliceKp.extractPublicKey()).bytes);
@@ -25,7 +27,8 @@ void main() {
         peerKeyFetcher: (uid) async => directory[uid],
       );
 
-      final cipher = await E2EEService.instance.encryptFor('bob', 'Merhaba gizli mesaj!');
+      final cipher =
+          await E2EEService.instance.encryptFor('bob', 'Merhaba gizli mesaj!');
       expect(E2EEService.isEncrypted(cipher), isTrue);
       expect(cipher.contains('Merhaba'), isFalse);
 
@@ -73,7 +76,9 @@ void main() {
       expect(tampered, contains('doğrulanamadı'));
     });
 
-    test('prevents silent downgrade to plaintext by default and throws E2EEKeyMissingException', () async {
+    test(
+        'prevents silent downgrade to plaintext by default and throws E2EEKeyMissingException',
+        () async {
       final aliceKp = await x25519.newKeyPair();
       await E2EEService.instance.initForTesting(
         uid: 'alice',
@@ -91,11 +96,14 @@ void main() {
       );
     });
 
-    test('TOFU detects peer key change with E2EETofuException and blocks until explicit acceptKeyChange', () async {
+    test(
+        'TOFU detects peer key change with E2EETofuException and blocks until explicit acceptKeyChange',
+        () async {
       final aliceKp = await x25519.newKeyPair();
       final bobKp1 = await x25519.newKeyPair();
       final bobKp2 = await x25519.newKeyPair();
-      String? currentBobPub = base64Encode((await bobKp1.extractPublicKey()).bytes);
+      String? currentBobPub =
+          base64Encode((await bobKp1.extractPublicKey()).bytes);
 
       await E2EEService.instance.initForTesting(
         uid: 'alice',
@@ -120,19 +128,35 @@ void main() {
       // Explicit user approval unblocks encryption with the new key
       await E2EEService.instance.acceptKeyChange('bob');
       expect(E2EEService.instance.hasUnverifiedKeyChange('bob'), isFalse);
-      final afterAccept = await E2EEService.instance.encryptFor('bob', 'Onayli mesaj');
+      final afterAccept =
+          await E2EEService.instance.encryptFor('bob', 'Onayli mesaj');
       expect(E2EEService.isEncrypted(afterAccept), isTrue);
 
-      // Disappearing previously-pinned key also triggers E2EETofuException (downgrade guard)
+      // Disappearing previously-pinned key blocks sending and keeps the pin.
       currentBobPub = null;
       E2EEService.instance.expirePeerKeyCacheForTesting('bob');
       await expectLater(
         () => E2EEService.instance.encryptFor('bob', 'Downgrade testi'),
-        throwsA(allOf(isA<E2EETofuException>(), isA<E2EEException>())),
+        throwsA(
+          allOf(
+            isA<E2EETofuException>(),
+            isA<E2EEException>(),
+            predicate<E2EETofuException>(
+              (e) => e.message.contains('silinmedi'),
+              'pinned key is kept and the user is told the server key is missing',
+            ),
+          ),
+        ),
+      );
+      await expectLater(
+        () => E2EEService.instance.encryptFor('bob', 'Pin duruyor'),
+        throwsA(isA<E2EETofuException>()),
       );
     });
 
-    test('wraps malformed base64 and wrong-length peer public keys in E2EEException without pinning', () async {
+    test(
+        'wraps malformed base64 and wrong-length peer public keys in E2EEException without pinning',
+        () async {
       final aliceKp = await x25519.newKeyPair();
       final bobKp = await x25519.newKeyPair();
       final validBobPub = base64Encode((await bobKp.extractPublicKey()).bytes);
@@ -159,11 +183,14 @@ void main() {
 
       // Malformed keys were never pinned, so a valid key succeeds cleanly
       currentBobPub = validBobPub;
-      final cipher = await E2EEService.instance.encryptFor('bob', 'Gecerli mesaj');
+      final cipher =
+          await E2EEService.instance.encryptFor('bob', 'Gecerli mesaj');
       expect(E2EEService.isEncrypted(cipher), isTrue);
     });
 
-    test('deriveCallKey derives identical 32-byte ECDH key for both peers and differs per callId', () async {
+    test(
+        'deriveCallKey derives identical 32-byte ECDH key for both peers and differs per callId',
+        () async {
       final aliceKp = await x25519.newKeyPair();
       final bobKp = await x25519.newKeyPair();
       final alicePub = base64Encode((await aliceKp.extractPublicKey()).bytes);
@@ -203,7 +230,9 @@ void main() {
       expect(aliceSafety, equals(bobSafety));
     });
 
-    test('PBKDF2 + AES-256-GCM multi-device key backup roundtrip and wrong-passphrase rejection', () async {
+    test(
+        'PBKDF2 + AES-256-GCM multi-device key backup roundtrip and wrong-passphrase rejection',
+        () async {
       final kp = await x25519.newKeyPair();
       final seed = await kp.extractPrivateKeyBytes();
 
@@ -220,7 +249,8 @@ void main() {
       expect(restoredSeed, equals(seed));
 
       expect(
-        () => E2EEService.instance.decryptSeedWithPassphrase(backup, 'YanlisParola123'),
+        () => E2EEService.instance
+            .decryptSeedWithPassphrase(backup, 'YanlisParola123'),
         throwsA(isA<E2EEException>()),
       );
     });

@@ -2,6 +2,16 @@
 
 Bu proje [Semantic Versioning](https://semver.org/) ve [Keep a Changelog](https://keepachangelog.com/) standartlarını izler.
 
+## [4.4.2] - 2026-12-07
+### Düzeltildi
+- E2EE açık anahtarı sunucuda yokken mesaj gönderilmez ve cihazda kayıtlı anahtar silinmez. Ağ hatası, anahtarın silinmesi sanılmaz. Kendi anahtarının yazımı birkaç kez yeniden denenir. MSSQL profilinde anahtar yoksa Firestore'daki açık anahtar da okunur.
+- Sesli aramada TURN kimlik bilgisi soğuk başlayan sunucu için yeniden istenir ve gelirse ICE yenilenir. Windows aramaları LiveKit yeniden bağlanma çökmesi nedeniyle P2P'de kalır.
+
+## [4.4.1] - 2026-12-07
+### Düzeltildi
+- Akış gönderisi paylaşılırken gönderim boyunca düğme ve içerik kilitlenir; tekrarlı paylaşımlar önlenir.
+- Görsel/video yükleme hataları anlaşılır biçimde bildirilir ve bekleme göstergesi her durumda kapanır.
+
 ## [4.3.0] - 2026-12-04
 ### Eklendi
 - **Resmi Stres Testi & Güvenlik Rozet Altyapısı:** Grafana k6 stres test paketi + Grafana panosu + SHA-256 ham veri arşivleyici, OpenSSF Best Practices uyumluluk belgeleri, SLSA Level 3 Build Provenance + SBOM, SonarCloud Quality Gate, GitHub CodeQL ve OWASP ZAP otomatik güvenlik taraması.

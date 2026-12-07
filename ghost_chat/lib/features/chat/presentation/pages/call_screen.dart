@@ -64,7 +64,9 @@ class _CallScreenState extends State<CallScreen>
   bool _cleanedUp = false;
   bool _sfuFallbackActive = false;
   bool _sfuConnecting = false;
-  // Windows WebRTC calls stay on P2P: LiveKit reconnect timer crashes here.
+  // Windows aramaları P2P'de kalır. livekit_client Engine._reconnectTimeout
+  // zamanlayıcısı yeniden bağlanırken Windows WebRTC eklentisini çökertiyor.
+  // Karşı taraf da aynı bayrakla SFU'dan çıkar; iki taraf ayrı yola düşmesin.
   bool _sfuDisabledForCall = !kIsWeb && Platform.isWindows;
   bool _sfuRelaySignalConsumed = false;
   bool _sfuCameraOn = false;
@@ -114,6 +116,10 @@ class _CallScreenState extends State<CallScreen>
   String get _remoteName => widget.remoteUser.fullName.isNotEmpty
       ? widget.remoteUser.fullName
       : widget.remoteUser.username;
+
+  String get _connectFailureReason => WebRTCService.hasTurnRelay
+      ? 'Bağlantı kurulamadı. Ağınızı kontrol edin.'
+      : 'Bağlantı kurulamadı. Röle sunucusu yanıt vermiyor; farklı ağlarda görüşme için TURN servisi gerekir.';
 
   // =====================================================================
   // YAŞAM DÖNGÜSÜ
@@ -523,7 +529,7 @@ class _CallScreenState extends State<CallScreen>
     // Increased from 35s to 45s to allow slower networks more time to establish ICE connection
     _connectTimeout = Timer(const Duration(seconds: 45), () {
       if (_state == CallState.connecting && !_sfuFallbackActive) {
-        _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
+        _hangUp(reason: _connectFailureReason);
       }
     });
   }
@@ -736,7 +742,7 @@ class _CallScreenState extends State<CallScreen>
     _reconnectTimer?.cancel();
     _reconnectTimer = Timer(const Duration(seconds: 20), () {
       if (_state == CallState.reconnecting && !_sfuFallbackActive) {
-        _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
+        _hangUp(reason: _connectFailureReason);
       }
     });
     if (mounted) {

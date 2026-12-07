@@ -63,6 +63,28 @@ void main() {
       expect(loaded, isFalse);
       expect(WebRTCService.iceServers.length, 1);
     });
+
+    test('does not retry a missing TURN route in the same session', () async {
+      var hits = 0;
+      final mockClient = MockClient((_) async {
+        hits += 1;
+        return http.Response('Cannot GET /api/turn/credentials', 404);
+      });
+
+      final first = await WebRTCService.ensureRuntimeTurnLoaded(
+        client: mockClient,
+        authTokenResolver: () async => 'test-id-token',
+      );
+      final second = await WebRTCService.ensureRuntimeTurnLoaded(
+        client: mockClient,
+        authTokenResolver: () async => 'test-id-token',
+      );
+
+      expect(first, isFalse);
+      expect(second, isFalse);
+      expect(hits, 1);
+      expect(WebRTCService.hasTurnRelay, isFalse);
+    });
   });
 
   group('PushNotificationService Render FCM relay', () {

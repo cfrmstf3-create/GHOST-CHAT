@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' as crypto;
@@ -84,6 +85,12 @@ class E2EEService with ChangeNotifier {
   String? get publicKey => _publicKeyB64;
   bool get recoveredFromCorruption => _recoveredFromCorruption;
 
+  /// Kendi açık anahtarı hiçbir depoya yazılamadığında true.
+  /// Kayıtlı eş anahtarları silinmez; yalnızca yeniden deneme başarısızdır.
+  bool _keyPublishFailed = false;
+  bool get keyPublishFailed => _keyPublishFailed;
+  String? keyPublishWarning;
+
   static bool isEncrypted(String text) => text.startsWith(prefix);
   static bool isGroupEncrypted(String text) => text.startsWith(groupPrefix);
 
@@ -152,19 +159,38 @@ class E2EEService with ChangeNotifier {
       _uid = uid;
       _publicKeyB64 = base64Encode(pub.bytes);
 
-      try {
-        final remote = await FirestoreService.fetchE2EEPublicKey(uid);
-        if (remote != _publicKeyB64) {
-          await FirestoreService.publishE2EEPublicKey(uid, _publicKeyB64!);
-        }
-      } catch (e) {
-        debugPrint('E2EE açık anahtar senkronizasyon hatası: $e');
-      }
       debugPrint('🔐 E2EE hazır (X25519 + AES-256-GCM)');
       notifyListeners();
+      unawaited(_publishOwnKeyWithRetry(uid));
     } catch (e) {
       debugPrint('E2EE init hatası: $e');
     }
+  }
+
+  Future<void> _publishOwnKeyWithRetry(String uid) async {
+    if (_publicKeyB64 == null || _publicKeyB64!.isEmpty) return;
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (_uid != uid || _publicKeyB64 == null) return;
+      try {
+        await FirestoreService.publishE2EEPublicKey(uid, _publicKeyB64!);
+        if (_keyPublishFailed || keyPublishWarning != null) {
+          _keyPublishFailed = false;
+          keyPublishWarning = null;
+          notifyListeners();
+        }
+        return;
+      } catch (e) {
+        lastError = e;
+        await Future<void>.delayed(Duration(seconds: 2 * (attempt + 1)));
+      }
+    }
+    if (_uid != uid) return;
+    _keyPublishFailed = true;
+    keyPublishWarning =
+        'Güvenlik anahtarın sunucuya yazılamadı. Karşı taraf sana şifreli mesaj gönderemeyebilir.';
+    debugPrint('E2EE açık anahtar senkronizasyon hatası: $lastError');
+    notifyListeners();
   }
 
   void _clearState() {
@@ -172,6 +198,8 @@ class E2EEService with ChangeNotifier {
     _keyPair = null;
     _publicKeyB64 = null;
     _recoveredFromCorruption = false;
+    _keyPublishFailed = false;
+    keyPublishWarning = null;
     _peerKeys.clear();
     _peerFetchedAt.clear();
     _plainCache.clear();
@@ -185,9 +213,8 @@ class E2EEService with ChangeNotifier {
   /// Çıkışta bellekteki anahtarları temizler (kasadaki gizli anahtar,
   /// aynı kullanıcının eski mesajlarını okuyabilmesi için korunur).
   void reset() {
-    final wasActive = isReady ||
-        _pendingKeyChanges.isNotEmpty ||
-        keyChangedPeers.isNotEmpty;
+    final wasActive =
+        isReady || _pendingKeyChanges.isNotEmpty || keyChangedPeers.isNotEmpty;
     _clearState();
     if (wasActive) {
       notifyListeners();
@@ -249,19 +276,48 @@ class E2EEService with ChangeNotifier {
       return cached;
     }
 
-    final fetcher =
-        _peerKeyFetcherOverride ?? FirestoreService.fetchE2EEPublicKey;
-    final remote = await fetcher(peerUid);
+    final List<String> remotes;
+    var confirmedMissing = false;
+    var transportFailed = false;
+    if (_peerKeyFetcherOverride != null) {
+      final remote = await _peerKeyFetcherOverride!(peerUid);
+      remotes = (remote == null || remote.isEmpty) ? const [] : [remote];
+      confirmedMissing = remotes.isEmpty;
+    } else {
+      final lookup = await FirestoreService.lookupE2EEPublicKey(peerUid);
+      remotes = lookup.keys;
+      confirmedMissing = lookup.confirmedMissing;
+      transportFailed = lookup.transportFailed;
+    }
     final pinKey = 'e2ee.peer.$_uid.$peerUid';
     final pinned = await _readPinned(pinKey);
 
+    if (remotes.length > 1) {
+      final pending = (pinned != null && remotes.contains(pinned))
+          ? remotes.firstWhere((key) => key != pinned)
+          : remotes.first;
+      keyChangedPeers.add(peerUid);
+      _pendingKeyChanges[peerUid] = pending;
+      notifyListeners();
+      throw E2EETofuException(
+        peerUid,
+        'Karşı tarafın güvenlik anahtarı iki kayıtta farklı. Güvenlik numarasını doğrulayıp onaylayın.',
+      );
+    }
+
+    final remote = remotes.isEmpty ? null : remotes.first;
     if (remote == null) {
-      // Daha önce sabitlenmiş bir anahtar varken uzak anahtar silindiyse
-      // olası downgrade saldırısını engelle.
-      if (pinned != null) {
+      if (transportFailed && !confirmedMissing) {
+        throw E2EEException(
+          'Karşı tarafın güvenlik anahtarı doğrulanamadı. Bağlantını kontrol edip yeniden dene.',
+        );
+      }
+      // Daha önce sabitlenmiş bir anahtar varken sunucu anahtarı yoksa
+      // şifreleme yapılmaz ve sabit anahtar silinmez.
+      if (pinned != null && confirmedMissing) {
         throw E2EETofuException(
           peerUid,
-          'Karşı tarafın ($peerUid) kayıtlı E2EE anahtarı sunucuda bulunamadı (olası downgrade saldırısı).',
+          'Karşı tarafın güvenlik anahtarı sunucuda yok. Mesaj gönderilmedi. Karşı taraf güncel uygulamayı açınca anahtar yeniden yazılır. Bu cihazdaki kayıtlı anahtar silinmedi.',
         );
       }
       return cached;
@@ -402,7 +458,8 @@ class E2EEService with ChangeNotifier {
   }) async {
     if (plaintext.isEmpty) return plaintext;
     if (!isReady) {
-      throw const E2EEException('E2EE hazır değil; şifresiz gönderim engellendi.');
+      throw const E2EEException(
+          'E2EE hazır değil; şifresiz gönderim engellendi.');
     }
 
     final peerPub = await _peerKey(peerUid);
@@ -506,7 +563,8 @@ class E2EEService with ChangeNotifier {
     String passphrase,
   ) async {
     if (passphrase.trim().length < 6) {
-      throw const E2EEException('Kurtarma parolası en az 6 karakter olmalıdır.');
+      throw const E2EEException(
+          'Kurtarma parolası en az 6 karakter olmalıdır.');
     }
     final rng = Random.secure();
     final salt = List<int>.generate(16, (_) => rng.nextInt(256));
@@ -603,7 +661,8 @@ class E2EEService with ChangeNotifier {
         ? await fetcher(_uid!)
         : await FirestoreRest.getDoc('users/$_uid/private', 'e2ee_backup');
     if (doc == null || doc['cipherText'] == null) {
-      throw const E2EEException('Bu hesap için kayıtlı anahtar yedeği bulunamadı.');
+      throw const E2EEException(
+          'Bu hesap için kayıtlı anahtar yedeği bulunamadı.');
     }
     final seed = await decryptSeedWithPassphrase(doc, passphrase);
     final kp = await _x25519.newKeyPairFromSeed(seed);
@@ -642,9 +701,8 @@ class E2EEService with ChangeNotifier {
       throw const E2EEException('Geçersiz grup anahtarı uzunluğu.');
     }
     final out = <String, String>{};
-    final targets = {...memberUids, _uid!}
-        .where((u) => u.trim().isNotEmpty)
-        .toList();
+    final targets =
+        {...memberUids, _uid!}.where((u) => u.trim().isNotEmpty).toList();
     for (final memberUid in targets) {
       String? memberPub;
       if (memberUid == _uid) {

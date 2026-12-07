@@ -338,12 +338,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  bool _announcedKeyPublishFailure = false;
+
   void _onE2eeChanged() {
     if (!mounted) return;
     setState(() {
       _decryptedCache.clear();
       _decryptingKeys.clear();
     });
+    final warning = E2EEService.instance.keyPublishWarning;
+    if (E2EEService.instance.keyPublishFailed &&
+        warning != null &&
+        warning.isNotEmpty &&
+        !_announcedKeyPublishFailure) {
+      _announcedKeyPublishFailure = true;
+      showGhostToast(context, warning, type: GhostToastType.warning);
+    }
   }
 
   void _onDirectMessageError() {
