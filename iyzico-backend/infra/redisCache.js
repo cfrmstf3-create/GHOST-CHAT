@@ -176,7 +176,7 @@ async function setString(key, value, ttlSec = 60) {
   if (isRedisConfigured()) {
     try {
       await sendRawRedisCommand(['SETEX', safeKey, String(ttl), strVal]);
-      return true;
+      return;
     } catch (_) {
       // Fallback to local store
     }
@@ -187,7 +187,6 @@ async function setString(key, value, ttlSec = 60) {
     value: strVal,
     expiresAt: Date.now() + ttl * 1000,
   });
-  return true;
 }
 
 async function del(key) {

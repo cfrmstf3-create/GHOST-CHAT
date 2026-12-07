@@ -37,7 +37,7 @@ spec:
           image: ghcr.io/gezgin1314/ghost-elixir-gateway:4.0.0
           ports: [{ containerPort: 4200 }]
           resources:
-            requests: { cpu: "250m", memory: "256Mi" }
+            requests: { cpu: "250m", memory: "256Mi", ephemeral-storage: "64Mi" }
             limits: { cpu: "1000m", memory: "1Gi" }
 ---
 apiVersion: v1
@@ -71,7 +71,7 @@ spec:
           image: ghcr.io/gezgin1314/ghost-rust-read-states:4.0.0
           ports: [{ containerPort: 4100 }]
           resources:
-            requests: { cpu: "100m", memory: "64Mi" }
+            requests: { cpu: "100m", memory: "64Mi", ephemeral-storage: "64Mi" }
             limits: { cpu: "500m", memory: "256Mi" }
 ---
 apiVersion: v1
@@ -102,7 +102,7 @@ spec:
           image: ghcr.io/gezgin1314/ghost-python-ml-api:4.0.0
           ports: [{ containerPort: 4300 }]
           resources:
-            requests: { cpu: "250m", memory: "512Mi" }
+            requests: { cpu: "250m", memory: "512Mi", ephemeral-storage: "128Mi" }
             limits: { cpu: "1000m", memory: "2Gi" }
 ---
 apiVersion: v1
@@ -138,7 +138,7 @@ spec:
           envFrom:
             - configMapRef: { name: ghost-chat-config }
           resources:
-            requests: { cpu: "250m", memory: "256Mi" }
+            requests: { cpu: "250m", memory: "256Mi", ephemeral-storage: "128Mi" }
             limits: { cpu: "1000m", memory: "1Gi" }
 ---
 apiVersion: v1
