@@ -3,170 +3,125 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GHOST CHAT v4.3 — Güvenli Sohbet, Canlı 3D Ses Odaları ve Topluluklar</title>
-  <meta name="description" content="Uçtan uca şifreli özel mesajlar, GHOST Guard aktif güvenlik kalkanı, canlı 3D ses odaları ve yüksek hızlı topluluk sunucuları. Windows, Linux ve Android." />
-  <meta property="og:title" content="GHOST CHAT v4.3 — Yaz, Konuş, Ateşin Başına Otur" />
-  <meta property="og:description" content="X25519 + AES-256-GCM şifreleme, 2.65 ms P95 sunucu hızı ve yakınlık bazlı 3D ses odaları. Windows, Linux ve Android." />
+  <title>GHOST CHAT — Topluluklar için güvenli sohbet, ses odaları ve aramalar</title>
+  <meta name="description" content="Kendi topluluk sunucunu kur, kanallarda yazış, ses odalarında konuş. Özel mesajlar ve aramalar uçtan uca şifreli. Windows, Android ve Linux için ücretsiz." />
+  <meta name="theme-color" content="#0b0d14" />
+  <link rel="canonical" href="https://ghost-chat-ae9f9.web.app/" />
+  <meta property="og:title" content="GHOST CHAT — Topluluklar için güvenli sohbet" />
+  <meta property="og:description" content="Sunucular, kanallar, ses odaları ve uçtan uca şifreli özel mesajlar. Windows, Android ve Linux." />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://ghost-chat-ae9f9.web.app" />
+  <meta property="og:url" content="https://ghost-chat-ae9f9.web.app/" />
+  <meta property="og:image" content="https://ghost-chat-ae9f9.web.app/assets/logo.png" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2.7" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=4.4.0" />
 </head>
 <body>
-  <div class="bg-grid"></div>
+  <a class="skip-link" href="#main" data-tr="İçeriğe geç" data-en="Skip to content">İçeriğe geç</a>
 
-  <!-- NAVBAR -->
   <header class="navbar">
     <div class="container nav-inner">
-      <a href="#" class="brand">
-        <img src="assets/logo.png" alt="Ghost Chat Logo" />
+      <a href="#" class="brand" aria-label="GHOST CHAT">
+        <img src="assets/logo.png" alt="" width="32" height="32" />
         <span>GHOST CHAT</span>
-        <span class="brand-tag">v4.3.0</span>
       </a>
 
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Ana menü">
+        <a href="#features" data-tr="Özellikler" data-en="Features">Özellikler</a>
+        <a href="#security" data-tr="Güvenlik" data-en="Security">Güvenlik</a>
         <a href="#download" data-tr="İndir" data-en="Download">İndir</a>
-        <a href="#features" data-tr="Neler var" data-en="What's inside">Neler var</a>
-        <a href="#compare" data-tr="Karşılaştırma" data-en="Comparison">Karşılaştırma</a>
-        <a href="#roadmap" data-tr="Yol Haritası" data-en="Roadmap">Yol Haritası</a>
+        <a href="#faq" data-tr="SSS" data-en="FAQ">SSS</a>
       </nav>
 
       <div class="nav-actions">
-        <div class="lang-switch" role="group" aria-label="Language Switcher">
-          <button class="lang-btn active" id="btn-tr" onclick="setLang('tr')">TR</button>
-          <button class="lang-btn" id="btn-en" onclick="setLang('en')">EN</button>
+        <div class="lang-switch" role="group" aria-label="Dil / Language">
+          <button class="lang-btn active" id="btn-tr" type="button" onclick="setLang('tr')">TR</button>
+          <button class="lang-btn" id="btn-en" type="button" onclick="setLang('en')">EN</button>
         </div>
-        <a href="#download" class="btn btn-primary btn-sm" data-tr="Uygulamayı indir" data-en="Get the app">Uygulamayı indir</a>
+        <a href="#download" class="btn btn-primary btn-sm" data-tr="İndir" data-en="Download">İndir</a>
       </div>
     </div>
   </header>
 
-  <main>
+  <main id="main">
     <!-- HERO -->
     <section class="hero">
-      <div class="container">
-        <div class="eyebrow">
-          <span class="pulse-dot"></span>
-          <span data-tr="Yeni Sürüm Yayında · v4.3.0 · GHOST Guard &amp; E2EE"
-                data-en="New Release Live · v4.3.0 · GHOST Guard &amp; E2EE">
-            Yeni Sürüm Yayında · v4.3.0 · GHOST Guard &amp; E2EE
-          </span>
-        </div>
-
-        <h1>
-          <span data-tr="Yaz, konuş," data-en="Text, talk,">Yaz, konuş,</span><br />
-          <span class="gradient-text"
-                data-tr="ateşin başına otur."
-                data-en="then sit by the fire.">
-            ateşin başına otur.
-          </span>
-        </h1>
-
-        <p class="hero-sub"
-           data-tr="Kendi topluluk sunucunu kur, kanallarda anlık yazış, sonra 3D ses odasında yerini al. Kamp ateşinin yanında güçlü, iskelenin ucunda fısıltıyla duyulursun. Özel mesajların ve aramaların cihazından X25519 + AES-256-GCM ile kilitli çıkar."
-           data-en="Build your own community server, chat across channels, then take a seat in a 3D voice room. Sound vivid by the campfire and soft at the end of the pier. Private messages and calls leave your device locked with X25519 + AES-256-GCM.">
-          Kendi topluluk sunucunu kur, kanallarda anlık yazış, sonra 3D ses odasında yerini al. Kamp ateşinin yanında güçlü, iskelenin ucunda fısıltıyla duyulursun. Özel mesajların ve aramaların cihazından X25519 + AES-256-GCM ile kilitli çıkar.
-        </p>
-
-        <div class="hero-cta">
-          <a href="#download" class="btn btn-primary">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span data-tr="Bilgisayarına ya da telefonuna kur" data-en="Install on your computer or phone">
-              Bilgisayarına ya da telefonuna kur
-            </span>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <a href="#changelog" class="eyebrow">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span class="js-version-label" data-tr="Yeni: v4.4.0 · arama kararlılığı" data-en="New: v4.4.0 · call stability">Yeni: v4.4.0 · arama kararlılığı</span>
+            <span aria-hidden="true">→</span>
           </a>
-          <a href="#features" class="btn btn-secondary">
-            <span data-tr="İçinde neler var" data-en="See what's inside">İçinde neler var</span>
-          </a>
+
+          <h1>
+            <span data-tr="Topluluğun için" data-en="Chat, voice and calls">Topluluğun için</span>
+            <span class="accent-text" data-tr="sohbet, ses ve arama." data-en="for your community.">sohbet, ses ve arama.</span>
+          </h1>
+
+          <p class="hero-sub"
+             data-tr="Kendi sunucunu kur, kanallarda yazış, ses odasında konuş. Özel mesajların ve 1'e 1 aramaların cihazından uçtan uca şifreli çıkar. Ücretsiz; Windows, Android ve Linux'ta."
+             data-en="Create your own server, chat in channels, talk in voice rooms. Private messages and one-to-one calls leave your device end-to-end encrypted. Free on Windows, Android and Linux.">
+            Kendi sunucunu kur, kanallarda yazış, ses odasında konuş. Özel mesajların ve 1'e 1 aramaların cihazından uçtan uca şifreli çıkar. Ücretsiz; Windows, Android ve Linux'ta.
+          </p>
+
+          <div class="hero-cta">
+            <a id="hero-dl" href="#download" class="btn btn-primary btn-lg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span id="hero-dl-label" data-tr="Ücretsiz indir" data-en="Download for free">Ücretsiz indir</span>
+            </a>
+            <a href="#features" class="btn btn-ghost btn-lg" data-tr="Neler yapabilirsin" data-en="What you can do">Neler yapabilirsin</a>
+          </div>
+
+          <ul class="hero-facts">
+            <li data-tr="Reklam yok" data-en="No ads">Reklam yok</li>
+            <li data-tr="Açık kaynak" data-en="Open source">Açık kaynak</li>
+            <li data-tr="Türkçe ve İngilizce" data-en="Turkish and English">Türkçe ve İngilizce</li>
+          </ul>
         </div>
 
-        <!-- METRICS -->
-        <div class="metrics">
-          <div class="metric-card">
-            <div class="metric-val">2.65 ms</div>
-            <div class="metric-label"
-                 data-tr="Resmi Grafana k6 stres testinde 11.708 istek, %0.000 hata oranı ve 2.65 ms P95 yanıt süresi."
-                 data-en="Verified in official Grafana k6 load testing: 11,708 requests, 0.000% errors and 2.65 ms P95 latency.">
-              Resmi Grafana k6 stres testinde 11.708 istek, %0.000 hata oranı ve 2.65 ms P95 yanıt süresi.
-            </div>
+        <!-- Product preview -->
+        <div class="app-window" aria-label="Uygulama önizlemesi">
+          <div class="window-bar">
+            <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="window-title">GHOST CHAT</div>
+            <div class="e2ee-pill" id="mock-pill">E2EE</div>
           </div>
-          <div class="metric-card">
-            <div class="metric-val">5 3D Oda</div>
-            <div class="metric-label"
-                 data-tr="Kamp ateşi, kütüphane, mangal, rakı masası ve iskelede yakınlık bazlı ses. Yaklaştıkça netleşir, uzaklaştıkça kısılır."
-                 data-en="Proximity voice across campfire, library, grill, rakı table and pier. Voices fill in as you walk up and fade as you step away.">
-              Kamp ateşi, kütüphane, mangal, rakı masası ve iskelede yakınlık bazlı ses. Yaklaştıkça netleşir, uzaklaştıkça kısılır.
+          <div class="app-body">
+            <div class="mock-rail" aria-hidden="true">
+              <div class="rail-icon active">GC</div>
+              <div class="rail-icon">TR</div>
+              <div class="rail-icon">+</div>
             </div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-val">E2EE + Guard</div>
-            <div class="metric-label"
-                 data-tr="Özel sohbetler X25519 + AES-256-GCM ile kilitlenir; GHOST Guard zararlı link ve sahte dosyaları açılmadan yakalar."
-                 data-en="Private chats lock with X25519 + AES-256-GCM; GHOST Guard catches phishing links and disguised files before they open.">
-              Özel sohbetler X25519 + AES-256-GCM ile kilitlenir; GHOST Guard zararlı link ve sahte dosyaları açılmadan yakalar.
-            </div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-val">3 Platform</div>
-            <div class="metric-label"
-                 data-tr="Tek hesapla Windows, Linux ve Android'de kesintisiz deneyim. Ses, tema ve güvenlik tercihlerin cihazlar arasında saklanır."
-                 data-en="One account across Windows, Linux and Android. Audio, theme and security preferences stay synced seamlessly.">
-              Tek hesapla Windows, Linux ve Android'de kesintisiz deneyim. Ses, tema ve güvenlik tercihlerin cihazlar arasında saklanır.
-            </div>
-          </div>
-        </div>
-
-        <!-- INTERACTIVE PRODUCT SHOWCASE -->
-        <div class="app-showcase">
-          <div class="app-window">
-            <div class="window-bar">
-              <div class="window-dots"><span></span><span></span><span></span></div>
-              <div class="window-title">GHOST CHAT · bu akşam kimler var</div>
-              <div class="e2ee-pill" id="mock-pill">E2EE: X25519 + AES-256-GCM</div>
-            </div>
-            <div class="app-body">
-              <div class="mock-rail">
-                <div class="rail-icon active">GC</div>
-                <div class="rail-icon">TR</div>
-                <div class="rail-icon">SEC</div>
-                <div class="rail-icon">+</div>
+            <div class="mock-sidebar">
+              <div class="sidebar-hdr">
+                <span>Ghost Topluluğu</span>
+                <span class="online-badge">142</span>
               </div>
-              <div class="mock-sidebar">
-                <div class="sidebar-hdr">
-                  <span>Ghost Topluluğu</span>
-                  <span class="online-badge">142</span>
-                </div>
-                <button class="chan-btn active" onclick="switchMock(0, this)">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                  <span>ayşe ile sohbet</span>
-                </button>
-                <button class="chan-btn" onclick="switchMock(1, this)">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                  <span>genel sohbet</span>
-                </button>
-                <button class="chan-btn" onclick="switchMock(2, this)">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-                  <span>Ses Odası · 4 Kişi</span>
-                </button>
+              <button class="chan-btn active" type="button" onclick="switchMock(0, this)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <span>ayşe</span>
+              </button>
+              <button class="chan-btn" type="button" onclick="switchMock(1, this)">
+                <span class="hash" aria-hidden="true">#</span>
+                <span>genel</span>
+              </button>
+              <button class="chan-btn" type="button" onclick="switchMock(2, this)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+                <span>Ses Odası</span>
+              </button>
+            </div>
+            <div class="mock-chat">
+              <div class="chat-top">
+                <strong id="mock-title">Ayşe</strong>
+                <span id="mock-sub"></span>
               </div>
-              <div class="mock-chat">
-                <div>
-                  <div class="chat-top">
-                    <strong id="mock-title">@ayse_sec · Doğrulanmış E2EE Oturumu</strong>
-                    <span style="font-size:0.76rem;color:var(--text-muted);font-family:'JetBrains Mono',monospace;" id="mock-sub">Safety Number: 48291 00942 77184...</span>
-                  </div>
-                  <div class="chat-feed" id="mock-feed"></div>
-                </div>
-                <div class="chat-input-mock">
-                  <span data-tr="Bir şey yaz… ateşin başındakiler duyacak"
-                        data-en="Type something… the people by the fire will hear you">
-                    Bir şey yaz… ateşin başındakiler duyacak
-                  </span>
-                  <span style="color:var(--accent);font-weight:700;">⏎</span>
-                </div>
+              <div class="chat-feed" id="mock-feed" aria-live="polite"></div>
+              <div class="chat-input-mock">
+                <span data-tr="Mesaj yaz…" data-en="Write a message…">Mesaj yaz…</span>
+                <span class="send" aria-hidden="true">⏎</span>
               </div>
             </div>
           </div>
@@ -174,418 +129,306 @@
       </div>
     </section>
 
-    <!-- OFFICIAL DOWNLOAD CENTER -->
-    <section class="block" id="download">
+    <!-- FEATURES -->
+    <section class="block" id="features">
       <div class="container">
         <div class="section-hdr">
-          <span class="section-kicker" data-tr="KURULUM MERKEZİ · v4.3.0" data-en="DOWNLOAD CENTER · v4.3.0">KURULUM MERKEZİ · v4.3.0</span>
-          <h2 data-tr="Hangi cihazdaysan onu indir" data-en="Download the one for your device">Hangi cihazdaysan onu indir</h2>
-          <p data-tr="Windows, Linux ve Android paketlerinin tamamı doğrulanmış resmi derlemelerdir. İndirdikten sonra SHA-256 özetini karşılaştırarak dosyanın bütünlüğünü tek tıkla doğrulayabilirsin."
-             data-en="Windows, Linux and Android packages are all verified official builds. Compare the SHA-256 checksum after download to confirm file integrity in one click.">
-            Windows, Linux ve Android paketlerinin tamamı doğrulanmış resmi derlemelerdir. İndirdikten sonra SHA-256 özetini karşılaştırarak dosyanın bütünlüğünü tek tıkla doğrulayabilirsin.
+          <span class="section-kicker" data-tr="ÖZELLİKLER" data-en="FEATURES">ÖZELLİKLER</span>
+          <h2 data-tr="Bir toplulukta ihtiyacın olan her şey" data-en="Everything a community needs">Bir toplulukta ihtiyacın olan her şey</h2>
+          <p data-tr="Herkese açık kanallar, sadece ikinizin okuyabildiği özel mesajlar ve ikisinin arasında duran ses odaları."
+             data-en="Public channels, private messages only the two of you can read, and voice rooms in between.">
+            Herkese açık kanallar, sadece ikinizin okuyabildiği özel mesajlar ve ikisinin arasında duran ses odaları.
           </p>
         </div>
 
-        <!-- OS Auto-Detected Recommendation -->
-        <div class="os-recommend">
-          <div class="os-recommend-info">
-            <div class="platform-icon">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </div>
-            <div>
-              <div class="os-recommend-badge" data-tr="BU CİHAZ İÇİN ÖNERİLEN" data-en="RECOMMENDED FOR THIS DEVICE">BU CİHAZ İÇİN ÖNERİLEN</div>
-              <div class="os-recommend-title" id="os-rec-title">GHOST CHAT Kurulum Paketi — v4.3.0</div>
-            </div>
-          </div>
-          <a id="os-rec-btn" href="https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true" class="btn btn-primary">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span data-tr="Bunu indir" data-en="Download this">Bunu indir</span>
-          </a>
-        </div>
+        <div class="feature-grid">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+            <h3 data-tr="Sunucular ve kanallar" data-en="Servers and channels">Sunucular ve kanallar</h3>
+            <p data-tr="Kendi sunucunu aç, yazı ve ses kanalları ekle, rolleri ve moderasyonu yönet. Açtığın sunucu keşfette görünür."
+               data-en="Open your own server, add text and voice channels, manage roles and moderation. Your server shows up in Explore.">Kendi sunucunu aç, yazı ve ses kanalları ekle, rolleri ve moderasyonu yönet. Açtığın sunucu keşfette görünür.</p>
+          </article>
 
-        <div class="download-grid">
-          <!-- Windows -->
-          <div class="download-card" id="dl-card-windows">
-            <div>
-              <div class="download-card-head">
-                <div class="platform-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.45L10.94 4.3v7.1H3V5.45zm0 13.1l7.94 1.15v-7.03H3v5.88zm8.9-14.37L21 2.9v8.5h-9.1V4.18zm0 15.64L21 21.1v-8.43h-9.1v7.15z"/></svg>
-                </div>
-                <span class="version-pill">v4.3.0 · Windows 10/11</span>
-              </div>
-              <h3>Windows (64-bit)</h3>
-              <p class="download-meta"
-                 data-tr="Windows 10 ve 11 için v4.3.0 kurulum sihirbazı. Tarayıcı üzerinden tek tık Google ile giriş, masaüstü kısayolu, anlık bildirimler ve tam 3D ses odaları."
-                 data-en="v4.3.0 setup wizard for Windows 10 and 11. One-click browser Google Sign-In, desktop shortcut, instant notifications and full 3D voice rooms.">
-                Windows 10 ve 11 için v4.3.0 kurulum sihirbazı. Tarayıcı üzerinden tek tık Google ile giriş, masaüstü kısayolu, anlık bildirimler ve tam 3D ses odaları.
-              </p>
-            </div>
-            <div>
-              <a href="https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Kurulum_x64.exe?download=true" class="btn btn-primary" style="width:100%;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span data-tr="Windows kurulumunu indir" data-en="Download the Windows setup">Windows kurulumunu indir</span>
-              </a>
-              <div class="sha-row">
-                <span class="sha-val">SHA256: ced77960...e46e10e1</span>
-                <button class="copy-mini" onclick="copyText('ced779609970ca8e1ed3a4a58693d06c97d22c4eccfbdf5a95b969a3e46e10e1', this)">SHA-256</button>
-              </div>
-            </div>
-          </div>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg></div>
+            <h3 data-tr="Ses odaları" data-en="Voice rooms">Ses odaları</h3>
+            <p data-tr="Kamera, ekran paylaşımı, bas-konuş ve yalnızca bir kişiye fısıltı. Küçük odalar doğrudan bağlanır, kalabalık odalar ses sunucusundan geçer."
+               data-en="Camera, screen sharing, push-to-talk and whisper to one person. Small rooms connect directly, crowded rooms go through a media server.">Kamera, ekran paylaşımı, bas-konuş ve yalnızca bir kişiye fısıltı. Küçük odalar doğrudan bağlanır, kalabalık odalar ses sunucusundan geçer.</p>
+          </article>
 
-          <!-- Linux -->
-          <div class="download-card" id="dl-card-linux">
-            <div>
-              <div class="download-card-head">
-                <div class="platform-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                </div>
-                <span class="version-pill">v4.3.0 · x86_64</span>
-              </div>
-              <h3>Linux (x86_64)</h3>
-              <p class="download-meta"
-                 data-tr="Ubuntu, Debian, Arch ve Fedora uyumlu kurulum betiği. İndir, çalıştırılabilir yap ve bir kez aç; uygulama menüsüne otomatik eklenir."
-                 data-en="Installer script for Ubuntu, Debian, Arch and Fedora. Download, mark executable and run once; it registers in your application menu automatically.">
-                Ubuntu, Debian, Arch ve Fedora uyumlu kurulum betiği. İndir, çalıştırılabilir yap ve bir kez aç; uygulama menüsüne otomatik eklenir.
-              </p>
-              <div class="cmd-box">
-                <code>chmod +x GHOST_CHAT_Linux_Kurulum_x64.sh &amp;&amp; ./GHOST_CHAT_Linux_Kurulum_x64.sh</code>
-                <button class="copy-mini" onclick="copyText('chmod +x GHOST_CHAT_Linux_Kurulum_x64.sh && ./GHOST_CHAT_Linux_Kurulum_x64.sh', this)" data-tr="Kopyala" data-en="Copy">Kopyala</button>
-              </div>
-            </div>
-            <div>
-              <a href="https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true" class="btn btn-primary" style="width:100%;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span data-tr="Linux kurulumunu indir" data-en="Download the Linux installer">Linux kurulumunu indir</span>
-              </a>
-              <div class="sha-row">
-                <span class="sha-val">SHA256: f3c32e65...269135d5</span>
-                <button class="copy-mini" onclick="copyText('f3c32e658d8abc53f9a4538230cc708b5389736641d70aa8d8c97620269135d5', this)">SHA-256</button>
-              </div>
-            </div>
-          </div>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg></div>
+            <h3 data-tr="Sesli ve görüntülü arama" data-en="Voice and video calls">Sesli ve görüntülü arama</h3>
+            <p data-tr="1'e 1 aramalar uçtan uca şifreli. Bağlantı zayıfladığında kendini toparlar, gerekirse otomatik olarak sunucu üzerinden devam eder."
+               data-en="One-to-one calls are end-to-end encrypted. They recover when the connection drops and switch to a relay server when needed.">1'e 1 aramalar uçtan uca şifreli. Bağlantı zayıfladığında kendini toparlar, gerekirse otomatik olarak sunucu üzerinden devam eder.</p>
+          </article>
 
-          <!-- Android -->
-          <div class="download-card" id="dl-card-android">
-            <div>
-              <div class="download-card-head">
-                <div class="platform-icon">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                </div>
-                <span class="version-pill">v4.3.0 · Android 8+</span>
-              </div>
-              <h3>Android (APK)</h3>
-              <p class="download-meta"
-                 data-tr="Android 8 ve üzeri (arm64) için R8 optimize v4.3.0 APK. Uçtan uca ekran (Android 15/16), GHOST Guard, LiveKit SFU ses/görüntü ve tam topluluk deneyimi."
-                 data-en="R8-optimized v4.3.0 APK for Android 8+ (arm64). Edge-to-edge display (Android 15/16), GHOST Guard, LiveKit SFU audio/video and full community suite.">
-                Android 8 ve üzeri (arm64) için R8 optimize v4.3.0 APK. Uçtan uca ekran (Android 15/16), GHOST Guard, LiveKit SFU ses/görüntü ve tam topluluk deneyimi.
-              </p>
-            </div>
-            <div>
-              <a href="https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true" class="btn btn-primary" style="width:100%;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span data-tr="Android paketini indir" data-en="Download the Android package">Android paketini indir</span>
-              </a>
-              <div class="sha-row">
-                <span class="sha-val">SHA256: 1d003f4d...dcf4739b</span>
-                <button class="copy-mini" onclick="copyText('1d003f4d2b61847285da2631b2ce177ebf2eaf567a97fbe4af7b7559dcf4739b', this)">SHA-256</button>
-              </div>
-            </div>
-          </div>
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+            <h3 data-tr="Şifreli özel mesajlar" data-en="Encrypted private messages">Şifreli özel mesajlar</h3>
+            <p data-tr="Özel mesajlar X25519 + AES-256-GCM ile cihazında kilitlenir. Karşı tarafın anahtarı değişirse uygulama seni uyarır."
+               data-en="Private messages are locked on your device with X25519 + AES-256-GCM. If the other person's key changes, the app warns you.">Özel mesajlar X25519 + AES-256-GCM ile cihazında kilitlenir. Karşı tarafın anahtarı değişirse uygulama seni uyarır.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <h3 data-tr="GHOST Guard" data-en="GHOST Guard">GHOST Guard</h3>
+            <p data-tr="Tuzak bağlantılar açılmadan önce uyarı verir; resim gibi görünen ama program olan dosyalar uzantısına bakılmadan yakalanır."
+               data-en="Warns before a trap link opens; files that look like images but are programs are caught regardless of their extension.">Tuzak bağlantılar açılmadan önce uyarı verir; resim gibi görünen ama program olan dosyalar uzantısına bakılmadan yakalanır.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></div>
+            <h3 data-tr="3D odalar (masaüstü)" data-en="3D rooms (desktop)">3D odalar (masaüstü)</h3>
+            <p data-tr="Bilgisayarda kamp ateşi, kütüphane ve iskele gibi sahnelerde yürürsün; yakındakini net, uzaktakini kısık duyarsın. Telefonda oda liste olarak görünür."
+               data-en="On a computer you walk scenes like a campfire, library and pier; nearby voices are clear, distant ones are quiet. On phones the room is a list.">Bilgisayarda kamp ateşi, kütüphane ve iskele gibi sahnelerde yürürsün; yakındakini net, uzaktakini kısık duyarsın. Telefonda oda liste olarak görünür.</p>
+          </article>
         </div>
       </div>
     </section>
 
-    <!-- INTERACTIVE WEBCRYPTO SANDBOX -->
-    <section class="block" id="crypto-lab">
+    <!-- SECURITY & TRANSPARENCY -->
+    <section class="block block-alt" id="security">
       <div class="container">
         <div class="section-hdr">
-          <span class="section-kicker" data-tr="MERAK EDENLER İÇİN" data-en="IF YOU ARE CURIOUS">MERAK EDENLER İÇİN</span>
-          <h2 data-tr="Bir cümle yaz, kilitlenmiş halini gör"
-              data-en="Type a sentence and see it locked">
-            Bir cümle yaz, kilitlenmiş halini gör
-          </h2>
-          <p data-tr="Bu kutu uygulamanın kendisi değil, tarayıcıda çalışan küçük bir deneme. Yazdığın cümle kilitlenir. Tek bir harfi değiştirirsen kilit açılmaz; mesaj bozulmuş sayılır. Gerçek sohbette de özel mesajlar böyle gider."
-             data-en="This box is a small browser demo, not the app itself. Your sentence gets locked. Change a single letter and the lock will not open. Private messages travel the same way in a real chat.">
-            Bu kutu uygulamanın kendisi değil, tarayıcıda çalışan küçük bir deneme. Yazdığın cümle kilitlenir. Tek bir harfi değiştirirsen kilit açılmaz; mesaj bozulmuş sayılır. Gerçek sohbette de özel mesajlar böyle gider.
+          <span class="section-kicker" data-tr="GÜVENLİK VE ŞEFFAFLIK" data-en="SECURITY AND TRANSPARENCY">GÜVENLİK VE ŞEFFAFLIK</span>
+          <h2 data-tr="Söylediklerimizi kontrol edebilirsin" data-en="You can check what we claim">Söylediklerimizi kontrol edebilirsin</h2>
+          <p data-tr="Kaynak kodu herkese açık. Her değişiklik otomatik testlerden, kod kalitesi ve güvenlik taramalarından geçiyor; sonuçları GitHub'da herkes görebilir."
+             data-en="The source code is public. Every change goes through automated tests, code quality and security scans; anyone can see the results on GitHub.">
+            Kaynak kodu herkese açık. Her değişiklik otomatik testlerden, kod kalitesi ve güvenlik taramalarından geçiyor; sonuçları GitHub'da herkes görebilir.
           </p>
+        </div>
+
+        <div class="trust-grid">
+          <a class="trust-item" href="https://github.com/cfrmstf3-create/GHOST-CHAT" target="_blank" rel="noopener">
+            <strong data-tr="Açık kaynak kod" data-en="Open source code">Açık kaynak kod</strong>
+            <span data-tr="Tüm kod GitHub'da." data-en="All code is on GitHub.">Tüm kod GitHub'da.</span>
+          </a>
+          <a class="trust-item" href="https://github.com/cfrmstf3-create/GHOST-CHAT/actions/workflows/codeql.yml" target="_blank" rel="noopener">
+            <strong>CodeQL</strong>
+            <span data-tr="Her değişiklikte güvenlik açığı taraması." data-en="Vulnerability scan on every change.">Her değişiklikte güvenlik açığı taraması.</span>
+          </a>
+          <a class="trust-item" href="https://github.com/cfrmstf3-create/GHOST-CHAT/actions/workflows/sonarcloud.yml" target="_blank" rel="noopener">
+            <strong>SonarCloud</strong>
+            <span data-tr="Kod kalitesi ve güvenlik kapısı." data-en="Code quality and security gate.">Kod kalitesi ve güvenlik kapısı.</span>
+          </a>
+          <a class="trust-item" href="https://github.com/cfrmstf3-create/GHOST-CHAT/actions/workflows/owasp-zap.yml" target="_blank" rel="noopener">
+            <strong>OWASP ZAP</strong>
+            <span data-tr="Backend'e otomatik saldırı testi." data-en="Automated attack scan of the backend.">Backend'e otomatik saldırı testi.</span>
+          </a>
         </div>
 
         <div class="crypto-lab">
           <div>
-            <label style="font-weight:700;font-size:0.9rem;"
-                   data-tr="1. Göndermek istediğin cümle"
-                   data-en="1. The sentence you want to send">
-              1. Göndermek istediğin cümle
-            </label>
-            <input id="plain-input" class="lab-input" type="text"
-                   value="Bu akşam kamp ateşinde buluşalım." />
-            <div style="display:flex;flex-wrap:wrap;gap:10px;">
-              <button class="btn btn-primary btn-sm" onclick="runLiveEncrypt()"
-                      data-tr="Kilitle" data-en="Lock it">
-                Kilitle
-              </button>
-              <button class="btn btn-secondary btn-sm" onclick="runTamperTest()"
-                      data-tr="Bir harfini boz" data-en="Change one letter">
-                Bir harfini boz
-              </button>
-            </div>
-
-            <div style="margin-top:20px;">
-              <div style="font-size:0.8rem;color:var(--text-secondary);"
-                   data-tr="Bu denemenin parmak izi. İki kişi aynı numarayı görürse aynı kilidi kullanıyor demektir."
-                   data-en="This demo's fingerprint. If two people see the same number, they are using the same lock.">
-                Bu denemenin parmak izi. İki kişi aynı numarayı görürse aynı kilidi kullanıyor demektir.
-              </div>
-              <div class="safety-grid" id="safety-num">...</div>
+            <h3 data-tr="Şifrelemeyi kendin dene" data-en="Try the encryption yourself">Şifrelemeyi kendin dene</h3>
+            <p class="muted" data-tr="Bu kutu tarayıcında çalışan küçük bir deneme, uygulamanın kendisi değil. Tek bir harf bile değişirse kilit açılmaz."
+               data-en="This box is a small demo running in your browser, not the app itself. If even one letter changes, the lock won't open.">Bu kutu tarayıcında çalışan küçük bir deneme, uygulamanın kendisi değil. Tek bir harf bile değişirse kilit açılmaz.</p>
+            <label for="plain-input" class="lab-label" data-tr="Gönderilecek mesaj" data-en="Message to send">Gönderilecek mesaj</label>
+            <input id="plain-input" class="lab-input" type="text" value="Bu akşam ses odasında buluşalım." />
+            <div class="lab-actions">
+              <button class="btn btn-primary btn-sm" type="button" onclick="runLiveEncrypt()" data-tr="Kilitle" data-en="Lock it">Kilitle</button>
+              <button class="btn btn-ghost btn-sm" type="button" onclick="runTamperTest()" data-tr="Bir harfini boz" data-en="Tamper one letter">Bir harfini boz</button>
             </div>
           </div>
-
           <div>
-            <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;"
-                 data-tr="2. Karşı tarafın eline giden kilitli paket"
-                 data-en="2. The locked packet the other person receives">
-              2. Karşı tarafın eline giden kilitli paket
-            </div>
-            <div class="mono-box" id="cipher-output">...</div>
-            <div style="margin-top:14px;font-size:0.86rem;font-weight:600;" id="decrypt-status"></div>
+            <div class="lab-label" data-tr="Karşı tarafa giden kilitli paket" data-en="Locked packet sent to the other side">Karşı tarafa giden kilitli paket</div>
+            <div class="mono-box" id="cipher-output">…</div>
+            <div class="lab-status" id="decrypt-status" role="status"></div>
+            <div class="lab-label" data-tr="Güvenlik numarası (demo)" data-en="Safety number (demo)">Güvenlik numarası (demo)</div>
+            <div class="safety-grid" id="safety-num">…</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BENTO FEATURES -->
-    <section class="block" id="features">
+    <!-- DOWNLOAD -->
+    <section class="block" id="download">
       <div class="container">
         <div class="section-hdr">
-          <span class="section-kicker" data-tr="İÇERDE NELER VAR" data-en="WHAT YOU GET">İÇERDE NELER VAR</span>
-          <h2 data-tr="Kalabalıkta da, baş başa da"
-              data-en="In a crowd, or just the two of you">
-            Kalabalıkta da, baş başa da
-          </h2>
-          <p data-tr="Sunucuda herkesin gördüğü kanallar var. İstediğin kişiye de yalnız ikinizin okuduğu bir yazışma açarsın. Ses odası ikisinin arasında durur."
-             data-en="A server has channels everyone can see. You can also open a chat that only the two of you can read. The voice room sits between them.">
-            Sunucuda herkesin gördüğü kanallar var. İstediğin kişiye de yalnız ikinizin okuduğu bir yazışma açarsın. Ses odası ikisinin arasında durur.
+          <span class="section-kicker"><span data-tr="İNDİR" data-en="DOWNLOAD">İNDİR</span> · <span class="js-version">v4.4.0</span></span>
+          <h2 data-tr="Cihazını seç, birkaç dakikada başla" data-en="Pick your device, start in minutes">Cihazını seç, birkaç dakikada başla</h2>
+          <p data-tr="Dosyalar resmi GitHub sürüm sayfasından iner. İstersen indirdikten sonra SHA-256 özetini karşılaştırarak dosyanın değişmediğini doğrulayabilirsin."
+             data-en="Files download from the official GitHub releases page. You can compare the SHA-256 checksum after downloading to confirm the file is unchanged.">
+            Dosyalar resmi GitHub sürüm sayfasından iner. İstersen indirdikten sonra SHA-256 özetini karşılaştırarak dosyanın değişmediğini doğrulayabilirsin.
           </p>
         </div>
 
-        <div class="bento">
-          <div class="card span-2">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <div class="download-grid">
+          <div class="download-card" id="dl-card-windows" data-platform="windows">
+            <div class="download-card-head">
+              <div class="platform-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.45L10.94 4.3v7.1H3V5.45zm0 13.1l7.94 1.15v-7.03H3v5.88zm8.9-14.37L21 2.9v8.5h-9.1V4.18zm0 15.64L21 21.1v-8.43h-9.1v7.15z"/></svg></div>
+              <span class="recommended-badge" data-tr="Bu cihaz için" data-en="For this device">Bu cihaz için</span>
             </div>
-            <h3 data-tr="Özel mesaj ve arama"
-                data-en="Private messages and calls">
-              Özel mesaj ve arama
-            </h3>
-            <p data-tr="Birine yazdığın metin, sesli arama ve görüntülü arama kilitli gider. Anahtar cihazının kendi kasasında durur. Karşı tarafın anahtarı değişirse uygulama seni uyarır; sessizce yeni bir kilide geçmez."
-               data-en="Text, voice calls and video calls to one person travel locked. The key stays in your device's own vault. If their key changes, the app warns you instead of quietly switching locks.">
-              Birine yazdığın metin, sesli arama ve görüntülü arama kilitli gider. Anahtar cihazının kendi kasasında durur. Karşı tarafın anahtarı değişirse uygulama seni uyarır; sessizce yeni bir kilide geçmez.
-            </p>
+            <h3>Windows</h3>
+            <p class="download-meta" data-tr="Windows 10 ve 11, 64-bit. Kurulum sihirbazı masaüstü kısayolu oluşturur."
+               data-en="Windows 10 and 11, 64-bit. The setup wizard creates a desktop shortcut.">Windows 10 ve 11, 64-bit. Kurulum sihirbazı masaüstü kısayolu oluşturur.</p>
+            <dl class="file-facts">
+              <div><dt data-tr="Sürüm" data-en="Version">Sürüm</dt><dd class="js-ver">4.4.0</dd></div>
+              <div><dt data-tr="Boyut" data-en="Size">Boyut</dt><dd class="js-size">—</dd></div>
+            </dl>
+            <a class="btn btn-primary btn-block js-dl" href="https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Setup-x64.exe">
+              <span data-tr="Windows için indir" data-en="Download for Windows">Windows için indir</span>
+            </a>
+            <div class="sha-row js-sha-row" hidden>
+              <code class="sha-val js-sha-short"></code>
+              <button class="copy-mini js-sha-copy" type="button" data-tr="SHA-256 kopyala" data-en="Copy SHA-256">SHA-256 kopyala</button>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <div class="download-card" id="dl-card-android" data-platform="android">
+            <div class="download-card-head">
+              <div class="platform-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></div>
+              <span class="recommended-badge" data-tr="Bu cihaz için" data-en="For this device">Bu cihaz için</span>
             </div>
-            <h3 data-tr="Şüpheli link ve dosya"
-                data-en="Suspicious links and files">
-              Şüpheli link ve dosya
-            </h3>
-            <p data-tr="Sohbetteki bir bağlantı tanıdık bir tuzağa benziyorsa açmadan önce anında uyarır. Resim diye gelen bir dosyanın içi programsa, uzantısına bakmadan yakalanır."
-               data-en="If a link in chat looks like a familiar trap, you get an instant warning before it opens. A file pretending to be a picture that is actually an executable is caught regardless of its extension.">
-              Sohbetteki bir bağlantı tanıdık bir tuzağa benziyorsa açmadan önce anında uyarır. Resim diye gelen bir dosyanın içi programsa, uzantısına bakmadan yakalanır.
-            </p>
+            <h3>Android</h3>
+            <p class="download-meta" data-tr="Android 8 ve üzeri. APK dosyasını indirip açman yeterli; ilk kurulumda bilinmeyen kaynaklara izin vermen istenir."
+               data-en="Android 8 or newer. Download and open the APK; the first install asks you to allow unknown sources.">Android 8 ve üzeri. APK dosyasını indirip açman yeterli; ilk kurulumda bilinmeyen kaynaklara izin vermen istenir.</p>
+            <dl class="file-facts">
+              <div><dt data-tr="Sürüm" data-en="Version">Sürüm</dt><dd class="js-ver">4.4.0</dd></div>
+              <div><dt data-tr="Boyut" data-en="Size">Boyut</dt><dd class="js-size">—</dd></div>
+            </dl>
+            <a class="btn btn-primary btn-block js-dl" href="https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Android.apk">
+              <span data-tr="Android için indir" data-en="Download for Android">Android için indir</span>
+            </a>
+            <div class="sha-row js-sha-row" hidden>
+              <code class="sha-val js-sha-short"></code>
+              <button class="copy-mini js-sha-copy" type="button" data-tr="SHA-256 kopyala" data-en="Copy SHA-256">SHA-256 kopyala</button>
+            </div>
           </div>
 
-          <div class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <div class="download-card" id="dl-card-linux" data-platform="linux">
+            <div class="download-card-head">
+              <div class="platform-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+              <span class="recommended-badge" data-tr="Bu cihaz için" data-en="For this device">Bu cihaz için</span>
             </div>
-            <h3 data-tr="Bilgisayarda oda, telefonda liste"
-                data-en="A room on the computer, a list on the phone">
-              Bilgisayarda oda, telefonda liste
-            </h3>
-            <p data-tr="Bilgisayarda kamp ateşi, kütüphane, mangal, rakı masası ve balık iskelesinde yürünür. Telefonda bu sahnelere girilmez; ses odası kişi listesi olarak durur. Açtığın sunucu herkesin keşfetinde görünür."
-               data-en="On a computer you walk the campfire, library, grill, rakı table and fishing pier. A phone does not enter those scenes; the voice room stays a list of people. A server you create shows up in everyone's explore list.">
-              Bilgisayarda kamp ateşi, kütüphane, mangal, rakı masası ve balık iskelesinde yürünür. Telefonda bu sahnelere girilmez; ses odası kişi listesi olarak durur. Açtığın sunucu herkesin keşfetinde görünür.
-            </p>
+            <h3>Linux</h3>
+            <p class="download-meta" data-tr="x86_64; Ubuntu, Debian, Fedora ve Arch. Betiği çalıştırınca uygulama menüsüne eklenir."
+               data-en="x86_64; Ubuntu, Debian, Fedora and Arch. Running the script adds the app to your menu.">x86_64; Ubuntu, Debian, Fedora ve Arch. Betiği çalıştırınca uygulama menüsüne eklenir.</p>
+            <dl class="file-facts">
+              <div><dt data-tr="Sürüm" data-en="Version">Sürüm</dt><dd class="js-ver">4.3.0</dd></div>
+              <div><dt data-tr="Boyut" data-en="Size">Boyut</dt><dd class="js-size">27 MB</dd></div>
+            </dl>
+            <a class="btn btn-primary btn-block js-dl" href="https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true">
+              <span data-tr="Linux için indir" data-en="Download for Linux">Linux için indir</span>
+            </a>
+            <div class="cmd-box">
+              <code>chmod +x GHOST_CHAT_Linux_Kurulum_x64.sh &amp;&amp; ./GHOST_CHAT_Linux_Kurulum_x64.sh</code>
+              <button class="copy-mini" type="button" onclick="copyText('chmod +x GHOST_CHAT_Linux_Kurulum_x64.sh && ./GHOST_CHAT_Linux_Kurulum_x64.sh', this)" data-tr="Kopyala" data-en="Copy">Kopyala</button>
+            </div>
+            <div class="sha-row js-sha-row" hidden>
+              <code class="sha-val js-sha-short"></code>
+              <button class="copy-mini js-sha-copy" type="button" data-tr="SHA-256 kopyala" data-en="Copy SHA-256">SHA-256 kopyala</button>
+            </div>
           </div>
+        </div>
 
-          <div class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-            </div>
-            <h3 data-tr="İkinci adım ve yedek kod"
-                data-en="A second step and backup codes">
-              İkinci adım ve yedek kod
-            </h3>
-            <p data-tr="İstersen girişe altı haneli bir kod eklersin. Telefonun kaybolursa tek kullanımlık yedek kodlar hesabı açar. Aynı kilidi bir parola ile diğer cihazına taşıyabilirsin."
-               data-en="You can add a six-digit code to sign-in. If the phone is gone, one-time backup codes open the account. The same lock can move to another device behind a passphrase.">
-              İstersen girişe altı haneli bir kod eklersin. Telefonun kaybolursa tek kullanımlık yedek kodlar hesabı açar. Aynı kilidi bir parola ile diğer cihazına taşıyabilirsin.
-            </p>
-          </div>
+        <p class="download-note">
+          <span data-tr="Tüm sürümler ve değişiklik notları:" data-en="All versions and release notes:">Tüm sürümler ve değişiklik notları:</span>
+          <a href="https://github.com/cfrmstf3-create/GHOST-CHAT/releases" target="_blank" rel="noopener">github.com/cfrmstf3-create/GHOST-CHAT/releases</a>
+        </p>
+      </div>
+    </section>
 
-          <div class="card">
-            <div class="card-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-            </div>
-            <h3 data-tr="Fotoğraf ve ekran"
-                data-en="Photos and the screen">
-              Fotoğraf ve ekran
-            </h3>
-            <p data-tr="Gönderdiğin görsele görünmez bir iz konabilir. Sohbet ekranında ekran görüntüsünü kapatabilirsin. Bağlantı, araya giren sahte bir sertifikayla açılmaz."
-               data-en="A photo you send can carry an invisible mark. You can turn off screenshots on the chat screen. The connection will not open through a fake certificate slipped in between.">
-              Gönderdiğin görsele görünmez bir iz konabilir. Sohbet ekranında ekran görüntüsünü kapatabilirsin. Bağlantı, araya giren sahte bir sertifikayla açılmaz.
-            </p>
-          </div>
+    <!-- CHANGELOG -->
+    <section class="block block-alt" id="changelog">
+      <div class="container narrow">
+        <div class="section-hdr">
+          <span class="section-kicker" data-tr="SON SÜRÜM" data-en="LATEST RELEASE">SON SÜRÜM</span>
+          <h2><span data-tr="Neler değişti" data-en="What changed">Neler değişti</span> · <span class="js-version">v4.4.0</span></h2>
+        </div>
+        <ul class="changelog">
+          <li data-tr="Sunucu üzerinden görüşmede karşı tarafın görüntüsünün siyah kalması düzeltildi." data-en="Fixed the other person's video staying black on relayed calls.">Sunucu üzerinden görüşmede karşı tarafın görüntüsünün siyah kalması düzeltildi.</li>
+          <li data-tr="Bağlanan ama ses gelmeyen aramalar düzeltildi; arama sunucuya geçerken artık kopmuyor." data-en="Fixed calls that connected without audio; calls no longer drop when switching to the relay server.">Bağlanan ama ses gelmeyen aramalar düzeltildi; arama sunucuya geçerken artık kopmuyor.</li>
+          <li data-tr="Kamera önizlemesindeki aynalama ön/arka kamera ve masaüstünde doğru çalışıyor." data-en="Camera preview mirroring now behaves correctly for front/rear cameras and desktop.">Kamera önizlemesindeki aynalama ön/arka kamera ve masaüstünde doğru çalışıyor.</li>
+          <li data-tr="Ses odalarında sessizi açıp kapatınca sesin gitmemesi, yeniden girenle bağlanamama ve fısıltı hataları giderildi." data-en="Voice rooms: fixed audio not returning after unmute, rejoining peers not reconnecting, and whisper issues.">Ses odalarında sessizi açıp kapatınca sesin gitmemesi, yeniden girenle bağlanamama ve fısıltı hataları giderildi.</li>
+          <li data-tr="Ses odalarında kopan bağlantılar kendini otomatik toparlıyor." data-en="Dropped voice room connections now recover automatically.">Ses odalarında kopan bağlantılar kendini otomatik toparlıyor.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="block" id="faq">
+      <div class="container narrow">
+        <div class="section-hdr">
+          <span class="section-kicker" data-tr="SIK SORULANLAR" data-en="FAQ">SIK SORULANLAR</span>
+          <h2 data-tr="Merak edilenler" data-en="Common questions">Merak edilenler</h2>
+        </div>
+
+        <div class="faq">
+          <details>
+            <summary data-tr="Ücretli mi?" data-en="Is it paid?">Ücretli mi?</summary>
+            <p data-tr="Hayır. Sohbet, sunucular, ses odaları ve aramalar ücretsiz; uygulama reklam göstermez. İstersen uygulama içinden bağış yapabilirsin, zorunlu değil."
+               data-en="No. Chat, servers, voice rooms and calls are free, and the app shows no ads. You can donate from inside the app if you want; it's optional.">Hayır. Sohbet, sunucular, ses odaları ve aramalar ücretsiz; uygulama reklam göstermez. İstersen uygulama içinden bağış yapabilirsin, zorunlu değil.</p>
+          </details>
+          <details>
+            <summary data-tr="Windows &quot;bilinmeyen yayımcı&quot; uyarısı veriyor, güvenli mi?" data-en="Windows shows an &quot;unknown publisher&quot; warning. Is it safe?">Windows "bilinmeyen yayımcı" uyarısı veriyor, güvenli mi?</summary>
+            <p data-tr="Kurulum dosyası henüz ticari bir kod imzalama sertifikasıyla imzalı değil, bu yüzden SmartScreen uyarı gösterebilir. &quot;Ek bilgi&quot; → &quot;Yine de çalıştır&quot; ile devam edebilirsin. Dosyanın değişmediğini SHA-256 özetiyle doğrulayabilirsin."
+               data-en="The installer is not yet signed with a commercial code-signing certificate, so SmartScreen may warn you. Choose &quot;More info&quot; → &quot;Run anyway&quot;. You can verify the file with its SHA-256 checksum.">Kurulum dosyası henüz ticari bir kod imzalama sertifikasıyla imzalı değil, bu yüzden SmartScreen uyarı gösterebilir. "Ek bilgi" → "Yine de çalıştır" ile devam edebilirsin. Dosyanın değişmediğini SHA-256 özetiyle doğrulayabilirsin.</p>
+          </details>
+          <details>
+            <summary data-tr="SHA-256 özetini nasıl kontrol ederim?" data-en="How do I check the SHA-256 checksum?">SHA-256 özetini nasıl kontrol ederim?</summary>
+            <p data-tr="Windows'ta PowerShell'de: Get-FileHash .\GHOST-CHAT-Setup-x64.exe. Linux ve macOS'ta: sha256sum dosya_adı. Çıkan değer indirme kartındaki değerle aynı olmalı."
+               data-en="On Windows PowerShell: Get-FileHash .\GHOST-CHAT-Setup-x64.exe. On Linux and macOS: sha256sum file_name. The result must match the value on the download card.">Windows'ta PowerShell'de: Get-FileHash .\GHOST-CHAT-Setup-x64.exe. Linux ve macOS'ta: sha256sum dosya_adı. Çıkan değer indirme kartındaki değerle aynı olmalı.</p>
+          </details>
+          <details>
+            <summary data-tr="Bir ses odasına kaç kişi girebilir?" data-en="How many people can join a voice room?">Bir ses odasına kaç kişi girebilir?</summary>
+            <p data-tr="Bir ses odasına 20 kişiye kadar doğrudan bağlantıyla girilebilir; ses sunucusu üzerinden daha kalabalık odalar desteklenir. Aynı anda en fazla 6 kamera açık olabilir."
+               data-en="Up to 20 people can join a voice room over direct connections; larger rooms are supported through the media server. Up to 6 cameras can be on at once.">Bir ses odasına 20 kişiye kadar doğrudan bağlantıyla girilebilir; ses sunucusu üzerinden daha kalabalık odalar desteklenir. Aynı anda en fazla 6 kamera açık olabilir.</p>
+          </details>
+          <details>
+            <summary data-tr="Hangi mesajlar uçtan uca şifreli?" data-en="Which messages are end-to-end encrypted?">Hangi mesajlar uçtan uca şifreli?</summary>
+            <p data-tr="Özel mesajlar ve 1'e 1 sesli/görüntülü aramalar uçtan uca şifrelidir. Sunucu kanallarındaki mesajlar herkese açık topluluk içeriği olduğu için uçtan uca şifreli değildir; bağlantı şifrelemesiyle (TLS) taşınır."
+               data-en="Private messages and one-to-one voice/video calls are end-to-end encrypted. Server channel messages are public community content, so they are not end-to-end encrypted; they travel over TLS.">Özel mesajlar ve 1'e 1 sesli/görüntülü aramalar uçtan uca şifrelidir. Sunucu kanallarındaki mesajlar herkese açık topluluk içeriği olduğu için uçtan uca şifreli değildir; bağlantı şifrelemesiyle (TLS) taşınır.</p>
+          </details>
+          <details>
+            <summary data-tr="Hesabımı nasıl silerim?" data-en="How do I delete my account?">Hesabımı nasıl silerim?</summary>
+            <p><span data-tr="Uygulamada Ayarlar → Hesabım → Hesabımı Kalıcı Olarak Sil. Ayrıntılar:" data-en="In the app: Settings → My Account → Permanently Delete. Details:">Uygulamada Ayarlar → Hesabım → Hesabımı Kalıcı Olarak Sil. Ayrıntılar:</span> <a href="delete-account.html" data-tr="Hesap silme" data-en="Account deletion">Hesap silme</a></p>
+          </details>
         </div>
       </div>
     </section>
 
-    <!-- COMPARISON TABLE -->
-    <section class="block" id="compare">
+    <!-- CTA -->
+    <section class="block">
       <div class="container">
-        <div class="section-hdr">
-          <span class="section-kicker" data-tr="YAN YANA" data-en="SIDE BY SIDE">YAN YANA</span>
-          <h2 data-tr="Neyi birlikte yaptığını görmek için" data-en="To see what it does in one place">Neyi birlikte yaptığını görmek için</h2>
-          <p data-tr="Kimi uygulama kalabalık sunucuda iyidir, özel mesajı açıkta bırakır. Kimi özel mesajı kilitler, içinde yürüyeceğin bir oda sunmaz. Tablo, Ghost Chat'in hangisini taşıdığını gösterir."
-             data-en="Some apps are good at crowded servers and leave private messages readable. Some lock private messages and have no room you can walk through. The table shows which of those Ghost Chat carries.">
-            Kimi uygulama kalabalık sunucuda iyidir, özel mesajı açıkta bırakır. Kimi özel mesajı kilitler, içinde yürüyeceğin bir oda sunmaz. Tablo, Ghost Chat'in hangisini taşıdığını gösterir.
-          </p>
-        </div>
-
-        <div class="table-wrap">
-          <table class="cmp">
-            <thead>
-              <tr>
-                <th data-tr="Özellik" data-en="Capability">Özellik</th>
-                <th class="highlight">GHOST CHAT</th>
-                <th>Discord</th>
-                <th>WhatsApp</th>
-                <th>Telegram</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td data-tr="Özel mesaj varsayılan olarak kilitli" data-en="Private messages locked by default">Özel mesaj varsayılan olarak kilitli</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Kilitli gider</span></td>
-                <td><span class="status-badge status-no">✕ Yok</span></td>
-                <td><span class="status-badge status-ok">✓ Var</span></td>
-                <td><span class="status-badge status-warn">◐ Sadece Gizli Sohbet</span></td>
-              </tr>
-              <tr>
-                <td data-tr="Sesli ve görüntülü arama kilitli" data-en="Voice and video calls locked">Sesli ve görüntülü arama kilitli</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Kilitli gider</span></td>
-                <td><span class="status-badge status-warn">◐ Kısmi (DAVE)</span></td>
-                <td><span class="status-badge status-ok">✓ Var</span></td>
-                <td><span class="status-badge status-ok">✓ P2P</span></td>
-              </tr>
-              <tr>
-                <td data-tr="Sunucu, yazı kanalı ve ses kanalı" data-en="Servers, text channels and voice channels">Sunucu, yazı kanalı ve ses kanalı</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Var</span></td>
-                <td><span class="status-badge status-ok">✓ Tam Destek</span></td>
-                <td><span class="status-badge status-no">✕ Sınırlı</span></td>
-                <td><span class="status-badge status-warn">◐ Grup/Kanal</span></td>
-              </tr>
-              <tr>
-                <td data-tr="Şüpheli link ve sahte dosya uyarısı" data-en="Warning for suspicious links and fake files">Şüpheli link ve sahte dosya uyarısı</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Açmadan uyarır</span></td>
-                <td><span class="status-badge status-warn">◐ Temel</span></td>
-                <td><span class="status-badge status-warn">◐ Temel</span></td>
-                <td><span class="status-badge status-no">✕ Yok</span></td>
-              </tr>
-              <tr>
-                <td data-tr="İçinde yürüdüğün ses odası" data-en="A voice room you walk through">İçinde yürüdüğün ses odası</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Beş harita</span></td>
-                <td><span class="status-badge status-no">✕ Yok</span></td>
-                <td><span class="status-badge status-no">✕ Yok</span></td>
-                <td><span class="status-badge status-no">✕ Yok</span></td>
-              </tr>
-              <tr>
-                <td data-tr="Linux, Windows ve Android uygulaması" data-en="Linux, Windows and Android apps">Linux, Windows ve Android uygulaması</td>
-                <td class="highlight"><span class="status-badge status-ok">✓ Üçü de var</span></td>
-                <td><span class="status-badge status-warn">◐ Electron</span></td>
-                <td><span class="status-badge status-no">✕ Linux Yok</span></td>
-                <td><span class="status-badge status-ok">✓ Var</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- ROADMAP -->
-    <section class="block" id="roadmap">
-      <div class="container">
-        <div class="section-hdr">
-          <span class="section-kicker" data-tr="SIRADA NE VAR" data-en="WHAT COMES NEXT">SIRADA NE VAR</span>
-          <h2 data-tr="Şu an açık olanlar ve sonrası"
-              data-en="What is open now, and what comes after">
-            Şu an açık olanlar ve sonrası
-          </h2>
-          <p data-tr="İlk iki adım uygulamada duruyor. Market hâlâ kapalı. Üçüncü adım henüz bir söz, bugün indirilen paketin parçası değil."
-             data-en="The first two steps are in the app. The store is still closed. The third step is a promise, not part of the package you download today.">
-            İlk iki adım uygulamada duruyor. Market hâlâ kapalı. Üçüncü adım henüz bir söz, bugün indirilen paketin parçası değil.
-        </div>
-
-        <div class="roadmap">
-          <div class="card">
-            <span class="phase-badge phase-done" data-tr="FAZ 1 · YAYINDA" data-en="PHASE 1 · LIVE">FAZ 1 · YAYINDA</span>
-            <h3 data-tr="Sohbet, sunucu ve arama" data-en="Chat, servers and calls">Sohbet, sunucu ve arama</h3>
-            <p data-tr="Yazı kanalları, özel mesaj, sesli ve görüntülü arama, ikinci adımlı giriş, çevrimiçi görünme ve üç cihaz. Bunlar ilk günden beri açık."
-               data-en="Text channels, private messages, voice and video calls, a second sign-in step, online presence and three devices. These have been open from the start.">
-              Yazı kanalları, özel mesaj, sesli ve görüntülü arama, ikinci adımlı giriş, çevrimiçi görünme ve üç cihaz. Bunlar ilk günden beri açık.
-            </p>
-          </div>
-
-          <div class="card">
-            <span class="phase-badge phase-done" data-tr="FAZ 2 · YAYINDA (v4.3.0)" data-en="PHASE 2 · LIVE (v4.3.0)">FAZ 2 · YAYINDA (v4.3.0)</span>
-            <h3 data-tr="3D Odalar, GHOST Guard ve Moderasyon" data-en="3D Rooms, GHOST Guard &amp; Moderation">3D Odalar, GHOST Guard ve Moderasyon</h3>
-            <p data-tr="Beş interaktif ses odası, daima açık GHOST Guard güvenlik kalkanı, sunucu içi özel rütbe/takma ad, süreli ban/at yönetimi ve hatırlanan ses ayarları bu sürümde yayında."
-               data-en="Five interactive voice rooms, always-on GHOST Guard shield, per-server custom ranks/nicknames, timed ban/kick moderation and persistent audio settings are live in this release.">
-              Beş interaktif ses odası, daima açık GHOST Guard güvenlik kalkanı, sunucu içi özel rütbe/takma ad, süreli ban/at yönetimi ve hatırlanan ses ayarları bu sürümde yayında.
-            </p>
-          </div>
-
-          <div class="card">
-            <span class="phase-badge phase-future" data-tr="FAZ 3 · ALTYAPI HAZIR" data-en="PHASE 3 · INFRA READY">FAZ 3 · ALTYAPI HAZIR</span>
-            <h3 data-tr="Kendi Sunucunda Barındırma (Self-Hosted)" data-en="Self-Hosted Enterprise Deployment">Kendi Sunucunda Barındırma (Self-Hosted)</h3>
-            <p data-tr="Docker Compose, Kubernetes, Prometheus + Grafana gözlemlenebilirlik ve çok dilli mikroservis mimarisiyle topluluğunu kendi sunucunda çalıştırabilmen için altyapı hazırlanıyor."
-               data-en="Docker Compose, Kubernetes, Prometheus + Grafana observability and polyglot microservices are being packaged so you can run your community on your own infrastructure.">
-              Docker Compose, Kubernetes, Prometheus + Grafana gözlemlenebilirlik ve çok dilli mikroservis mimarisiyle topluluğunu kendi sunucunda çalıştırabilmen için altyapı hazırlanıyor.
-            </p>
-          </div>
+        <div class="cta-band">
+          <h2 data-tr="Topluluğunu bugün kur" data-en="Start your community today">Topluluğunu bugün kur</h2>
+          <p data-tr="Ücretsiz, reklamsız ve açık kaynak." data-en="Free, ad-free and open source.">Ücretsiz, reklamsız ve açık kaynak.</p>
+          <a href="#download" class="btn btn-primary btn-lg" data-tr="Ücretsiz indir" data-en="Download for free">Ücretsiz indir</a>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- FOOTER -->
   <footer class="footer">
-    <div class="container">
-      <div class="footer-grid">
-        <div>
-          <strong style="color:#2a1533;">GHOST CHAT</strong>
-          <p style="margin-top:6px;font-size:0.84rem;"
-             data-tr="Yaz, konuş, bir odaya gir. Özel olan kilitli kalsın."
-             data-en="Write, talk, step into a room. Keep the private part locked.">
-            Yaz, konuş, bir odaya gir. Özel olan kilitli kalsın.
-          </p>
-        </div>
-        <div class="footer-links">
-          <a href="privacy.html" data-tr="Gizlilik Politikası" data-en="Privacy Policy">Gizlilik Politikası</a>
-          <a href="terms.html" data-tr="Kullanım Koşulları" data-en="Terms of Service">Kullanım Koşulları</a>
-          <a href="kvkk.html" data-tr="KVKK Aydınlatma" data-en="KVKK Notice">KVKK Aydınlatma</a>
-          <a href="delete-account.html" data-tr="Hesap Silme" data-en="Account Deletion">Hesap Silme</a>
-          <a href="mailto:cfrmstf@gmail.com">cfrmstf@gmail.com</a>
-        </div>
+    <div class="container footer-grid">
+      <div>
+        <a href="#" class="brand"><img src="assets/logo.png" alt="" width="28" height="28" /><span>GHOST CHAT</span></a>
+        <p class="muted" data-tr="Topluluklar için güvenli sohbet, ses odaları ve aramalar." data-en="Secure chat, voice rooms and calls for communities.">Topluluklar için güvenli sohbet, ses odaları ve aramalar.</p>
       </div>
-      <div style="font-size:0.8rem;color:var(--text-muted);">
-        © 2026 Ghostech · Ghost Chat. All rights reserved.
+      <div class="footer-col">
+        <strong data-tr="Ürün" data-en="Product">Ürün</strong>
+        <a href="#features" data-tr="Özellikler" data-en="Features">Özellikler</a>
+        <a href="#download" data-tr="İndir" data-en="Download">İndir</a>
+        <a href="#changelog" data-tr="Sürüm notları" data-en="Release notes">Sürüm notları</a>
+        <a href="https://github.com/cfrmstf3-create/GHOST-CHAT" target="_blank" rel="noopener">GitHub</a>
+      </div>
+      <div class="footer-col">
+        <strong data-tr="Yasal" data-en="Legal">Yasal</strong>
+        <a href="privacy.html" data-tr="Gizlilik Politikası" data-en="Privacy Policy">Gizlilik Politikası</a>
+        <a href="terms.html" data-tr="Kullanım Koşulları" data-en="Terms of Service">Kullanım Koşulları</a>
+        <a href="kvkk.html" data-tr="KVKK Aydınlatma" data-en="KVKK Notice">KVKK Aydınlatma</a>
+        <a href="delete-account.html" data-tr="Hesap Silme" data-en="Account Deletion">Hesap Silme</a>
+      </div>
+      <div class="footer-col">
+        <strong data-tr="İletişim" data-en="Contact">İletişim</strong>
+        <a href="mailto:cfrmstf@gmail.com">cfrmstf@gmail.com</a>
+        <a href="https://github.com/cfrmstf3-create/GHOST-CHAT/issues" target="_blank" rel="noopener" data-tr="Hata bildir" data-en="Report a bug">Hata bildir</a>
       </div>
     </div>
+    <div class="container footer-bottom">© 2026 Ghostech · Ghost Chat</div>
   </footer>
 
-  <script src="app.js?v=2.8"></script>
+  <script src="app.js?v=4.4.0"></script>
 </body>
 </html>

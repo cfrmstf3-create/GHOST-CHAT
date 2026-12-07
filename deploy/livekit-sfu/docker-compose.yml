@@ -1,24 +1,31 @@
-# Ghost Chat — LiveKit SFU (50-500 kişilik ses/video) + Coturn (TURN) Sunucu Kurulumu
+﻿# Ghost Chat — LiveKit SFU (50-500 kişilik ses/video) + Coturn (TURN) Sunucu Kurulumu
 # Kullanım (Ubuntu/Debian VPS üzerinde):
+#   cp .env.example .env   # ve içindeki değerleri doldur
 #   docker compose up -d
+# Ayrıntılar: README.md
 services:
   livekit:
-    image: livekit/livekit-server:latest
+    image: livekit/livekit-server:v1.13.11
     restart: unless-stopped
     network_mode: host
+    env_file: .env
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     command: --config /etc/livekit.yaml
 
   coturn:
-    image: coturn/coturn:latest
+    image: coturn/coturn:4.19.2
     restart: unless-stopped
     network_mode: host
+    env_file: .env
     command:
       - -n
       - --log-file=stdout
-      - --realm=turn.ghostchat.local
+      - --realm=${TURN_REALM}
       - --lt-cred-mech
-      - --user=ghostuser:CHANGE_ME_STRONG_PASS
+      - --user=${TURN_USER}:${TURN_PASSWORD}
       - --min-port=49152
-      - --max-port=65535
+      - --max-port=49999
+      - --no-cli
+      - --no-tlsv1
+      - --no-tlsv1_1

@@ -6,7 +6,7 @@ Unicode true
 !endif
 
 !define APP_NAME "GHOST CHAT"
-!define APP_VERSION "4.3.3"
+!define APP_VERSION "4.4.0"
 !define APP_PUBLISHER "Ghost Chat"
 !define APP_EXE "ghost_chat.exe"
 !define APP_RELEASE "${PROJECT_ROOT}\build\windows\x64\runner\Release"

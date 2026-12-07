@@ -1,10 +1,19 @@
+# Ghost Chat — kendi sunucunda LiveKit SFU yapılandırması.
+#
+# API anahtarı bu dosyada TUTULMAZ. LiveKit, `LIVEKIT_KEYS` ortam
+# değişkenini ("anahtar: gizli" biçiminde) okur; docker-compose bunu `.env`
+# dosyasından verir. Bkz. .env.example ve README.md.
 port: 7880
+bind_addresses:
+  - ""
 rtc:
+  tcp_port: 7881
   port_range_start: 50000
   port_range_end: 60000
   use_external_ip: true
-keys:
-  # Üretimde güçlü rastgele API Key / Secret ile değiştirin
-  GHOST_API_KEY: CHANGE_ME_32_CHAR_SECRET_KEY_HERE
+room:
+  # Uygulamadaki VoiceRoomPolicy.sfuMaxParticipants ile aynı.
+  max_participants: 500
+  empty_timeout: 300
 logging:
   level: info

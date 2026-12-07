@@ -82,6 +82,14 @@ class MssqlApiService {
     'chats',
     'channel_typing',
     'typing',
+    // Yetki ve gerçek zamanlı arama verisi: LiveKit token worker'ı ve
+    // firestore.rules üyelik/kanal/arama kayıtlarını Firestore'dan okur.
+    // Bunlar MSSQL'e yazılırsa SFU token'ı reddedilir ve aramalar Mesh'e düşer.
+    'servers',
+    'server_members',
+    'channels',
+    'calls',
+    'voice_rooms',
   };
 
   /// MSSQL aktif veritabanı sağlayıcısı mı?

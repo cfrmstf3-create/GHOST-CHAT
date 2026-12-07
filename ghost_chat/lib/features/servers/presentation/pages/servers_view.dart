@@ -202,18 +202,21 @@ class _ServersViewState extends State<ServersView>
       final ch = _findSelectedChannel(channels);
       if (ch != null && ch.type == 'voice') {
         final u = AppDataService.instance.currentUser;
-        VoiceMeshService.instance
-            .joinRoom(
-          channelId: ch.id,
-          uid: u.uid,
-          name: u.fullName.isNotEmpty ? u.fullName : u.username,
-          avatar: u.profileImageUrl,
-          videoStream: _voiceOutgoingVideo,
-          muted: _isMuted,
-          cameraOn: _isCameraOn,
-          screenOn: _isScreenSharing,
-        )
-            .catchError((Object e) {
+        final serverId = _selectedServerId!;
+        _ensureVoiceMembership(serverId, u.uid).then((_) {
+          // Üyelik doğrulanırken kullanıcı başka kanala geçtiyse katılma.
+          if (!mounted || _selectedChannelId != ch.id) return null;
+          return VoiceMeshService.instance.joinRoom(
+            channelId: ch.id,
+            uid: u.uid,
+            name: u.fullName.isNotEmpty ? u.fullName : u.username,
+            avatar: u.profileImageUrl,
+            videoStream: _voiceOutgoingVideo,
+            muted: _isMuted,
+            cameraOn: _isCameraOn,
+            screenOn: _isScreenSharing,
+          );
+        }).catchError((Object e) {
           if (!mounted || e is! VoiceRoomFullException) return;
           showGhostToast(
             context,
@@ -231,6 +234,18 @@ class _ServersViewState extends State<ServersView>
     // Mark channel as read when user views it
     AppDataService.instance.markChannelAsRead(channelId);
     _scrollToBottom();
+  }
+
+  /// LiveKit token worker'ı `server_members` kaydını arar; eksikse SFU
+  /// reddedilir ve oda Mesh'e düşer. Ses odasına her girişten önce çağrılır.
+  /// Doğrulama başarısız olsa bile katılım Mesh ile sürer.
+  Future<bool> _ensureVoiceMembership(String serverId, String uid) {
+    final server = AppDataService.instance.getServerById(serverId);
+    return FirestoreService.ensureServerMembership(
+      serverId: serverId,
+      userId: uid,
+      ownerId: server?.ownerId ?? '',
+    ).timeout(const Duration(seconds: 4), onTimeout: () => false);
   }
 
   void _scrollToBottom() {
@@ -1462,6 +1477,13 @@ class _ServersViewState extends State<ServersView>
           return;
         }
         try {
+          // LiveKit token worker'ı üyelik kaydını arar; eksikse SFU reddedilir.
+          await _ensureVoiceMembership(server.id, user.uid);
+          if (!mounted ||
+              epoch != _voiceEpoch ||
+              _selectedChannelId != channel.id) {
+            return;
+          }
           await VoiceMeshService.instance.joinRoom(
             channelId: channel.id,
             uid: user.uid,

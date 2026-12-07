@@ -29,10 +29,18 @@ void main() {
       // MSSQL'e yönlenen koleksiyonlar
       expect(MssqlApiService.handlesCollection('users'), isTrue);
       expect(MssqlApiService.handlesCollection('posts'), isTrue);
-      expect(MssqlApiService.handlesCollection('servers'), isTrue);
-      expect(MssqlApiService.handlesCollection('calls'), isTrue);
-      expect(MssqlApiService.handlesCollection('voice_rooms/ch1/participants'), isTrue);
       expect(MssqlApiService.handlesCollection('users/u1/inventory'), isTrue);
+
+      // Yetki ve gerçek zamanlı arama verisi Firebase'de kalır: LiveKit token
+      // worker'ı ve Firestore kuralları üyelik/kanal/arama kayıtlarını
+      // Firestore'dan okur. MSSQL'e gitselerdi herkes SFU'dan düşerdi.
+      expect(MssqlApiService.handlesCollection('servers'), isFalse);
+      expect(MssqlApiService.handlesCollection('server_members'), isFalse);
+      expect(MssqlApiService.handlesCollection('channels'), isFalse);
+      expect(MssqlApiService.handlesCollection('calls'), isFalse);
+      expect(MssqlApiService.handlesCollection('calls/c1/candidates'), isFalse);
+      expect(MssqlApiService.handlesCollection('voice_rooms/ch1/participants'), isFalse);
+      expect(MssqlApiService.handlesCollection('voice_rooms/ch1/signals'), isFalse);
 
       // Firebase'de kalan koleksiyonlar (mesajlar, bildirimler, push)
       expect(MssqlApiService.handlesCollection('messages'), isFalse);

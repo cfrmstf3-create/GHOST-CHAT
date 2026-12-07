@@ -2621,6 +2621,49 @@ class FirestoreService {
     } catch (_) {}
   }
 
+  /// Ses odasına girmeden önce `server_members/{serverId}_{uid}` kaydının
+  /// gerçekten var olduğunu doğrular; yoksa oluşturur.
+  ///
+  /// LiveKit token worker'ı bu kaydı Firestore'dan okur. Katılım sırasında
+  /// yazma sessizce başarısız olduysa (çevrimdışı, kota, ağ) kullanıcı SFU'dan
+  /// reddedilip Mesh'e düşüyordu. Sahip için kayıt gerekmez.
+  static Future<bool> ensureServerMembership({
+    required String serverId,
+    required String userId,
+    String ownerId = '',
+  }) async {
+    if (serverId.isEmpty || userId.isEmpty) return false;
+    if (ownerId.isNotEmpty && ownerId == userId) return true;
+    final memberId = '${serverId}_$userId';
+    final data = <String, dynamic>{
+      'id': memberId,
+      'serverId': serverId,
+      'userId': userId,
+      'nickname': '',
+      'roleIds': <String>[],
+    };
+    try {
+      if (_rest) {
+        final existing =
+            await FirestoreRest.getDoc(_serverMembersCollection, memberId);
+        if (existing != null) return true;
+        return await FirestoreRest.setDoc(_serverMembersCollection, memberId,
+            {...data, 'joinedAt': DateTime.now()});
+      }
+      final db = _db;
+      if (db == null) return false;
+      final ref = db.collection(_serverMembersCollection).doc(memberId);
+      final snap = await ref.get();
+      if (snap.exists) return true;
+      // merge'siz set: kayıt yoksa "create" kuralı uygulanır.
+      await ref.set({...data, 'joinedAt': FieldValue.serverTimestamp()});
+      return true;
+    } catch (e) {
+      debugPrint('ensureServerMembership $memberId: $e');
+      return false;
+    }
+  }
+
   static Future<void> leaveServer({
     required String serverId,
     required String userId,
