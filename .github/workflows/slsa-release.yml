@@ -26,7 +26,7 @@ jobs:
           java-version: "17"
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: "3.50.1"
           channel: "stable"
@@ -35,7 +35,7 @@ jobs:
       - name: Build Android Release APK
         working-directory: ghost_chat
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release
 
       - name: Generate SHA-256 checksums
@@ -64,7 +64,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: "3.50.1"
           channel: "stable"
@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           cd ghost_chat
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build windows --release
           cd ..
           choco install innosetup -y --no-progress

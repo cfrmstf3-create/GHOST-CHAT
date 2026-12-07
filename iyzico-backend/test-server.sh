@@ -31,7 +31,7 @@ echo ""
 echo "=== Test 3: Rate limiting - send multiple requests ==="
 for i in {1..35}; do
   curl -s http://localhost:3000/ > /dev/null
-  if [ $i -eq 31 ]; then
+  if [[ $i -eq 31 ]]; then
     echo "Request 31 (should hit rate limit):"
     curl -s http://localhost:3000/ 2>&1
   fi

@@ -32,7 +32,7 @@ mkdir -p "$OUT_REL/data" "$PROJECT_ROOT/dist"
 
 # 1. Flutter Assets Bundle
 echo "[1/5] Flutter asset paketi hazırlanıyor..."
-if [ -d "$PROJECT_ROOT/build/linux/x64/release/bundle/data/flutter_assets" ]; then
+if [[ -d "$PROJECT_ROOT/build/linux/x64/release/bundle/data/flutter_assets" ]]; then
   rm -rf "$OUT_REL/data/flutter_assets"
   cp -a "$PROJECT_ROOT/build/linux/x64/release/bundle/data/flutter_assets" "$OUT_REL/data/flutter_assets"
 else
@@ -65,7 +65,7 @@ WINEDEBUG=-all wine "$WIN_ENGINE_REL/gen_snapshot.exe" \
   --elf="$WIN_APP_SO_Z" \
   "$WIN_DILL_Z"
 
-if [ ! -s "$WORK_DIR/app.so" ]; then
+if [[ ! -s "$WORK_DIR/app.so" ]]; then
   echo "[HATA] Windows AOT app.so oluşturulamadı!" >&2
   exit 1
 fi
@@ -219,7 +219,7 @@ EOF_ISS
 WIN_ISS_Z="Z:$(echo "$WORK_DIR/setup.iss" | sed 's|/|\\|g')"
 WINEDEBUG=-all wine "$ISCC_EXE" "$WIN_ISS_Z"
 
-if [ ! -s "$OUT_SETUP_DIR/GHOST_CHAT_Kurulum_x64.exe" ]; then
+if [[ ! -s "$OUT_SETUP_DIR/GHOST_CHAT_Kurulum_x64.exe" ]]; then
   echo "[HATA] Inno Setup kurulum EXE dosyasını üretemedi!" >&2
   exit 1
 fi

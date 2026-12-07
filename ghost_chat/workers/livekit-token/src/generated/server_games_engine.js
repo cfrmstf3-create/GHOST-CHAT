@@ -161,7 +161,7 @@ const canPartition = (hand, require101) => {
     const search = (remaining) => {
         if (remaining.length === 0)
             return true;
-        const key = remaining.map((tile) => tile.id).sort().join('|');
+        const key = remaining.map((tile) => tile.id).sort((a, b) => a.localeCompare(b)).join('|');
         if (memo.has(key))
             return memo.get(key);
         const candidates = [];
@@ -196,7 +196,7 @@ const canPartition = (hand, require101) => {
 const search101 = (remaining, points, memo) => {
     if (remaining.length === 0)
         return points >= 101;
-    const key = `101:${points}:${remaining.map((tile) => tile.id).sort().join('|')}`;
+    const key = `101:${points}:${remaining.map((tile) => tile.id).sort((a, b) => a.localeCompare(b)).join('|')}`;
     if (memo.has(key))
         return memo.get(key);
     for (let mask = 1; mask < (1 << remaining.length); mask++) {
@@ -315,7 +315,7 @@ const simulateTavlaMove = (state, playerIndex, from, die) => {
 const maxPlayableDice = (board, playerIndex, dice, memo = new Map()) => {
     if (dice.length === 0 || board.borneOff[playerIndex] === 15)
         return 0;
-    const key = `${playerIndex}:${board.points.join(',')}:${board.bars.join(',')}:${board.borneOff.join(',')}:${[...dice].sort().join(',')}`;
+    const key = `${playerIndex}:${board.points.join(',')}:${board.bars.join(',')}:${board.borneOff.join(',')}:${[...dice].sort((a, b) => a - b).join(',')}`;
     const cached = memo.get(key);
     if (cached != null)
         return cached;

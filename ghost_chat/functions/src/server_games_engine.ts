@@ -208,7 +208,7 @@ const canPartition = (hand: Tile[], require101: boolean): boolean => {
   const memo = new Map<string, boolean>();
   const search = (remaining: Tile[]): boolean => {
     if (remaining.length === 0) return true;
-    const key = remaining.map((tile) => tile.id).sort().join('|');
+    const key = remaining.map((tile) => tile.id).sort((a, b) => a.localeCompare(b)).join('|');
     if (memo.has(key)) return memo.get(key)!;
     const candidates: Tile[][] = [];
     // Generate melds containing the first tile, pruning oversized sets and runs.
@@ -233,7 +233,7 @@ const canPartition = (hand: Tile[], require101: boolean): boolean => {
 
 const search101 = (remaining: Tile[], points: number, memo: Map<string, boolean>): boolean => {
   if (remaining.length === 0) return points >= 101;
-  const key = `101:${points}:${remaining.map((tile) => tile.id).sort().join('|')}`;
+  const key = `101:${points}:${remaining.map((tile) => tile.id).sort((a, b) => a.localeCompare(b)).join('|')}`;
   if (memo.has(key)) return memo.get(key)!;
   for (let mask = 1; mask < (1 << remaining.length); mask++) {
     if ((mask & 1) === 0) continue;
@@ -353,7 +353,7 @@ const maxPlayableDice = (
   memo = new Map<string, number>(),
 ): number => {
   if (dice.length === 0 || board.borneOff[playerIndex] === 15) return 0;
-  const key = `${playerIndex}:${board.points.join(',')}:${board.bars.join(',')}:${board.borneOff.join(',')}:${[...dice].sort().join(',')}`;
+  const key = `${playerIndex}:${board.points.join(',')}:${board.bars.join(',')}:${board.borneOff.join(',')}:${[...dice].sort((a, b) => a - b).join(',')}`;
   const cached = memo.get(key);
   if (cached != null) return cached;
   let best = 0;

@@ -8,7 +8,7 @@ echo "🚀 Ghost Chat v4.1.0 Enterprise VPS kurulumu başlıyor..."
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "📦 Docker kuruluyor..."
-  curl -fsSL https://get.docker.com | sh
+  curl --proto '=https' --tlsv1.2 -fsSL https://get.docker.com | sh
   systemctl enable --now docker
 fi
 
@@ -18,7 +18,7 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 ENV_FILE="iyzico-backend/.env"
-if [ ! -f "$ENV_FILE" ]; then
+if [[ ! -f "$ENV_FILE" ]]; then
   echo "🔐 .env oluşturuluyor (.env.example tabanlı)..."
   cp iyzico-backend/.env.example "$ENV_FILE"
   echo "⚠️  Lütfen $ENV_FILE içinde FIREBASE_SERVICE_ACCOUNT, MSSQL_PASSWORD ve LIVEKIT_API_SECRET değerlerini doldurun."

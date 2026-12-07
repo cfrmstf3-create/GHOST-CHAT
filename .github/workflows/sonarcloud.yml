@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: "3.50.1"
           channel: "stable"
@@ -31,7 +31,7 @@ jobs:
       - name: Flutter analyze & tests with coverage
         working-directory: ghost_chat
         run: |
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter analyze --no-pub
           flutter test --no-pub --coverage
           # Sonar yolları depo kökünden çözer: lib/... -> ghost_chat/lib/...
@@ -45,7 +45,7 @@ jobs:
       - name: Backend unit tests with coverage
         working-directory: iyzico-backend
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           mkdir -p coverage
           node --test --experimental-test-coverage \
             --test-reporter=spec --test-reporter-destination=stdout \
@@ -55,7 +55,7 @@ jobs:
 
       - name: SonarCloud Scan
         if: ${{ env.SONAR_TOKEN != '' }}
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         with:
           args: >-
             -Dsonar.qualitygate.wait=true

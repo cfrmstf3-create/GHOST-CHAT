@@ -32,12 +32,12 @@ jobs:
 
       # Resmî Grafana action'ı; keyserver'a bağlı apt kurulumundan daha kararlı.
       - name: Install Grafana k6
-        uses: grafana/setup-k6-action@v1
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
 
       - name: Start Ghost Chat Backend
         working-directory: iyzico-backend
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           nohup node server.js > /tmp/ghost-backend.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/health; then exit 0; fi

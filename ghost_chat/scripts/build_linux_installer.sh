@@ -19,7 +19,7 @@ echo "[1/3] Linux x64 Release derleniyor..."
 "$FLUTTER_BIN" build linux --release
 
 BUNDLE_DIR="$PROJECT_ROOT/build/linux/x64/release/bundle"
-if [ ! -x "$BUNDLE_DIR/ghost_chat" ]; then
+if [[ ! -x "$BUNDLE_DIR/ghost_chat" ]]; then
   echo "[HATA] Linux release binary bulunamadı: $BUNDLE_DIR/ghost_chat" >&2
   exit 1
 fi
@@ -29,7 +29,7 @@ STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
 cp -a "$BUNDLE_DIR/." "$STAGE_DIR/"
-if [ -f "$PROJECT_ROOT/assets/images/logo_transparent.png" ]; then
+if [[ -f "$PROJECT_ROOT/assets/images/logo_transparent.png" ]]; then
   cp -f "$PROJECT_ROOT/assets/images/logo_transparent.png" "$STAGE_DIR/ghost_chat_icon.png"
 fi
 
