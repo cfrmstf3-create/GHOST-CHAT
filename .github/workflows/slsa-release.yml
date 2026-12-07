@@ -46,7 +46,7 @@ jobs:
           sha256sum GHOST_CHAT_Android.apk > SHA256SUMS-android.txt
 
       - name: Attest SLSA Build Provenance (Level 3)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "release-artifacts/GHOST_CHAT_Android.apk"
 
@@ -86,7 +86,7 @@ jobs:
             Set-Content release-artifacts-win\SHA256SUMS-windows.txt
 
       - name: Attest SLSA Build Provenance (Level 3)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "release-artifacts-win/*.exe"
 
