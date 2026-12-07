@@ -105,17 +105,23 @@ async function loadRelease() {
 }
 
 // ─────────────────────────────── Kopyalama ──────────────────────────────────
-function copyText(text, btn) {
-  if (!navigator.clipboard) return;
-  navigator.clipboard.writeText(text).then(() => {
-    const orig = btn.textContent;
+async function copyText(text, btn) {
+  if (!navigator.clipboard?.writeText || !btn) return;
+  const orig = btn.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
     btn.textContent = t('Kopyalandı', 'Copied');
     btn.classList.add('copied');
     setTimeout(() => {
       btn.textContent = orig;
       btn.classList.remove('copied');
     }, 1800);
-  });
+  } catch {
+    btn.textContent = t('Kopyalanamadı', 'Copy failed');
+    setTimeout(() => {
+      btn.textContent = orig;
+    }, 1800);
+  }
 }
 
 // ──────────────────────────── Uygulama önizlemesi ───────────────────────────
@@ -230,24 +236,32 @@ async function runLiveEncrypt() {
   const statusEl = document.getElementById('decrypt-status');
   if (!inputEl || !outEl || !statusEl || !window.crypto?.subtle) return;
 
-  const key = await ensureDemoKey();
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aad = new TextEncoder().encode(DEMO_AAD);
-  const cipherBuf = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: aad },
-    key,
-    new TextEncoder().encode(inputEl.value || 'Ghost Chat'),
-  );
+  try {
+    const key = await ensureDemoKey();
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const aad = new TextEncoder().encode(DEMO_AAD);
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: aad },
+      key,
+      new TextEncoder().encode(inputEl.value || 'Ghost Chat'),
+    );
 
-  lastEnvelope = { v: 1, alg: 'X25519-HKDF-AES256GCM', n: bufToB64(iv), c: bufToB64(cipherBuf) };
-  outEl.textContent = 'e2ee:v1:' + btoa(JSON.stringify(lastEnvelope));
+    lastEnvelope = { v: 1, alg: 'X25519-HKDF-AES256GCM', n: bufToB64(iv), c: bufToB64(cipherBuf) };
+    outEl.textContent = 'e2ee:v1:' + btoa(JSON.stringify(lastEnvelope));
 
-  const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, cipherBuf);
-  statusEl.className = 'lab-status ok';
-  statusEl.textContent = t(
-    `✓ Kilit açıldı: "${new TextDecoder().decode(decrypted)}"`,
-    `✓ Unlocked: "${new TextDecoder().decode(decrypted)}"`,
-  );
+    const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, cipherBuf);
+    statusEl.className = 'lab-status ok';
+    statusEl.textContent = t(
+      `✓ Kilit açıldı: "${new TextDecoder().decode(decrypted)}"`,
+      `✓ Unlocked: "${new TextDecoder().decode(decrypted)}"`,
+    );
+  } catch {
+    statusEl.className = 'lab-status bad';
+    statusEl.textContent = t(
+      'Şifreleme demosu başlatılamadı.',
+      'The encryption demo could not start.',
+    );
+  }
 }
 
 async function runTamperTest() {
@@ -279,6 +293,6 @@ async function runTamperTest() {
 document.addEventListener('DOMContentLoaded', () => {
   detectedPlatform = detectPlatform();
   setLang(currentLang);
-  loadRelease();
-  runLiveEncrypt();
+  void loadRelease();
+  void runLiveEncrypt();
 });
