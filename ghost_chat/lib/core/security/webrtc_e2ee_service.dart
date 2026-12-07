@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -29,6 +31,12 @@ class WebRTCE2EEService {
 
   /// Yinelenen FrameCryptor kurulumlarını önler (`callId -> participantIds`)
   final Map<String, Set<String>> _attachedParticipants = {};
+
+  /// Türetilen anahtarın açığa çıkarmayan parmak izi (`callId -> keyCheck`).
+  /// Offer/answer ile karşılaştırılır; iki taraf farklı anahtar türettiyse
+  /// (ör. aynı hesap başka cihazda yeni anahtar yayınladıysa) FrameCryptor
+  /// kapatılır, aksi halde arama "bağlı" görünür ama hiç ses/görüntü gelmez.
+  final Map<String, String> _keyChecks = {};
 
   @visibleForTesting
   FrameCryptorFactory? cryptorFactoryForTest;
@@ -96,6 +104,7 @@ class WebRTCE2EEService {
       _keyProviders[callId] = keyProvider;
       _frameCryptors[callId] = [];
       _attachedParticipants[callId] = {};
+      _keyChecks[callId] = computeKeyCheck(aesKeyBytes);
       _callE2EEActive[callId] = true;
       
       debugPrint('🔐 WebRTC E2EE initialized for call $callId');
@@ -199,6 +208,28 @@ class WebRTCE2EEService {
     return _callE2EEActive[callId] ?? false;
   }
 
+  /// Aktif aramanın anahtar parmak izi (E2EE kapalıysa `null`).
+  String? keyCheckFor(String callId) =>
+      isE2EEActive(callId) ? _keyChecks[callId] : null;
+
+  /// Anahtarın tek yönlü parmak izi: SHA-256(etiket || anahtar) ilk 12 baytı.
+  /// Anahtarın kendisi bundan geri elde edilemez.
+  static String computeKeyCheck(List<int> keyBytes) {
+    final digest = crypto.sha256
+        .convert([...utf8.encode('ghost-webrtc-keycheck-v1|'), ...keyBytes]);
+    return base64Url.encode(digest.bytes.sublist(0, 12));
+  }
+
+  /// Karşı tarafın gönderdiği parmak izi bizimkiyle uyuşmuyorsa `true`.
+  /// Parmak izi gönderilmediyse (eski sürüm) uyuşmazlık sayılmaz.
+  bool keyCheckMismatch(String callId, Object? remoteCheck) {
+    final remote = remoteCheck?.toString() ?? '';
+    if (remote.isEmpty) return false;
+    final local = _keyChecks[callId];
+    if (local == null || local.isEmpty) return false;
+    return local != remote;
+  }
+
   /// Arama sonlandığında temizlik yap
   Future<void> cleanupCall(String callId) async {
     final cryptors = _frameCryptors[callId];
@@ -226,6 +257,7 @@ class WebRTCE2EEService {
     
     _frameCryptors.remove(callId);
     _attachedParticipants.remove(callId);
+    _keyChecks.remove(callId);
     _keyProviders.remove(callId);
     _callE2EEActive.remove(callId);
     debugPrint('WebRTC E2EE: Cleanup for call $callId');

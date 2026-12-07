@@ -86,8 +86,19 @@ class _CallScreenState extends State<CallScreen>
 
   /// Ön kamera önizlemesi ayna gibi gösterilir: başını sola çevirince
   /// önizlemede de sola döner. Karşı taraf görüntüyü her zaman gerçek
-  /// yönüyle görür; bu yalnızca kendi önizlemeni etkiler.
-  bool _mirrorLocal = true;
+  /// yönüyle görür; bu yalnızca kendi önizlemeni etkiler. Kullanıcının
+  /// tercihi uygulama açık kaldıkça sonraki aramalarda da korunur.
+  static bool _mirrorLocal = true;
+
+  /// SFU'ya geçildi ama karşı taraf henüz LiveKit odasına girmedi. Bu sürede
+  /// P2P bağlantısı kapatılmaz; karşı taraf gelmezse P2P'ye geri dönülür.
+  bool _sfuAwaitingPeer = false;
+  Timer? _sfuPeerWaitTimer;
+
+  /// SFU geçişi bir kez başarısız olduysa (karşı taraf gelmedi) tekrar denenmez.
+  bool _sfuGaveUp = false;
+
+  static const Duration sfuPeerJoinTimeout = Duration(seconds: 20);
 
   final List<StreamSubscription> _subs = [];
 
@@ -187,6 +198,7 @@ class _CallScreenState extends State<CallScreen>
     _sfuFallbackTimer?.cancel();
     _reconnectTimer?.cancel();
     _hideControlsTimer?.cancel();
+    _sfuPeerWaitTimer?.cancel();
   }
 
   // =====================================================================
@@ -523,6 +535,12 @@ class _CallScreenState extends State<CallScreen>
   void _onSfuUpdated() {
     if (!mounted || !_sfuFallbackActive) return;
     final lk = LiveKitBridgeService.instance;
+    if (_sfuAwaitingPeer && lk.hasRemoteParticipant(widget.remoteUser.uid)) {
+      // Karşı taraf SFU odasına girdi: artık P2P bağlantısı güvenle kapatılabilir.
+      _sfuAwaitingPeer = false;
+      _sfuPeerWaitTimer?.cancel();
+      unawaited(_rtc.finalizeSfuHandoff());
+    }
     final local = lk.localVideoStream;
     final remote = lk.remoteVideoStreamOf(widget.remoteUser.uid);
     setState(() {
@@ -544,7 +562,15 @@ class _CallScreenState extends State<CallScreen>
         _sfuFallbackActive ||
         _sfuConnecting ||
         _sfuDisabledForCall ||
+        _sfuGaveUp ||
         !VoiceFxService.instance.isSfuEnabled) {
+      return;
+    }
+    // LiveKit bağlantısı tek: kullanıcı bir sunucu ses odasında SFU üzerinden
+    // konuşuyorsa aramayı oraya taşımak odayı sessizce koparırdı.
+    final busyRoom = LiveKitBridgeService.instance.connectedRoomName;
+    if (busyRoom != null && busyRoom != 'call_$_callId') {
+      debugPrint('SFU geçişi atlandı: LiveKit başka odada ($busyRoom)');
       return;
     }
     _sfuConnecting = true;
@@ -554,8 +580,12 @@ class _CallScreenState extends State<CallScreen>
       final wantScreen = _rtc.isScreenSharing;
       var localMediaReleased = false;
 
+      // SFU'da E2EE yalnızca iki taraf P2P pazarlığında aynı anahtarda
+      // anlaştıysa açılır; tek taraflı şifreleme sessiz aramaya yol açar.
       Uint8List? sfuE2eeKey;
-      if (E2EEService.instance.isReady && widget.remoteUser.uid.isNotEmpty) {
+      if (_rtc.e2eeConfirmed &&
+          E2EEService.instance.isReady &&
+          widget.remoteUser.uid.isNotEmpty) {
         try {
           final derived = await E2EEService.instance.deriveCallKey(
             callId: _callId,
@@ -591,6 +621,7 @@ class _CallScreenState extends State<CallScreen>
         enableCamera: wantCam,
         enableScreenShare: wantScreen,
         e2eeKeyBytes: sfuE2eeKey,
+        requireMicPublish: wantMic,
         onConnectedBeforePublish: () async {
           if (!mounted || _state == CallState.ended) return;
           localMediaReleased = true;
@@ -621,8 +652,23 @@ class _CallScreenState extends State<CallScreen>
         return;
       }
 
-      await _rtc.finalizeSfuHandoff();
+      // P2P bağlantısı karşı taraf SFU odasına girene kadar açık kalır
+      // (bkz. _onSfuUpdated). Gelmezse _revertSfuToP2p ile geri dönülür;
+      // önceden burada hemen kapatılıyordu ve karşı taraf SFU'ya
+      // bağlanamazsa iki taraf da sessiz kalıyordu.
       _sfuFallbackActive = true;
+      _sfuAwaitingPeer = !LiveKitBridgeService.instance
+          .hasRemoteParticipant(widget.remoteUser.uid);
+      if (!_sfuAwaitingPeer) {
+        await _rtc.finalizeSfuHandoff();
+      } else {
+        _sfuPeerWaitTimer?.cancel();
+        _sfuPeerWaitTimer = Timer(sfuPeerJoinTimeout, () {
+          if (mounted && _sfuAwaitingPeer && _state != CallState.ended) {
+            unawaited(_revertSfuToP2p());
+          }
+        });
+      }
       _sfuCameraOn = wantCam;
       _sfuScreenSharing = wantScreen;
       _connectTimeout?.cancel();
@@ -655,10 +701,60 @@ class _CallScreenState extends State<CallScreen>
     }
   }
 
+  /// Karşı taraf belirlenen sürede SFU odasına girmediyse LiveKit'ten çıkıp
+  /// açık tutulan P2P bağlantısına geri döner (yerel medya yeniden bağlanır).
+  Future<void> _revertSfuToP2p() async {
+    if (!mounted || _state == CallState.ended || !_sfuFallbackActive) return;
+    debugPrint('SFU: karşı taraf odaya gelmedi, P2P bağlantısına dönülüyor');
+    _sfuGaveUp = true;
+    _sfuAwaitingPeer = false;
+    _sfuPeerWaitTimer?.cancel();
+    final wantCam = _sfuCameraOn;
+    final wantMic = _rtc.isMicEnabled;
+    LiveKitBridgeService.instance.removeListener(_onSfuUpdated);
+    _sfuFallbackActive = false;
+    _sfuCameraOn = false;
+    _sfuScreenSharing = false;
+    await LiveKitBridgeService.instance.disconnect();
+    if (!mounted || _state == CallState.ended) return;
+    await _rtc.reacquireLocalMedia(video: wantCam, micEnabled: wantMic);
+    if (!mounted || _state == CallState.ended) return;
+    setState(() {
+      _localRenderer.srcObject = _rtc.cameraStream;
+      _remoteRenderer.srcObject = null;
+    });
+    final remote = _rtc.remoteStream;
+    if (remote != null) _bindRemoteRenderer(remote);
+    await _rtc.setSpeakerphoneOn(_speakerOn);
+
+    if (_rtc.isPeerConnected) {
+      if (_state != CallState.inCall) setState(() => _state = CallState.inCall);
+      return;
+    }
+    // P2P de bağlı değil: kısa bir süre daha bekle, gelmezse aramayı bitir.
+    setState(() => _state = CallState.reconnecting);
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 20), () {
+      if (_state == CallState.reconnecting && !_sfuFallbackActive) {
+        _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
+      }
+    });
+    if (mounted) {
+      showGhostToast(
+        context,
+        'Röle sunucusuna geçilemedi, doğrudan bağlantı deneniyor',
+        type: GhostToastType.warning,
+      );
+    }
+  }
+
   void _onConnectionState(RTCPeerConnectionState s) {
     if (!mounted || _state == CallState.ended) return;
     switch (s) {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+        // SFU'dayken (karşı tarafı beklerken) eski P2P'nin bağlı kalması
+        // durumu değiştirmez.
+        if (_sfuFallbackActive) break;
         _connectTimeout?.cancel();
         _sfuFallbackTimer?.cancel();
         _reconnectTimer?.cancel();
@@ -679,6 +775,7 @@ class _CallScreenState extends State<CallScreen>
         if (_sfuFallbackActive) break;
         if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed &&
             !_sfuDisabledForCall &&
+            !_sfuGaveUp &&
             VoiceFxService.instance.isSfuEnabled) {
           unawaited(_activateSfuRelay());
           break;
@@ -1541,10 +1638,15 @@ class _CallScreenState extends State<CallScreen>
             children: [
               RTCVideoView(
                 _localRenderer,
-                // Arka kamera aynalanmaz (yazılar ters görünmesin).
-                mirror: _mirrorLocal &&
-                    !_isLocalScreenSharing &&
-                    (_sfuFallbackActive || _rtc.isFrontCamera),
+                // Arka kamera ve ekran paylaşımı aynalanmaz (yazılar ters
+                // görünmesin); masaüstü web kamerası her zaman ön kameradır.
+                mirror: WebRTCService.shouldMirrorLocal(
+                  userPrefersMirror: _mirrorLocal,
+                  frontCamera: _sfuFallbackActive
+                      ? LiveKitBridgeService.instance.isLocalCameraFront
+                      : _rtc.isFrontCamera,
+                  screenSharing: _isLocalScreenSharing,
+                ),
                 objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
               ),
               Positioned(

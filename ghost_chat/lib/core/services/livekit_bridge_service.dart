@@ -274,6 +274,7 @@ class LiveKitBridgeService extends ChangeNotifier {
     String? e2eeSharedKey,
     lk.E2EEOptions? e2eeOptions,
     Future<void> Function()? onConnectedBeforePublish,
+    bool requireMicPublish = false,
   }) async {
     await disconnect();
     final creds = await requestRoomToken(
@@ -331,7 +332,12 @@ class LiveKitBridgeService extends ChangeNotifier {
       final fx = VoiceFxService.instance;
       final codecOpt = MediaCodecOptimizer.instance;
       final roomOptions = lk.RoomOptions(
-        adaptiveStream: true,
+        // adaptiveStream KAPALI: açıkken livekit_client uzak videoyu yalnızca
+        // kendi VideoTrackRenderer widget'ı ekranda görünüyorsa alır. Uygulama
+        // flutter_webrtc RTCVideoView kullandığı için kütüphane videoyu
+        // "görünmüyor" sayıp sunucudan kapattırıyor, karşı tarafın görüntüsü
+        // siyah kalıyordu. dynacast (gönderici tarafı katman kısma) açık kalır.
+        adaptiveStream: false,
         dynacast: true,
         encryption: resolvedE2ee,
         defaultAudioCaptureOptions: lk.AudioCaptureOptions(
@@ -390,16 +396,29 @@ class LiveKitBridgeService extends ChangeNotifier {
 
       try {
         await room.localParticipant?.setMicrophoneEnabled(enableMic);
-      } catch (_) {}
+      } catch (e) {
+        _lastPublishError = 'Mikrofon SFU üzerinden yayınlanamadı: $e';
+        debugPrint('LiveKitBridgeService: $_lastPublishError');
+        // 1:1 aramada P2P medyası bırakıldıktan sonra mikrofon yayınlanamazsa
+        // "bağlı ama sessiz" arama oluşur: bağlantıyı başarısız say ki arayan
+        // taraf P2P'ye geri dönebilsin.
+        if (requireMicPublish && enableMic) rethrow;
+      }
       if (enableCamera) {
         try {
           await room.localParticipant?.setCameraEnabled(true);
-        } catch (_) {}
+        } catch (e) {
+          _lastPublishError = 'Kamera SFU üzerinden yayınlanamadı: $e';
+          debugPrint('LiveKitBridgeService: $_lastPublishError');
+        }
       }
       if (enableScreenShare) {
         try {
           await room.localParticipant?.setScreenShareEnabled(true);
-        } catch (_) {}
+        } catch (e) {
+          _lastPublishError = 'Ekran paylaşımı SFU üzerinden yayınlanamadı: $e';
+          debugPrint('LiveKitBridgeService: $_lastPublishError');
+        }
       }
 
       notifyListeners();
@@ -446,6 +465,7 @@ class LiveKitBridgeService extends ChangeNotifier {
     String? e2eeSharedKey,
     lk.E2EEOptions? e2eeOptions,
     Future<void> Function()? onConnectedBeforePublish,
+    bool requireMicPublish = false,
   }) async {
     final result = await connectToRoomDetailed(
       roomName: roomName,
@@ -457,8 +477,42 @@ class LiveKitBridgeService extends ChangeNotifier {
       e2eeSharedKey: e2eeSharedKey,
       e2eeOptions: e2eeOptions,
       onConnectedBeforePublish: onConnectedBeforePublish,
+      requireMicPublish: requireMicPublish,
     );
     return result.connected;
+  }
+
+  /// Bağlı olunan SFU odasının adı (bağlı değilse `null`).
+  String? get connectedRoomName =>
+      isConnected ? (_activeCredentials?.room ?? _room?.name) : null;
+
+  /// Odada verilen kimlikte (Firebase UID) bir uzak katılımcı var mı?
+  bool hasRemoteParticipant(String identity) {
+    final r = _room;
+    if (r == null || identity.isEmpty) return false;
+    return r.remoteParticipants.containsKey(identity);
+  }
+
+  /// Son medya yayınlama hatası (mikrofon/kamera/ekran), tanı amaçlı.
+  String? get lastPublishError => _lastPublishError;
+  String? _lastPublishError;
+
+  /// SFU'daki yerel kamera ön kamera mı? Kamera kapalıysa veya konum
+  /// bilinmiyorsa ön kabul edilir (masaüstü web kameraları kullanıcıya bakar).
+  bool get isLocalCameraFront {
+    final lp = _room?.localParticipant;
+    if (lp == null) return true;
+    for (final pub in lp.videoTrackPublications) {
+      final track = pub.track;
+      if (track is lk.LocalVideoTrack &&
+          pub.source == lk.TrackSource.camera) {
+        final opts = track.currentOptions;
+        if (opts is lk.CameraCaptureOptions) {
+          return opts.cameraPosition != lk.CameraPosition.back;
+        }
+      }
+    }
+    return true;
   }
 
   Future<void> setMicrophoneEnabled(bool enabled) async {
@@ -555,14 +609,29 @@ class LiveKitBridgeService extends ChangeNotifier {
   }
 
   /// SFU modunda aktif yerel kamerayı (ön/arka) çevirir.
+  ///
+  /// LiveKit'in kendi `setCameraPosition` API'si kullanılır; doğrudan
+  /// `Helper.switchCamera` LiveKit'in tuttuğu kamera konumunu güncellemediği
+  /// için önizleme aynalaması yanlış kalıyordu.
   Future<void> switchCamera() async {
-    final track = localVideoStream?.getVideoTracks().firstOrNull;
-    if (track == null) return;
-    try {
-      await webrtc.Helper.switchCamera(track);
+    final lp = _room?.localParticipant;
+    if (lp == null) return;
+    for (final pub in lp.videoTrackPublications) {
+      final track = pub.track;
+      if (track is! lk.LocalVideoTrack || pub.source != lk.TrackSource.camera) {
+        continue;
+      }
+      try {
+        final opts = track.currentOptions;
+        final current = opts is lk.CameraCaptureOptions
+            ? opts.cameraPosition
+            : lk.CameraPosition.front;
+        await track.setCameraPosition(current.switched());
+      } catch (e) {
+        debugPrint('LiveKitBridgeService.switchCamera: $e');
+      }
       notifyListeners();
-    } catch (e) {
-      debugPrint('LiveKitBridgeService.switchCamera: $e');
+      return;
     }
   }
 

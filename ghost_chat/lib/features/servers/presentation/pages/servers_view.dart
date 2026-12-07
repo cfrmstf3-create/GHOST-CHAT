@@ -208,9 +208,7 @@ class _ServersViewState extends State<ServersView>
           uid: u.uid,
           name: u.fullName.isNotEmpty ? u.fullName : u.username,
           avatar: u.profileImageUrl,
-          audioStream: _voiceLocalStream,
-          videoStream:
-              _isScreenSharing ? _voiceScreenStream : _voiceLocalStream,
+          videoStream: _voiceOutgoingVideo,
           muted: _isMuted,
           cameraOn: _isCameraOn,
           screenOn: _isScreenSharing,
@@ -1218,30 +1216,47 @@ class _ServersViewState extends State<ServersView>
     }
     if (_isMuted == muted) return;
     setState(() => _isMuted = muted);
-    if (_voiceLocalStream != null) {
-      for (final t in _voiceLocalStream!.getAudioTracks()) {
-        t.enabled = !_isMuted;
+    // Mikrofon tamamen ses servisine aittir (Mesh'te kendi akışı, SFU'da
+    // LiveKit). Burada ikinci bir mikrofon açıp servise vermek, eşlerin
+    // göndericisini durdurulmuş eski track'te bırakıyor ve susturmayı
+    // kaldırınca kimse sesi duymuyordu.
+    await VoiceMeshService.instance.updateLocalMedia(muted: _isMuted);
+  }
+
+  /// Ses odasına gönderilecek görüntü: ekran paylaşımı > kamera > yok.
+  MediaStream? get _voiceOutgoingVideo => _isScreenSharing
+      ? _voiceScreenStream
+      : (_isCameraOn ? _voiceLocalStream : null);
+
+  /// SFU'da kamera/ekran LiveKit tarafından açılır; önizleme onun akışını
+  /// göstermeli. Build sırasında renderer'a dokunmamak için kare sonrası.
+  void _syncVoicePreview() {
+    final mesh = VoiceMeshService.instance;
+    if (!mesh.isUsingSfu) return;
+    final stream = mesh.localPreviewStream;
+    if (_voiceLocalRenderer.srcObject?.id == stream?.id) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final latest = VoiceMeshService.instance.localPreviewStream;
+      if (_voiceLocalRenderer.srcObject?.id != latest?.id) {
+        _voiceLocalRenderer.srcObject = latest;
       }
-    } else if (!_isMuted) {
-      try {
-        final stream = await navigator.mediaDevices.getUserMedia({
-          'audio': AppDataService.instance.microphoneConstraints,
-          'video': false,
-        });
-        _voiceLocalStream = stream;
-      } catch (e) {
-        debugPrint('Mikrofon erişim hatası: $e');
-      }
-    }
-    VoiceMeshService.instance.updateLocalMedia(
-      audioStream: _voiceLocalStream,
-      muted: _isMuted,
-    );
+    });
   }
 
   Future<void> _toggleVoiceMic() => _setVoiceMuted(!_isMuted);
 
+  /// Servis SFU'dan Mesh'e düştüğünde LiveKit'e ait kamera/ekran kapanmış
+  /// olabilir; yerel bayrakları servisin gerçek durumuna eşitle.
+  void _reconcileVoiceMediaFlags() {
+    final mesh = VoiceMeshService.instance;
+    if (mesh.activeChannelId == null) return;
+    if (_isCameraOn && !mesh.isCameraOn) _isCameraOn = false;
+    if (_isScreenSharing && !mesh.isScreenOn) _isScreenSharing = false;
+  }
+
   Future<void> _toggleVoiceCamera() async {
+    _reconcileVoiceMediaFlags();
     if (!VoiceMeshService.instance.videoAllowed) {
       showGhostToast(
         context,
@@ -1253,10 +1268,27 @@ class _ServersViewState extends State<ServersView>
       );
       return;
     }
+    final mesh = VoiceMeshService.instance;
+    if (mesh.isUsingSfu) {
+      // SFU: kamerayı LiveKit açar/kapatır; ayrıca getUserMedia ile ikinci
+      // kez açmak telefonda kamerayı kilitliyordu.
+      final next = !_isCameraOn;
+      await mesh.updateLocalMedia(cameraOn: next);
+      if (!mounted) return;
+      setState(() => _isCameraOn = mesh.isCameraOn);
+      _voiceLocalRenderer.srcObject = mesh.localPreviewStream;
+      if (next && !mesh.isCameraOn) {
+        showGhostToast(context, 'Kameraya erişilemedi',
+            type: GhostToastType.error);
+      }
+      return;
+    }
     if (_isCameraOn) {
       for (final t in (_voiceLocalStream?.getVideoTracks() ?? [])) {
         await t.stop();
       }
+      await _voiceLocalStream?.dispose();
+      _voiceLocalStream = null;
       setState(() {
         _isCameraOn = false;
         if (!_isScreenSharing) {
@@ -1273,12 +1305,14 @@ class _ServersViewState extends State<ServersView>
           'audio': false,
           'video': {'facingMode': 'user'},
         });
-        if (_voiceLocalStream != null) {
-          if (camStream.getVideoTracks().isNotEmpty) {
-            _voiceLocalStream!.addTrack(camStream.getVideoTracks().first);
+        // _voiceLocalStream yalnızca kamera akışıdır (mikrofon servise aittir).
+        final old = _voiceLocalStream;
+        _voiceLocalStream = camStream;
+        if (old != null && !identical(old, camStream)) {
+          for (final t in old.getVideoTracks()) {
+            await t.stop();
           }
-        } else {
-          _voiceLocalStream = camStream;
+          await old.dispose();
         }
         if (!_isScreenSharing) {
           _voiceLocalRenderer.srcObject = camStream;
@@ -1299,6 +1333,7 @@ class _ServersViewState extends State<ServersView>
   }
 
   Future<void> _toggleVoiceScreenShare() async {
+    _reconcileVoiceMediaFlags();
     if (!VoiceMeshService.instance.videoAllowed) {
       showGhostToast(
         context,
@@ -1308,6 +1343,21 @@ class _ServersViewState extends State<ServersView>
         ),
         type: GhostToastType.warning,
       );
+      return;
+    }
+    final mesh = VoiceMeshService.instance;
+    if (mesh.isUsingSfu) {
+      // SFU: ekran paylaşımını LiveKit yakalar (Android'de MediaProjection
+      // iki kez istenince paylaşım başlamıyordu).
+      final next = !_isScreenSharing;
+      await mesh.updateLocalMedia(screenOn: next);
+      if (!mounted) return;
+      setState(() => _isScreenSharing = mesh.isScreenOn);
+      _voiceLocalRenderer.srcObject = mesh.localPreviewStream;
+      if (next && !mesh.isScreenOn) {
+        showGhostToast(context, 'Ekran paylaşımı başlatılamadı',
+            type: GhostToastType.error);
+      }
       return;
     }
     if (_isScreenSharing) {
@@ -1417,9 +1467,7 @@ class _ServersViewState extends State<ServersView>
             uid: user.uid,
             name: user.fullName.isNotEmpty ? user.fullName : user.username,
             avatar: user.profileImageUrl,
-            audioStream: _voiceLocalStream,
-            videoStream:
-                _isScreenSharing ? _voiceScreenStream : _voiceLocalStream,
+            videoStream: _voiceOutgoingVideo,
             muted: _isMuted,
             cameraOn: _isCameraOn,
             screenOn: _isScreenSharing,
@@ -1439,6 +1487,13 @@ class _ServersViewState extends State<ServersView>
       });
     }
 
+    _syncVoicePreview();
+    // SFU'dan Mesh'e düşülürse LiveKit'e ait kamera/ekran kapanır; düğmeler
+    // servisin gerçek durumunu göstermeli.
+    final inRoom = mesh.activeChannelId == channel.id;
+    final cameraOn = _isCameraOn && (!inRoom || mesh.isCameraOn);
+    final screenOn = _isScreenSharing && (!inRoom || mesh.isScreenOn);
+
     return ServerVoiceRoom(
       server: server,
       channel: channel,
@@ -1448,8 +1503,8 @@ class _ServersViewState extends State<ServersView>
       pulse: _voicePulseController,
       isMuted: _isMuted,
       isDeafened: _isDeafened,
-      isCameraOn: _isCameraOn,
-      isScreenSharing: _isScreenSharing,
+      isCameraOn: cameraOn,
+      isScreenSharing: screenOn,
       membersVisible: _showMembersList,
       onToggleMic: _toggleVoiceMic,
       onToggleDeafen: _toggleDeafen,
