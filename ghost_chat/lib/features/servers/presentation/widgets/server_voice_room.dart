@@ -1,3 +1,4 @@
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,10 +7,12 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/community_desk.dart';
+import '../../../../core/services/music_search_service.dart';
 import '../../../../core/services/voice_fx_service.dart';
 import '../../../../core/services/voice_mesh_service.dart';
+import '../../../../core/widgets/owned_controllers.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
-import '../../../admin/presentation/pages/admin_panel_view.dart';
+import '../../../chat/presentation/widgets/ghost_hangout_sheet.dart';
 import 'server_common.dart';
 import 'voice_space_scene.dart';
 
@@ -109,7 +112,7 @@ class ServerVoiceRoom extends StatelessWidget {
                 : Icons.volume_up_rounded,
             title: channel.name,
             topic: channel.isWorld
-                ? '3D oda (Yakında) · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
+                ? '3D oda · $totalActive kişi • ${l10n.tr('Kod', 'Code')}: ${server.code}'
                 : '${l10n.tr('Ses odası', 'Voice room')} ($totalActive) • ${l10n.tr('Kod', 'Code')}: ${server.code}',
             leading: leading,
             actions: [
@@ -133,15 +136,11 @@ class ServerVoiceRoom extends StatelessWidget {
           ),
           Expanded(
             child: channel.isWorld
-                ? _WorldAccessGate(
+                ? _WorldRoom(
                     mapId: channel.world,
                     user: user,
                     peers: remotePeers,
-                    localRenderer: localRenderer,
-                    pulse: pulse,
                     isMuted: isMuted,
-                    isCameraOn: isCameraOn,
-                    isScreenSharing: isScreenSharing,
                     videoTiles: videoTiles,
                   )
                 : _TalkGrid(
@@ -187,261 +186,37 @@ Widget _videoStrip(List<Widget> tiles) {
   );
 }
 
-/// 3D Ses Odası erişim kapısı: yalnızca yönetici/geliştirici e-postalarına
-/// (AdminPanelView.isCurrentUserAdmin) açık, diğer kullanıcılara "Yakında"
-/// ekranı ve standart ses odasına geçiş seçeneği gösterir.
-class _WorldAccessGate extends StatefulWidget {
+/// Shared 3D voice room. If the external Unity renderer is unavailable,
+/// VoiceSpaceScene falls back to its built-in Flutter renderer.
+class _WorldRoom extends StatelessWidget {
   final String mapId;
   final GhostUserModel user;
   final List<VoicePeerState> peers;
-  final RTCVideoRenderer localRenderer;
-  final Animation<double> pulse;
   final bool isMuted;
-  final bool isCameraOn;
-  final bool isScreenSharing;
   final List<Widget> videoTiles;
 
-  const _WorldAccessGate({
+  const _WorldRoom({
     required this.mapId,
     required this.user,
     required this.peers,
-    required this.localRenderer,
-    required this.pulse,
     required this.isMuted,
-    required this.isCameraOn,
-    required this.isScreenSharing,
     required this.videoTiles,
   });
 
   @override
-  State<_WorldAccessGate> createState() => _WorldAccessGateState();
-}
-
-class _WorldAccessGateState extends State<_WorldAccessGate> {
-  bool? _isAdmin;
-  bool _useStandardFallback = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkAccess();
-  }
-
-  Future<void> _checkAccess() async {
-    final ok = await AdminPanelView.isCurrentUserAdmin();
-    if (!mounted) return;
-    setState(() => _isAdmin = ok);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final isAdmin = _isAdmin;
-    if (isAdmin == null) {
-      return const Center(
-        child: SizedBox(
-          width: 24,
-          height: 24,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        ),
-      );
-    }
-
-    if (isAdmin) {
-      return Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                VoiceSpaceScene(
-                  mapId: widget.mapId,
-                  user: widget.user,
-                  peers: widget.peers,
-                  muted: widget.isMuted,
-                ),
-                Positioned(
-                  top: 10,
-                  right: 12,
-                  child: IgnorePointer(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xCC11131A),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: AppColors.primaryNeonPurple.withOpacity(0.55),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.verified_user_rounded,
-                            size: 13,
-                            color: AppColors.primaryNeonPurple,
-                          ),
-                          const SizedBox(width: 5),
-                          const Text(
-                            '3D Oda · Yakında (Admin Önizleme)',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (widget.videoTiles.isNotEmpty) _videoStrip(widget.videoTiles),
-        ],
-      );
-    }
-
-    if (_useStandardFallback) {
-      return Column(
-        children: [
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.primaryNeonPurple.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: AppColors.primaryNeonPurple.withOpacity(0.32),
-              ),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.view_in_ar_rounded,
-                    size: 16, color: AppColors.primaryNeonPurple),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    '3D Oda görünümü yakında açılacak — şu an standart ses odasındasın.',
-                    style: TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _TalkGrid(
-              user: widget.user,
-              peers: widget.peers,
-              localRenderer: widget.localRenderer,
-              pulse: widget.pulse,
-              isMuted: widget.isMuted,
-              isCameraOn: widget.isCameraOn,
-              isScreenSharing: widget.isScreenSharing,
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Container(
-          margin: const EdgeInsets.all(20),
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: AppColors.primaryNeonPurple.withOpacity(0.35),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primaryNeonPurple.withOpacity(0.14),
-                blurRadius: 28,
-                offset: const Offset(0, 12),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 60,
-                height: 60,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      AppColors.primaryNeonPurple.withOpacity(0.25),
-                      AppColors.infoColor.withOpacity(0.20),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: AppColors.primaryNeonPurple.withOpacity(0.45),
-                  ),
-                ),
-                child: Icon(
-                  Icons.view_in_ar_rounded,
-                  size: 32,
-                  color: AppColors.primaryNeonPurple,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryNeonPurple.withOpacity(0.18),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: AppColors.primaryNeonPurple.withOpacity(0.5),
-                  ),
-                ),
-                child: Text(
-                  'YAKINDA',
-                  style: TextStyle(
-                    color: AppColors.primaryNeonPurple,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '3D Etkileşimli Ses Odası',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '3D oda deneyimi şu anda yalnızca admin önizlemesine açık. Çok yakında tüm Ghost Chat kullanıcıları için aktif olacak!',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 13,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 18),
-              GhostButton(
-                label: 'Standart Ses Odasıyla Devam Et',
-                icon: Icons.headset_mic_rounded,
-                onPressed: () => setState(() => _useStandardFallback = true),
-              ),
-            ],
+    return Column(
+      children: [
+        Expanded(
+          child: VoiceSpaceScene(
+            mapId: mapId,
+            user: user,
+            peers: peers,
+            muted: isMuted,
           ),
         ),
-      ),
+        if (videoTiles.isNotEmpty) _videoStrip(videoTiles),
+      ],
     );
   }
 }
@@ -602,12 +377,9 @@ class _ParticipantTile extends StatelessWidget {
               child: Align(
                 alignment: Alignment.bottomLeft,
                 child: _Tag(
-                  icon: isMuted
-                      ? Icons.mic_off_rounded
-                      : Icons.mic_rounded,
-                  iconColor: isMuted
-                      ? AppColors.errorColor
-                      : AppColors.successColor,
+                  icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                  iconColor:
+                      isMuted ? AppColors.errorColor : AppColors.successColor,
                   label: isMe ? '$name (Sen)' : name,
                 ),
               ),
@@ -700,18 +472,6 @@ class _PushToTalkBar extends StatelessWidget {
                 ),
                 onSelected: (v) => mesh.setPushToTalk(v),
               ),
-              if (isAdmin)
-                FilterChip(
-                  selected: mesh.proximityAudio,
-                  label: const Text('3D Mesafe Sesi'),
-                  avatar: Icon(
-                    mesh.proximityAudio
-                        ? Icons.spatial_audio_rounded
-                        : Icons.volume_up_rounded,
-                    size: 16,
-                  ),
-                  onSelected: (v) => mesh.setProximityAudio(v),
-                ),
               ActionChip(
                 avatar: const Icon(Icons.music_note_rounded, size: 16),
                 label: Text(mesh.watchUrl.isEmpty
@@ -720,15 +480,9 @@ class _PushToTalkBar extends StatelessWidget {
                 onPressed: () => _showWatchTogetherDialog(context),
               ),
               if (mesh.watchUrl.isNotEmpty)
-                ActionChip(
-                  avatar: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: const Text('Aç & Dinle'),
-                  onPressed: () {
-                    final uri = Uri.tryParse(mesh.watchUrl);
-                    if (uri != null) {
-                      launchUrl(uri, mode: LaunchMode.externalApplication);
-                    }
-                  },
+                _ListenTogetherOptInBar(
+                  url: mesh.watchUrl,
+                  title: mesh.watchTitle,
                 ),
               ActionChip(
                 avatar: Icon(
@@ -774,9 +528,8 @@ class _PushToTalkBar extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 10),
                     decoration: BoxDecoration(
-                      color: talking
-                          ? const Color(0xFF22C55E)
-                          : AppColors.accent,
+                      color:
+                          talking ? const Color(0xFF22C55E) : AppColors.accent,
                       borderRadius: BorderRadius.circular(AppRadius.pill),
                     ),
                     child: Text(
@@ -803,83 +556,85 @@ Future<void> _showWatchTogetherDialog(BuildContext context) async {
   final titleCtrl = TextEditingController(text: mesh.watchTitle);
   await showDialog<void>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text(
-        '🎵 Ortak Spotify / YouTube Dinle',
-        style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: titleCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Şarkı / Video Başlığı (isteğe bağlı)',
-              hintText: 'Örn. Gece Lo-Fi · Spotify',
+    builder: (ctx) => OwnedControllers(
+      controllers: [urlCtrl, titleCtrl],
+      child: AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          '🎵 Ortak Spotify / YouTube Dinle',
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Şarkı / Video Başlığı (isteğe bağlı)',
+                hintText: 'Örn. Gece Lo-Fi · Spotify',
+              ),
             ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: urlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Spotify veya YouTube Bağlantısı',
+                hintText:
+                    'https://open.spotify.com/... veya https://youtube.com/...',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (mesh.watchUrl.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                final uri = Uri.tryParse(mesh.watchUrl);
+                if (uri != null) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
+              child: const Text('Aç'),
+            ),
+          if (mesh.watchUrl.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                mesh.clearWatchTogether();
+                Navigator.of(ctx).pop();
+              },
+              child: const Text('Durdur',
+                  style: TextStyle(color: Colors.redAccent)),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('İptal'),
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: urlCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Spotify veya YouTube Bağlantısı',
-              hintText: 'https://open.spotify.com/... veya https://youtube.com/...',
-            ),
+          FilledButton(
+            onPressed: () {
+              var raw = urlCtrl.text.trim();
+              if (raw.isEmpty) return;
+              if (!raw.startsWith('https://') && !raw.startsWith('http://')) {
+                raw = 'https://$raw';
+              }
+              final uri = Uri.tryParse(raw);
+              if (uri != null && uri.host.isNotEmpty) {
+                mesh.setWatchTogether(
+                  url: raw,
+                  title: titleCtrl.text.trim().isEmpty
+                      ? uri.host
+                      : titleCtrl.text.trim(),
+                );
+                launchUrl(uri, mode: LaunchMode.externalApplication);
+                Navigator.of(ctx).pop();
+              }
+            },
+            child: const Text('Paylaş & Aç'),
           ),
         ],
       ),
-      actions: [
-        if (mesh.watchUrl.isNotEmpty)
-          TextButton(
-            onPressed: () {
-              final uri = Uri.tryParse(mesh.watchUrl);
-              if (uri != null) {
-                launchUrl(uri, mode: LaunchMode.externalApplication);
-              }
-            },
-            child: const Text('Aç'),
-          ),
-        if (mesh.watchUrl.isNotEmpty)
-          TextButton(
-            onPressed: () {
-              mesh.clearWatchTogether();
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Durdur',
-                style: TextStyle(color: Colors.redAccent)),
-          ),
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('İptal'),
-        ),
-        FilledButton(
-          onPressed: () {
-            var raw = urlCtrl.text.trim();
-            if (raw.isEmpty) return;
-            if (!raw.startsWith('https://') && !raw.startsWith('http://')) {
-              raw = 'https://$raw';
-            }
-            final uri = Uri.tryParse(raw);
-            if (uri != null && uri.host.isNotEmpty) {
-              mesh.setWatchTogether(
-                url: raw,
-                title: titleCtrl.text.trim().isEmpty
-                    ? uri.host
-                    : titleCtrl.text.trim(),
-              );
-              launchUrl(uri, mode: LaunchMode.externalApplication);
-              Navigator.of(ctx).pop();
-            }
-          },
-          child: const Text('Paylaş & Aç'),
-        ),
-      ],
     ),
   );
-  urlCtrl.dispose();
-  titleCtrl.dispose();
 }
 
 Future<void> _showWhisperPickerDialog(BuildContext context) async {
@@ -949,7 +704,8 @@ Future<void> _showVoiceFxDialog(BuildContext context) async {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Gelişmiş Gürültü Engelleme'),
-                    subtitle: const Text('Klavye, fan ve arka plan sesini keser'),
+                    subtitle:
+                        const Text('Klavye, fan ve arka plan sesini keser'),
                     value: fx.noiseSuppression,
                     onChanged: fx.setNoiseSuppression,
                   ),
@@ -1091,18 +847,21 @@ class _SoundAndStageState extends State<_SoundAndStage> {
           if (owner)
             for (final sound in CommunityDesk.sounds)
               TextButton(
-                onPressed: () => VoiceMeshService.instance.setRoomCue(emote: sound.$1),
+                onPressed: () =>
+                    VoiceMeshService.instance.setRoomCue(emote: sound.$1),
                 child: Text(sound.$2),
               ),
           if (stage && !owner)
             TextButton(
-              onPressed: () => desk.requestStage(server.id, channel.id, user.uid),
+              onPressed: () =>
+                  desk.requestStage(server.id, channel.id, user.uid),
               child: const Text('Söz iste'),
             ),
           if (stage && owner)
             for (final uid in desk.stageAsks(server.id, channel.id))
               TextButton(
-                onPressed: () => desk.grantStage(server.id, channel.id, uid, true),
+                onPressed: () =>
+                    desk.grantStage(server.id, channel.id, uid, true),
                 child: Text('Söz ver · $uid'),
               ),
         ],
@@ -1157,7 +916,8 @@ class _ControlDock extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       _DockButton(
-                        icon: isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                        icon:
+                            isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
                         tooltip: isMuted ? 'Mikrofonu Aç' : 'Sustur',
                         danger: isMuted,
                         onTap: onToggleMic,
@@ -1201,8 +961,8 @@ class _ControlDock extends StatelessWidget {
                       borderRadius: BorderRadius.circular(AppRadius.pill),
                       onTap: onLeave,
                       child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                            horizontal: 18, vertical: 12),
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1291,7 +1051,8 @@ class _VoiceStripState extends State<_VoiceStrip> {
   Future<void> _send(String raw) async {
     final text = raw.trim();
     if (text.isEmpty) return;
-    final err = await AppDataService.instance.sendChannelMessage(widget.channelId, text);
+    final err = await AppDataService.instance
+        .sendChannelMessage(widget.channelId, text);
     if (err != null && mounted) {
       showGhostToast(context, err, type: GhostToastType.error);
       return;
@@ -1299,13 +1060,18 @@ class _VoiceStripState extends State<_VoiceStrip> {
     _text.clear();
   }
 
+  Future<void> _openHangout() async {
+    final prompt = await GhostHangoutSheet.show(context);
+    if (!mounted || prompt == null) return;
+    await _send(prompt);
+  }
+
   @override
   Widget build(BuildContext context) {
     final messages =
         AppDataService.instance.getChannelMessages(widget.channelId);
-    final last = messages.length <= 3
-        ? messages
-        : messages.sublist(messages.length - 3);
+    final last =
+        messages.length <= 3 ? messages : messages.sublist(messages.length - 3);
     return Material(
       color: AppColors.surface,
       child: Padding(
@@ -1318,7 +1084,8 @@ class _VoiceStripState extends State<_VoiceStrip> {
                 '${message.senderUsername}: ${message.text}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+                style:
+                    TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
               ),
             TextField(
               controller: _text,
@@ -1327,10 +1094,22 @@ class _VoiceStripState extends State<_VoiceStrip> {
               },
               style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
               decoration: InputDecoration(
-                hintText: 'Odaya yaz',
+                hintText: AppL10n.instance.tr('Odaya yaz', 'Message the room'),
                 isDense: true,
                 hintStyle: TextStyle(color: AppColors.textMuted),
                 border: InputBorder.none,
+                suffixIcon: IconButton(
+                  tooltip: AppL10n.instance.tr(
+                    'Hangout kartı gönder',
+                    'Send a Hangout prompt',
+                  ),
+                  onPressed: _openHangout,
+                  icon: Icon(
+                    Icons.auto_awesome_rounded,
+                    color: AppColors.accent,
+                    size: 19,
+                  ),
+                ),
               ),
             ),
           ],
@@ -1340,3 +1119,194 @@ class _VoiceStripState extends State<_VoiceStrip> {
   }
 }
 
+
+/// Ortak Spotify / YouTube Dinleme Onay & Uygulama İçi Ses Oynatıcı Kartı.
+/// - Odada şarkı paylaşıldığında kullanıcılara onay sorar: "Katıl & Dinle" / "Reddet".
+/// - Katılanlarda ses doğrudan uygulama içinden (AudioPlayer) çalar.
+/// - "Ayrıl" diyen yalnızca kendisi için sesi kapatır; diğer katılımcılarda çalmaya devam eder.
+class _ListenTogetherOptInBar extends StatefulWidget {
+  final String url;
+  final String title;
+
+  const _ListenTogetherOptInBar({
+    required this.url,
+    required this.title,
+  });
+
+  @override
+  State<_ListenTogetherOptInBar> createState() =>
+      _ListenTogetherOptInBarState();
+}
+
+class _ListenTogetherOptInBarState extends State<_ListenTogetherOptInBar> {
+  final AudioPlayer _player = AudioPlayer();
+  bool _joined = false;
+  bool _dismissed = false;
+  bool _loading = false;
+  String _lastUrl = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _lastUrl = widget.url;
+    _player.setReleaseMode(ReleaseMode.loop);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ListenTogetherOptInBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.url != _lastUrl) {
+      _lastUrl = widget.url;
+      _dismissed = false;
+      if (_joined) {
+        _startPlayback();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _startPlayback() async {
+    setState(() {
+      _loading = true;
+      _joined = true;
+      _dismissed = false;
+    });
+    try {
+      await _player.stop();
+      var playUrl = widget.url.trim();
+      final isDirectAudio = playUrl.endsWith('.mp3') ||
+          playUrl.endsWith('.m4a') ||
+          playUrl.endsWith('.wav') ||
+          playUrl.endsWith('.ogg') ||
+          playUrl.contains('dzcdn.net') ||
+          playUrl.contains('mzstatic.com');
+      if (!isDirectAudio) {
+        // Spotify/YouTube linki veya şarkı adı için uygulama içi ses akışını bul
+        final query = widget.title.trim().isNotEmpty ? widget.title : playUrl;
+        final hits = await MusicSearchService.instance.search(query);
+        if (hits.isNotEmpty && hits.first.hasPreview) {
+          playUrl = hits.first.previewUrl;
+        }
+      }
+      if (playUrl.startsWith('http')) {
+        await _player.play(UrlSource(playUrl));
+      }
+    } catch (_) {
+      // Doğrudan çalınamazsa harici link açma seçeneği zaten kartta mevcut
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _leaveListening() async {
+    await _player.stop();
+    if (mounted) {
+      setState(() {
+        _joined = false;
+        _dismissed = true;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_dismissed) {
+      return ActionChip(
+        avatar: const Icon(Icons.headphones_rounded, size: 16),
+        label: Text('🎵 ${widget.title} (Tekrar Katıl)'),
+        onPressed: _startPlayback,
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _joined
+              ? const Color(0xFF22C55E).withValues(alpha: 0.6)
+              : AppColors.accent.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            _joined ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
+            size: 16,
+            color: _joined ? const Color(0xFF22C55E) : AppColors.accent,
+          ),
+          const SizedBox(width: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              _joined
+                  ? 'Dinleniyor: ${widget.title}'
+                  : '${widget.title} · Birlikte dinle?',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          if (!_joined) ...[
+            FilledButton(
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: _loading ? null : _startPlayback,
+              child: const Text('Katıl', style: TextStyle(fontSize: 11.5)),
+            ),
+            const SizedBox(width: 4),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: _leaveListening,
+              child: const Text('Reddet', style: TextStyle(fontSize: 11.5)),
+            ),
+          ] else ...[
+            if (_loading)
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            IconButton(
+              tooltip: 'Kaynakta Aç',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.open_in_new_rounded, size: 15),
+              onPressed: () {
+                final uri = Uri.tryParse(widget.url);
+                if (uri != null) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                }
+              },
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                foregroundColor: Colors.redAccent,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: _leaveListening,
+              child: const Text('Ayrıl', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

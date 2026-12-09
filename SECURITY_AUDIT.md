@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Tarihsel Arşiv Belgesi (Historical Snapshot):** Bu denetim raporu eski v1.0.0 sürümünün anlık görüntüsüdür. Güncel güvenlik kapsamı, şifreleme sınırları ve bildirim süreci için [SECURITY.md](SECURITY.md) ve [KVKK_COMPLIANCE.md](KVKK_COMPLIANCE.md) belgelerine bakın.
+
 # 🔒 Ghost Chat - Siber Güvenlik Analizi
 
 **Tarih:** 13 Ekim 2026  

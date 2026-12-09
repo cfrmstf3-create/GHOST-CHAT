@@ -421,6 +421,65 @@ class ProfileView extends StatelessWidget {
                   style:
                       TextStyle(color: AppColors.textSecondary, fontSize: 14),
                 ),
+                ListenableBuilder(
+                  listenable: CustomStatusService.instance,
+                  builder: (context, _) {
+                    final mine = user.uid == data.currentUser.uid;
+                    final live = CustomStatusService.instance.current;
+                    final label = mine
+                        ? (live?.formatted ?? user.customStatus)
+                        : (user.customStatus.isNotEmpty
+                            ? user.customStatus
+                            : user.activity);
+                    if (label.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              const Color(0xFF7C3AED).withValues(alpha: 0.22),
+                              const Color(0xFF22D3EE).withValues(alpha: 0.16),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color:
+                                const Color(0xFF22D3EE).withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF22C55E),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 if (user.email.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(
@@ -820,17 +879,14 @@ class ProfileView extends StatelessWidget {
                         try {
                           url = await MediaSecurityService.uploadSecure(file);
                         } on BackendUnavailableException catch (e) {
-                          // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
-                          debugPrint(
-                              '⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
                           if (ctx.mounted) {
                             showGhostToast(
                               ctx,
-                              '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
-                              type: GhostToastType.warning,
+                              '❌ Yükleme hatası: $e',
+                              type: GhostToastType.error,
                             );
                           }
-                          url = await MediaService.processAndUploadImage(file);
+                          url = null;
                         } catch (e) {
                           // Virüs, rate limit, auth hataları - fallback yapma
                           if (ctx.mounted) {

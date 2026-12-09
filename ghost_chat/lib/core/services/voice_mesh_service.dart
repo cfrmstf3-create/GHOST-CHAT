@@ -46,6 +46,25 @@ class VoicePeerState {
   final Set<String> attachedCryptorIds = {};
   String? e2eeCallId;
 
+  /// Karşı tarafın o anki oturum kimliği (her katılışta yenilenir). Değişirse
+  /// kişi odadan çıkıp yeniden girmiştir: eski PeerConnection atılıp yenisi kurulur.
+  String session = '';
+
+  /// Bağlantı yeniden deneme sayısı (bağlanınca sıfırlanır).
+  int restarts = 0;
+
+  /// Son konuşma anı. Seviye kısa süre düşünce çerçeve hemen sönmesin.
+  DateTime? spokeAt;
+
+  /// Geçerli offer/answer pazarlığının kimliği. Eski bir offer'a ait cevap
+  /// veya ICE adayı yeni bağlantıya uygulanmaz.
+  String offerId = '';
+
+  /// Offer gönderildikten / bağlantı kurulmaya başladıktan sonra bağlanmazsa
+  /// yeniden deneme zamanlayıcısı.
+  Timer? connectWatchdog;
+  bool connected = false;
+
   VoicePeerState({
     required this.uid,
     required this.name,
@@ -90,16 +109,26 @@ class VoiceMeshService extends ChangeNotifier {
     if (LiveKitBridgeService.instance.isConnected) {
       final room = LiveKitBridgeService.instance.room;
       if (room != null) {
-        if (isMe) return room.localParticipant?.isSpeaking == true;
-        for (final p in room.remoteParticipants.values) {
-          if (p.identity == uid) return p.isSpeaking;
+        if (isMe) {
+          final local = room.localParticipant;
+          if (local != null &&
+              (local.isSpeaking || local.audioLevel >= 0.02)) {
+            return true;
+          }
+        } else {
+          for (final remote in room.remoteParticipants.values) {
+            if (remote.identity == uid &&
+                (remote.isSpeaking || remote.audioLevel >= 0.02)) {
+              return true;
+            }
+          }
         }
       }
     }
 
     if (isMe) {
-      if (_pushToTalk) return _pttActive && !_muted;
-      return false;
+      if (_pushToTalk) return _pttActive;
+      return _localSpeaking;
     }
     final peer = _peers[uid];
     if (peer == null || peer.muted) return false;
@@ -117,8 +146,35 @@ class VoiceMeshService extends ChangeNotifier {
         changed = true;
       }
     }
+    // Yerel kamera/ekran yayını değiştiyse önizleme de güncellensin.
+    final localId = LiveKitBridgeService.instance.localVideoStream?.id;
+    if (localId != _lastSfuLocalStreamId) {
+      _lastSfuLocalStreamId = localId;
+      changed = true;
+    }
+    final speakerKey = _readSfuSpeakerKey();
+    if (speakerKey != _sfuSpeakerKey) {
+      _sfuSpeakerKey = speakerKey;
+      changed = true;
+    }
     if (changed) notifyListeners();
   }
+
+  String _readSfuSpeakerKey() {
+    final room = LiveKitBridgeService.instance.room;
+    if (room == null) return '';
+    final ids = <String>[
+      if (room.localParticipant?.isSpeaking == true)
+        room.localParticipant!.identity,
+    ];
+    for (final participant in room.remoteParticipants.values) {
+      if (participant.isSpeaking) ids.add(participant.identity);
+    }
+    ids.sort();
+    return ids.join('|');
+  }
+
+  String? _lastSfuLocalStreamId;
 
   String? _channelId;
   String? _joiningId;
@@ -130,7 +186,7 @@ class VoiceMeshService extends ChangeNotifier {
   bool _deafened = false;
   bool _pushToTalk = false;
   bool _pttActive = false;
-  bool _proximityAudio = true;
+  bool _proximityAudio = false;
   String _watchUrl = '';
   String _watchTitle = '';
   DateTime? _watchUpdatedAt;
@@ -149,6 +205,10 @@ class VoiceMeshService extends ChangeNotifier {
 
   /// Fısıltı (Whisper): Sesin yalnızca seçili kişiye gitmesini sağlar;
   /// null verildiğinde tüm odaya normal konuşmaya döner.
+  ///
+  /// Mikrofon track'i tüm eşlerle paylaşıldığı için `track.enabled` ile eş
+  /// bazında açma/kapama yapılamaz (son eş herkes için kazanıyordu). Bunun
+  /// yerine hedef dışındaki eşlerin ses göndericisinden track çıkarılır.
   void setWhisperTarget(String? uid, {String name = ''}) {
     final clean = uid?.trim();
     if (clean == null || clean.isEmpty) {
@@ -158,21 +218,33 @@ class VoiceMeshService extends ChangeNotifier {
       _whisperTargetUid = clean;
       _whisperTargetName = name.trim().isEmpty ? clean : name.trim();
     }
-    for (final entry in _peers.entries) {
-      final pc = entry.value.pc;
-      if (pc == null) continue;
-      final allowAudio =
-          _whisperTargetUid == null || entry.key == _whisperTargetUid;
-      pc.getSenders().then((senders) {
-        for (final s in senders) {
-          final track = s.track;
-          if (track != null && track.kind == 'audio') {
-            track.enabled = !_muted && allowAudio;
-          }
-        }
-      }).catchError((_) {});
-    }
+    unawaited(_applyAudioSenders());
     notifyListeners();
+  }
+
+  bool _audioAllowedFor(String uid) =>
+      _whisperTargetUid == null || uid == _whisperTargetUid;
+
+  MediaStreamTrack? get _localAudioTrack {
+    final tracks = _localAudioStream?.getAudioTracks() ?? const [];
+    return tracks.isNotEmpty ? tracks.first : null;
+  }
+
+  /// Her eşin ses göndericisini güncel mikrofon track'ine (veya fısıltı
+  /// hedefi değilse `null`'a) bağlar. Mikrofon akışı değiştiğinde de çağrılır;
+  /// aksi halde eşler durdurulmuş eski track'i göndermeye devam eder ve
+  /// kimse sesi duymaz.
+  Future<void> _applyAudioSenders() async {
+    final track = _localAudioTrack;
+    for (final peer in _peers.values.toList()) {
+      final sender = peer.audioSender;
+      if (sender == null) continue;
+      try {
+        await sender.replaceTrack(_audioAllowedFor(peer.uid) ? track : null);
+      } catch (e) {
+        debugPrint('VoiceMesh: ses göndericisi güncellenemedi (${peer.uid}): $e');
+      }
+    }
   }
 
   void setProximityAudio(bool enabled) {
@@ -409,11 +481,51 @@ class VoiceMeshService extends ChangeNotifier {
   StreamSubscription<QuerySnapshot>? _signalsSub;
   Timer? _restPollTimer;
   Timer? _heartbeatTimer;
+  Timer? _levelTimer;
+  RTCPeerConnection? _meterPc;
+  RTCPeerConnection? _meterAnswer;
+  String? _meterTrackId;
+  bool _meterFailed = false;
+  bool _localSpeaking = false;
+  DateTime? _spokeAt;
+  String _sfuSpeakerKey = '';
+  bool _userLeavePending = false;
 
   String? get activeChannelId => _channelId;
+  String? get selfUid => _myUid;
+
+  /// Mini karttaki Ayrıl düğmesi bunu bir kez tüketir; sunucu ekranı
+  /// ses kanalından çıkar ve oda yeniden katılmaz.
+  bool takeUserLeave() {
+    final pending = _userLeavePending;
+    _userLeavePending = false;
+    return pending;
+  }
   String? get joiningId => _joiningId;
   bool get videoAllowed => _videoAllowed;
   List<VoicePeerState> get peers => _peers.values.toList();
+  bool get isCameraOn => _cameraOn;
+  bool get isScreenOn => _screenOn;
+
+  /// Yerel önizlemede gösterilecek akış: SFU'da LiveKit'in yayınladığı
+  /// kamera/ekran, Mesh'te uygulamanın verdiği video akışı.
+  MediaStream? get localPreviewStream => isUsingSfu
+      ? LiveKitBridgeService.instance.localVideoStream
+      : _localVideoStream;
+
+  /// Bu katılıştaki oturum kimliği; sinyaller ve varlık kaydı bununla
+  /// eşlenir, önceki oturumlardan kalan sinyaller yok sayılır.
+  String _mySession = '';
+  DateTime? _joinedAt;
+  bool _downgrading = false;
+  static final math.Random _rng = math.Random.secure();
+
+  @visibleForTesting
+  String get mySessionForTest => _mySession;
+
+  static String _newSession() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
+      '${_rng.nextInt(1 << 31).toRadixString(36)}';
 
   bool get _useRest =>
       MssqlApiService.handlesCollection('voice_rooms') ||
@@ -501,6 +613,8 @@ class VoiceMeshService extends ChangeNotifier {
       _usingSfu = sfuConnected;
       _channelId = channelId;
       _myUid = uid;
+      _mySession = _newSession();
+      _joinedAt = DateTime.now();
       roomCommitted = true;
       _myName = name;
       _myAvatar = avatar;
@@ -511,25 +625,8 @@ class VoiceMeshService extends ChangeNotifier {
       _localVideoStream = videoStream;
 
       if (!_usingSfu && _localAudioStream == null) {
-        try {
-          final mic = await navigator.mediaDevices.getUserMedia({
-            'audio': AppDataService.instance.microphoneConstraints,
-            'video': false,
-          });
-          if (session != _session) {
-            await _releaseMic(mic);
-            return;
-          }
-          openedMic = true;
-          _localAudioStream = mic;
-          _ownsLocalAudioStream = true;
-          for (final t in mic.getAudioTracks()) {
-            t.enabled = !_muted;
-          }
-          _onAudioPrefs();
-        } catch (e) {
-          debugPrint('VoiceMesh: yerel mikrofon açılamadı: $e');
-        }
+        openedMic = await _openOwnedMic(session);
+        if (session != _session) return;
       }
       if (session != _session) {
         if (openedMic) {
@@ -537,6 +634,12 @@ class VoiceMeshService extends ChangeNotifier {
           _ownsLocalAudioStream = false;
         }
         return;
+      }
+
+      // Telefonda ses odası ahizeden değil hoparlörden çalınır; aksi halde
+      // Android sesli iletişimde ahizeye yönlendirip "ses gelmiyor" sanılıyordu.
+      if (WebRTCService.isMobile) {
+        unawaited(Helper.setSpeakerphoneOn(true).catchError((_) {}));
       }
 
       await _publishPresence();
@@ -548,6 +651,7 @@ class VoiceMeshService extends ChangeNotifier {
         if (session != _session) return;
         _publishPresence();
       });
+      _startLevelMeter();
     } catch (e) {
       debugPrint('VoiceMesh: odaya katılım tamamlanamadı: $e');
       if (session == _session) {
@@ -568,6 +672,32 @@ class VoiceMeshService extends ChangeNotifier {
       if (_joiningId == channelId && session == _session) {
         _joiningId = null;
       }
+    }
+  }
+
+  /// Mesh modu için servise ait mikrofonu açar ve tüm eşlerin ses
+  /// göndericisine bağlar. Başarılıysa `true`.
+  Future<bool> _openOwnedMic(int session) async {
+    try {
+      final mic = await navigator.mediaDevices.getUserMedia({
+        'audio': AppDataService.instance.microphoneConstraints,
+        'video': false,
+      });
+      if (session != _session) {
+        await _releaseMic(mic);
+        return false;
+      }
+      _localAudioStream = mic;
+      _ownsLocalAudioStream = true;
+      for (final t in mic.getAudioTracks()) {
+        t.enabled = !_muted;
+      }
+      _onAudioPrefs();
+      await _applyAudioSenders();
+      return true;
+    } catch (e) {
+      debugPrint('VoiceMesh: yerel mikrofon açılamadı: $e');
+      return false;
     }
   }
 
@@ -618,17 +748,29 @@ class VoiceMeshService extends ChangeNotifier {
   }) async {
     if (cameraOn == true && !_videoAllowed) cameraOn = false;
     if (screenOn == true && !_videoAllowed) screenOn = false;
-    if (audioStream != null && !identical(audioStream, _localAudioStream)) {
+    // Yalnızca gerçekten ses track'i olan bir akış mikrofon olarak kabul edilir
+    // (kamera akışı yanlışlıkla verilirse mikrofon kapanıp ses kesiliyordu).
+    if (audioStream != null &&
+        !identical(audioStream, _localAudioStream) &&
+        audioStream.getAudioTracks().isNotEmpty) {
       if (_ownsLocalAudioStream && _localAudioStream != null) {
         await _releaseMic(_localAudioStream);
       }
       _ownsLocalAudioStream = false;
       _localAudioStream = audioStream;
+      for (final t in audioStream.getAudioTracks()) {
+        t.enabled = !_muted;
+      }
+      // Eşler artık durdurulmuş eski track'i değil yenisini göndermeli.
+      await _applyAudioSenders();
     }
     if (muted != null) {
       _muted = muted;
       if (_usingSfu) {
         await LiveKitBridgeService.instance.setMicrophoneEnabled(!_muted);
+      } else if (!_muted && _localAudioStream == null && _channelId != null) {
+        // Odaya mikrofonsuz girildiyse (izin sonradan verildi vb.) şimdi aç.
+        await _openOwnedMic(_session);
       }
       for (final t in (_localAudioStream?.getAudioTracks() ?? const [])) {
         t.enabled = !_muted;
@@ -648,13 +790,17 @@ class VoiceMeshService extends ChangeNotifier {
     if (cameraOn != null) {
       _cameraOn = cameraOn;
       if (_usingSfu) {
-        await LiveKitBridgeService.instance.setCameraEnabled(_cameraOn);
+        final ok =
+            await LiveKitBridgeService.instance.setCameraEnabled(_cameraOn);
+        if (!ok && _cameraOn) _cameraOn = false;
       }
     }
     if (screenOn != null) {
       _screenOn = screenOn;
       if (_usingSfu) {
-        await LiveKitBridgeService.instance.setScreenShareEnabled(_screenOn);
+        final ok =
+            await LiveKitBridgeService.instance.setScreenShareEnabled(_screenOn);
+        if (!ok && _screenOn) _screenOn = false;
       }
     }
 
@@ -763,6 +909,10 @@ class VoiceMeshService extends ChangeNotifier {
       'x': _x,
       'y': _y,
       'seat': _seat,
+      // Oturum + taşıma katmanı: yeniden katılımı ve SFU/Mesh karışık odayı
+      // diğer istemcilerin fark etmesi için.
+      'session': _mySession,
+      'transport': _usingSfu ? 'sfu' : 'mesh',
       'updatedAt': DateTime.now().toIso8601String(),
     };
 
@@ -861,6 +1011,7 @@ class VoiceMeshService extends ChangeNotifier {
 
     final now = DateTime.now();
     final activeRemoteUids = <String>{};
+    var meshPeerPresent = false;
 
     for (final d in docs) {
       final uid = '${d['uid'] ?? d['_id'] ?? ''}';
@@ -869,8 +1020,22 @@ class VoiceMeshService extends ChangeNotifier {
       if (!_presenceFresh(d['updatedAt'], now)) continue;
 
       activeRemoteUids.add(uid);
+      final remoteSession = '${d['session'] ?? ''}';
+      if ('${d['transport'] ?? ''}' == 'mesh') meshPeerPresent = true;
 
       var peer = _peers[uid];
+      if (peer != null &&
+          remoteSession.isNotEmpty &&
+          peer.session.isNotEmpty &&
+          peer.session != remoteSession) {
+        // Kişi odadan çıkıp yeniden girdi: eski bağlantı artık ölü.
+        await _disposePeer(uid);
+        if (_channelId != ch || _myUid != myUid) return;
+        peer = null;
+      }
+      if (peer != null && peer.session.isEmpty && remoteSession.isNotEmpty) {
+        peer.session = remoteSession;
+      }
       if (peer == null) {
         if (_peers.length >= maxMeshPeers) continue;
         final created = VoicePeerState(
@@ -883,7 +1048,7 @@ class VoiceMeshService extends ChangeNotifier {
           x: _coord(d['x'], 0.5),
           y: _coord(d['y'], 0.62),
           seat: d['seat'] is int ? d['seat'] as int : -1,
-        );
+        )..session = remoteSession;
         await created.renderer.initialize();
         if (_channelId != ch || _myUid != myUid) {
           try {
@@ -929,7 +1094,70 @@ class VoiceMeshService extends ChangeNotifier {
       await _disposePeer(uid);
     }
     if (removed.isNotEmpty) notifyListeners();
+
+    // Karışık oda: biz SFU'dayken SFU'ya bağlanamamış (Mesh'te kalmış) biri
+    // varsa birbirimizi hiç duymayız. Herkesin ortak paydası olan Mesh'e geç.
+    if (_usingSfu && meshPeerPresent) {
+      unawaited(_downgradeToMesh());
+    }
   }
+
+  /// SFU'dan P2P Mesh'e geçer: LiveKit bağlantısı kapanır, servise ait
+  /// mikrofon açılır, eşler yeniden kurulur ve varlık kaydı `mesh` olarak
+  /// güncellenir (küçük UID'li taraf offer gönderir).
+  Future<void> _downgradeToMesh() async {
+    if (!_usingSfu || _downgrading) return;
+    final ch = _channelId;
+    final myUid = _myUid;
+    if (ch == null || myUid == null) return;
+    _downgrading = true;
+    final session = _session;
+    try {
+      debugPrint('VoiceMesh: odada Mesh katılımcı var, SFU\'dan Mesh\'e geçiliyor');
+      _usingSfu = false;
+      await LiveKitBridgeService.instance.disconnect();
+      if (session != _session || _channelId != ch) return;
+      // SFU'da kamera/ekran LiveKit'e aitti; Mesh'te kullanıcı yeniden açar.
+      if (_localVideoStream == null) {
+        _cameraOn = false;
+        _screenOn = false;
+      }
+      for (final uid in _peers.keys.toList()) {
+        await _disposePeer(uid);
+      }
+      if (_localAudioStream == null) {
+        await _openOwnedMic(session);
+        if (session != _session || _channelId != ch) return;
+      }
+      _startLevelMeter();
+      notifyListeners();
+      try {
+        await _publishPresence();
+      } catch (e) {
+        debugPrint('VoiceMesh: Mesh geçişinde varlık kaydı yazılamadı: $e');
+      }
+      if (_useRest) return; // REST yoklaması bir sonraki turda eşleri kurar.
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('voice_rooms/$ch/participants')
+            .get();
+        if (session != _session || _channelId != ch) return;
+        await _reconcileParticipants(snap.docs.map((d) => d.data()).toList());
+      } catch (_) {}
+    } finally {
+      _downgrading = false;
+    }
+  }
+
+  @visibleForTesting
+  Future<void> reconcileParticipantsForTest(List<Map<String, dynamic>> docs) =>
+      _reconcileParticipants(docs);
+
+  @visibleForTesting
+  void setUsingSfuForTest(bool value) => _usingSfu = value;
+
+  @visibleForTesting
+  bool get usingSfuFlagForTest => _usingSfu;
 
   void _applySocial(List<Map<String, dynamic>> docs) {
     final myUid = _myUid;
@@ -1123,11 +1351,9 @@ class VoiceMeshService extends ChangeNotifier {
       return peer.pc!;
     }
     peer.pc = pc;
+    peer.connected = false;
 
-    final audioTrack = (_localAudioStream != null &&
-            _localAudioStream!.getAudioTracks().isNotEmpty)
-        ? _localAudioStream!.getAudioTracks().first
-        : null;
+    final audioTrack = _audioAllowedFor(peer.uid) ? _localAudioTrack : null;
     final audioTx = audioTrack != null
         ? await pc.addTransceiver(
             track: audioTrack,
@@ -1205,7 +1431,113 @@ class VoiceMeshService extends ChangeNotifier {
       notifyListeners();
     };
 
+    pc.onConnectionState = (state) {
+      if (_peers[peer.uid] != peer || peer.pc != pc) return;
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _markPeerConnected(peer);
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        _onPeerFailed(peer);
+      }
+    };
+    // Bazı platformlarda onConnectionState gelmez; ICE durumundan da izle.
+    pc.onIceConnectionState = (state) {
+      if (_peers[peer.uid] != peer || peer.pc != pc) return;
+      if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
+          state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _markPeerConnected(peer);
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _onPeerFailed(peer);
+      }
+    };
+
+    _armPeerWatchdog(peer);
     return pc;
+  }
+
+  static const Duration peerConnectTimeout = Duration(seconds: 20);
+  static const int maxPeerRestarts = 4;
+
+  bool _isOfferer(String remoteUid) {
+    final me = _myUid;
+    return me != null && me.compareTo(remoteUid) < 0;
+  }
+
+  void _markPeerConnected(VoicePeerState peer) {
+    peer.connectWatchdog?.cancel();
+    peer.connectWatchdog = null;
+    if (!peer.connected) {
+      peer.connected = true;
+      peer.restarts = 0;
+      notifyListeners();
+    }
+  }
+
+  /// Bağlantı belirli sürede kurulmazsa (offer kayboldu, ICE takıldı) yeniden
+  /// dene. Offer'ı yalnızca küçük UID'li taraf gönderdiği için yeniden
+  /// denemeyi de o yapar; diğer taraf yeni offer gelince bağlantıyı sıfırlar.
+  void _armPeerWatchdog(VoicePeerState peer) {
+    peer.connectWatchdog?.cancel();
+    final session = _session;
+    peer.connectWatchdog = Timer(peerConnectTimeout, () {
+      if (session != _session || _peers[peer.uid] != peer) return;
+      if (peer.connected) return;
+      _onPeerFailed(peer);
+    });
+  }
+
+  void _onPeerFailed(VoicePeerState peer) {
+    if (_usingSfu || _peers[peer.uid] != peer) return;
+    peer.connected = false;
+    if (!_isOfferer(peer.uid)) return;
+    if (peer.restarts >= maxPeerRestarts) {
+      debugPrint('VoiceMesh: ${peer.uid} ile bağlantı kurulamadı, deneme bitti');
+      return;
+    }
+    peer.restarts++;
+    final session = _session;
+    // Hafif geri çekilme: 1 sn, 2 sn, 3 sn...
+    Future.delayed(Duration(seconds: peer.restarts), () async {
+      if (session != _session || _peers[peer.uid] != peer || peer.connected) {
+        return;
+      }
+      debugPrint(
+          'VoiceMesh: ${peer.uid} bağlantısı yeniden kuruluyor (deneme ${peer.restarts})');
+      await _resetPeerConnection(peer);
+      await _initiateOffer(peer);
+    });
+  }
+
+  /// Eşin PeerConnection'ını (ve ona bağlı şifreleyicileri) kapatır; eş
+  /// kaydı ve görüntüleyicisi korunur, yeni bağlantı kurulabilir.
+  Future<void> _resetPeerConnection(VoicePeerState peer) async {
+    peer.connectWatchdog?.cancel();
+    peer.connectWatchdog = null;
+    peer.connected = false;
+    for (final cryptor in peer.frameCryptors) {
+      try {
+        await cryptor.setEnabled(false);
+      } catch (_) {}
+      try {
+        await cryptor.dispose();
+      } catch (_) {}
+    }
+    peer.frameCryptors.clear();
+    peer.attachedCryptorIds.clear();
+    final pc = peer.pc;
+    peer.pc = null;
+    peer.audioSender = null;
+    peer.videoSender = null;
+    peer.remoteDescSet = false;
+    peer.remoteStream = null;
+    peer.pendingCandidates.clear();
+    if (pc != null) {
+      try {
+        await pc.close();
+      } catch (_) {}
+      try {
+        await pc.dispose();
+      } catch (_) {}
+    }
   }
 
   Future<void> _initiateOffer(VoicePeerState peer) async {
@@ -1214,6 +1546,8 @@ class VoiceMeshService extends ChangeNotifier {
       return;
     }
     try {
+      peer.offerId = '${_mySession}_${peer.restarts}_'
+          '${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
       final pc = await _ensurePeerConnection(peer);
       final offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
@@ -1245,7 +1579,30 @@ class VoiceMeshService extends ChangeNotifier {
       return;
     }
 
+    if (isStaleSignal(
+      sig,
+      mySession: _mySession,
+      joinedAt: _joinedAt,
+      knownPeerSession: _peers[fromUid]?.session ?? '',
+    )) {
+      // Önceki bir katılıştan / eski bağlantıdan kalan sinyal: uygulamak
+      // yeni bağlantıyı bozuyordu. Sadece sil.
+      _deleteSignalDoc(id);
+      return;
+    }
+    final fromSession = '${sig['fromSession'] ?? ''}';
+
     var peer = _peers[fromUid];
+    if (peer != null &&
+        type == 'offer' &&
+        fromSession.isNotEmpty &&
+        peer.session.isNotEmpty &&
+        peer.session != fromSession) {
+      // Karşı taraf yeniden katıldı ve yeni oturumla offer gönderdi.
+      await _disposePeer(fromUid);
+      if (_channelId != ch || _myUid != myUid) return;
+      peer = null;
+    }
     if (peer == null) {
       if (_peers.length >= maxMeshPeers) return;
       final created = VoicePeerState(
@@ -1276,8 +1633,31 @@ class VoiceMeshService extends ChangeNotifier {
         notifyListeners();
       }
     }
+    if (peer.session.isEmpty && fromSession.isNotEmpty) {
+      peer.session = fromSession;
+    }
+    final sigOfferId = '${sig['offerId'] ?? ''}';
+    if (type != 'offer' &&
+        sigOfferId.isNotEmpty &&
+        peer.offerId.isNotEmpty &&
+        sigOfferId != peer.offerId) {
+      // Yeniden denemeden önceki pazarlığa ait cevap/ICE.
+      _deleteSignalDoc(id);
+      return;
+    }
 
     try {
+      if (type == 'offer' && peer.pc != null) {
+        // Mesh'te yeniden pazarlık yapılmaz (kamera/ekran replaceTrack ile
+        // değişir); gelen her offer yeni bir bağlantıdır. Eski PeerConnection
+        // üzerine uygulamak DTLS parmak izi değiştiği için başarısız oluyor,
+        // yeniden giren kişiyle bağlantı hiç kurulamıyordu.
+        final existing = peer.pc!;
+        final hadState = peer.remoteDescSet ||
+            (await existing.getLocalDescription()) != null;
+        if (hadState) await _resetPeerConnection(peer);
+      }
+      if (type == 'offer') peer.offerId = sigOfferId;
       final pc = await _ensurePeerConnection(peer);
       if (type == 'offer') {
         final sdp = sig['sdp'] as String?;
@@ -1324,18 +1704,55 @@ class VoiceMeshService extends ChangeNotifier {
     }
 
     // İşlenen sinyal dokümanını temizle
-    if (id.isNotEmpty && _channelId != null) {
-      final col = 'voice_rooms/${_channelId!}/signals';
-      if (_useRest) {
-        unawaited(FirestoreRest.deleteDoc(col, id));
-      } else {
-        unawaited(FirebaseFirestore.instance
-            .collection(col)
-            .doc(id)
-            .delete()
-            .catchError((_) {}));
+    _deleteSignalDoc(id);
+  }
+
+  void _deleteSignalDoc(String id) {
+    final ch = _channelId;
+    if (id.isEmpty || ch == null) return;
+    final col = 'voice_rooms/$ch/signals';
+    if (_useRest) {
+      unawaited(FirestoreRest.deleteDoc(col, id).catchError((_) {}));
+    } else {
+      unawaited(FirebaseFirestore.instance
+          .collection(col)
+          .doc(id)
+          .delete()
+          .catchError((_) {}));
+    }
+  }
+
+  /// Sinyal bu katılışa ait değilse `true`:
+  /// * `toSession` bizim şu anki oturumumuz değil (önceki katılışa gönderilmiş),
+  /// * cevap/ICE, karşı tarafın bildiğimiz oturumundan değil (eski bağlantı),
+  /// * oturum bilgisi olmayan (eski sürüm) sinyal katılmamızdan çok önce yazılmış.
+  @visibleForTesting
+  static bool isStaleSignal(
+    Map<String, dynamic> sig, {
+    required String mySession,
+    required DateTime? joinedAt,
+    required String knownPeerSession,
+  }) {
+    final toSession = '${sig['toSession'] ?? ''}';
+    final fromSession = '${sig['fromSession'] ?? ''}';
+    final type = '${sig['type'] ?? ''}';
+    if (toSession.isNotEmpty && mySession.isNotEmpty && toSession != mySession) {
+      return true;
+    }
+    if (type != 'offer' &&
+        fromSession.isNotEmpty &&
+        knownPeerSession.isNotEmpty &&
+        fromSession != knownPeerSession) {
+      return true;
+    }
+    if (toSession.isEmpty && joinedAt != null) {
+      final created = _timeOf(sig['createdAt']);
+      if (created != null &&
+          created.isBefore(joinedAt.subtract(const Duration(seconds: 10)))) {
+        return true;
       }
     }
+    return false;
   }
 
   Future<void> _sendSignal({
@@ -1355,6 +1772,9 @@ class VoiceMeshService extends ChangeNotifier {
       'toUid': toUid,
       'type': type,
       ...payload,
+      'fromSession': _mySession,
+      'toSession': _peers[toUid]?.session ?? '',
+      'offerId': _peers[toUid]?.offerId ?? '',
       'createdAt': DateTime.now().toIso8601String(),
     };
 
@@ -1373,44 +1793,215 @@ class VoiceMeshService extends ChangeNotifier {
   Future<void> _disposePeer(String uid) async {
     final peer = _peers.remove(uid);
     if (peer == null) return;
-    for (final cryptor in peer.frameCryptors) {
-      try {
-        await cryptor.setEnabled(false);
-      } catch (_) {}
-      try {
-        await cryptor.dispose();
-      } catch (_) {}
-    }
-    peer.frameCryptors.clear();
-    peer.attachedCryptorIds.clear();
     final e2eeCallId = peer.e2eeCallId;
     peer.e2eeCallId = null;
+    await _resetPeerConnection(peer);
     if (e2eeCallId != null) {
       await WebRTCE2EEService.instance.cleanupCall(e2eeCallId);
     }
-    try {
-      await peer.pc?.close();
-    } catch (_) {}
     try {
       peer.renderer.srcObject = null;
       await peer.renderer.dispose();
     } catch (_) {}
   }
 
+  void _startLevelMeter() {
+    _levelTimer ??= Timer.periodic(const Duration(milliseconds: 220), (_) {
+      unawaited(_sampleLevels());
+    });
+  }
+
+  Future<void> _stopLevelMeter() async {
+    _levelTimer?.cancel();
+    _levelTimer = null;
+    _localSpeaking = false;
+    _spokeAt = null;
+    _meterFailed = false;
+    _meterTrackId = null;
+    final pcs = <RTCPeerConnection?>[_meterPc, _meterAnswer];
+    _meterPc = null;
+    _meterAnswer = null;
+    for (final pc in pcs) {
+      if (pc == null) continue;
+      try {
+        await pc.close();
+      } catch (_) {}
+      try {
+        await pc.dispose();
+      } catch (_) {}
+    }
+  }
+
+  bool _heldSpeaking(bool hot, DateTime? at, void Function(DateTime?) write) {
+    final now = DateTime.now();
+    if (hot) {
+      write(now);
+      return true;
+    }
+    if (at != null && now.difference(at).inMilliseconds < 480) return true;
+    if (at != null) write(null);
+    return false;
+  }
+
+  double? _audioLevel(List<StatsReport> stats, {required bool remote}) {
+    double? best;
+    for (final report in stats) {
+      final type = report.type;
+      final values = report.values;
+      final kind = '${values['kind'] ?? values['mediaType'] ?? ''}';
+      if (kind.isNotEmpty && kind != 'audio') continue;
+      final wanted = remote
+          ? type == 'inbound-rtp'
+          : (type == 'media-source' || type == 'outbound-rtp');
+      if (!wanted) continue;
+      final raw = values['audioLevel'];
+      final level = raw is num ? raw.toDouble() : double.tryParse('$raw');
+      if (level == null) continue;
+      if (best == null || level > best) best = level;
+    }
+    return best;
+  }
+
+  Future<double?> _localLevel() async {
+    final track = _localAudioTrack;
+    if (track == null || _muted) return 0;
+    for (final peer in _peers.values) {
+      final pc = peer.pc;
+      if (pc == null) continue;
+      try {
+        final level = _audioLevel(await pc.getStats(track), remote: false);
+        if (level != null) return level;
+      } catch (_) {}
+    }
+    await _ensureMeter(track);
+    final meter = _meterPc;
+    if (meter == null) return null;
+    try {
+      return _audioLevel(await meter.getStats(track), remote: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _ensureMeter(MediaStreamTrack track) async {
+    if (_meterFailed) return;
+    if (_meterPc != null && _meterTrackId == track.id) return;
+    final previous = <RTCPeerConnection?>[_meterPc, _meterAnswer];
+    _meterPc = null;
+    _meterAnswer = null;
+    _meterTrackId = null;
+    for (final pc in previous) {
+      if (pc == null) continue;
+      try {
+        await pc.close();
+      } catch (_) {}
+      try {
+        await pc.dispose();
+      } catch (_) {}
+    }
+    final stream = _localAudioStream;
+    if (stream == null) return;
+    try {
+      final config = <String, dynamic>{'iceServers': <dynamic>[]};
+      final send = await createPeerConnection(config);
+      final recv = await createPeerConnection(config);
+      send.onIceCandidate = (candidate) {
+        if (candidate.candidate != null) {
+          recv.addCandidate(candidate);
+        }
+      };
+      recv.onIceCandidate = (candidate) {
+        if (candidate.candidate != null) {
+          send.addCandidate(candidate);
+        }
+      };
+      await send.addTrack(track, stream);
+      final offer = await send.createOffer();
+      await send.setLocalDescription(offer);
+      await recv.setRemoteDescription(offer);
+      final answer = await recv.createAnswer();
+      await recv.setLocalDescription(answer);
+      await send.setRemoteDescription(answer);
+      _meterPc = send;
+      _meterAnswer = recv;
+      _meterTrackId = track.id;
+    } catch (e) {
+      _meterFailed = true;
+      debugPrint('VoiceMesh: konuşma ölçer açılamadı: $e');
+    }
+  }
+
+  Future<void> _sampleLevels() async {
+    if (_channelId == null) return;
+    if (_usingSfu && LiveKitBridgeService.instance.isConnected) {
+      final room = LiveKitBridgeService.instance.room;
+      final local = room?.localParticipant;
+      final localHot = !_muted &&
+          local != null &&
+          (local.isSpeaking || local.audioLevel >= 0.02);
+      final localNow = _heldSpeaking(localHot, _spokeAt, (v) => _spokeAt = v);
+      var changed = localNow != _localSpeaking;
+      _localSpeaking = localNow;
+      final remotes = room?.remoteParticipants.values;
+      if (remotes != null) {
+        for (final participant in remotes) {
+        final peer = _peers[participant.identity];
+        if (peer == null) continue;
+        final hot = !peer.muted &&
+            (participant.isSpeaking || participant.audioLevel >= 0.02);
+        final now = _heldSpeaking(hot, peer.spokeAt, (v) => peer.spokeAt = v);
+        if (now != peer.speaking) {
+          peer.speaking = now;
+          changed = true;
+        }
+        }
+      }
+      if (changed) notifyListeners();
+      return;
+    }
+    var changed = false;
+    final localHot = !_muted && ((await _localLevel()) ?? 0) >= 0.02;
+    final localNow = _heldSpeaking(localHot, _spokeAt, (v) => _spokeAt = v);
+    if (localNow != _localSpeaking) {
+      _localSpeaking = localNow;
+      changed = true;
+    }
+    for (final peer in _peers.values.toList()) {
+      double? level;
+      final pc = peer.pc;
+      if (pc != null && !peer.muted && !_deafened) {
+        try {
+          level = _audioLevel(await pc.getStats(), remote: true);
+        } catch (_) {}
+      }
+      final hot = !peer.muted && (level ?? 0) >= 0.02;
+      final now = _heldSpeaking(hot, peer.spokeAt, (v) => peer.spokeAt = v);
+      if (now != peer.speaking) {
+        peer.speaking = now;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   /// Odadan ayrılır ve tüm eş bağlantılarını + sunucu kaydını temizler.
   Future<void> leaveRoom() async {
+    _userLeavePending = true;
     _session++;
     _joiningId = null;
     await _dropRoom(disconnectSfu: true);
   }
 
   Future<void> _dropRoom({bool disconnectSfu = true}) async {
+    await _stopLevelMeter();
     final prevCh = _channelId;
     final prevUid = _myUid;
     _channelId = null;
     _myUid = null;
     _seat = -1;
     _usingSfu = false;
+    _mySession = '';
+    _joinedAt = null;
     if (disconnectSfu) {
       await LiveKitBridgeService.instance.disconnect();
     }

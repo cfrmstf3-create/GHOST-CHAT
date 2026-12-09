@@ -13,7 +13,7 @@ Ghost Chat kullanıcılarının gizliliği ve güvenliği en yüksek önceliğim
 ## Güvenlik Açığı Bildirimi
 
 Lütfen güvenlik açıklarını herkese açık GitHub Issue olarak **açmayın**. Bunun yerine:
-1. GitHub deposundaki **Security → Advisories → Report a vulnerability** özel bildirim kanalını kullanın (`https://github.com/gezgin1314/GHOST-CHAT/security/advisories/new`).
+1. GitHub deposundaki **Security → Advisories → Report a vulnerability** özel bildirim kanalını kullanın (`https://github.com/cfrmstf3-create/GHOST-CHAT/security/advisories/new`).
 2. Mümkünse yeniden üretme adımlarını (PoC), etkilenen sürümü ve etki değerlendirmesini ekleyin.
 
 ## Yanıt ve Çözüm Süreleri (SLA)
@@ -22,9 +22,16 @@ Lütfen güvenlik açıklarını herkese açık GitHub Issue olarak **açmayın*
 - **Kritik / Yüksek açıkların yamalanması:** En geç **7 gün** içinde.
 - **Orta / Düşük açıkların yamalanması:** Bir sonraki planlı sürümde (≤ 30 gün).
 
-## Kriptografi & Güvenlik Mimarisi
+## Kriptografik Kapsam, Üst Veriler ve Bilinen Sınırlamalar
 
-- **Uçtan Uca Şifreleme (E2EE):** X25519 anahtar anlaşması + AES-256-GCM + TOFU anahtar değişim kilidi + WebRTC FrameCryptor.
-- **Taşıma Güvenliği:** TLS 1.2+/HTTPS + Sertifika Sabitleme (`pinned_http_client.dart`) + HMAC-SHA256 sabit zamanlı webhook doğrulaması.
-- **Otomatik Tarama:** GitHub CodeQL (SAST), SonarCloud Quality Gate, OWASP ZAP (DAST), Dependabot ve SLSA Level 3 derleme kanıtı (`attest-build-provenance`).
+| Akış / Veri | Koruma Düzeyi | Servislerin Görebildiği Üst Veri / Sınırlama |
+|---|---|---|
+| **1-e-1 Özel Mesajlar (DM)** | Uçtan uca şifreli (`X25519 + HKDF-SHA256 + AES-256-GCM`) | Mesaj metni sunucuda çözülmez; gönderen/alıcı UID, zaman damgası ve mesaj boyutu yönlendirme için görünür. |
+| **Açık Sunucu Kanalları & Hikayeler** | Taşıma şifreli (TLS 1.2+) + GHOST GUARD moderasyonu | Topluluk moderasyonu ve arama işlevleri için uçtan uca şifreli değildir. |
+| **P2P Ses / Görüntü Aramaları** | DTLS-SRTP + opsiyonel WebRTC FrameCryptor | Arama kurulum sinyali (arayan/aranan UID, süre) Firestore üzerinden geçer. |
+| **SFU (LiveKit) Ses / Görüntü Odaları** | Taşıma şifreli (DTLS-SRTP) | Çoklu oda yönlendirmesi için SFU katmanından geçer; tam E2EE yalnızca desteklenen uçlarda aktiftir. |
+| **Anahtar Değişimi & Kurtarma** | TOFU (Trust On First Use) + Safety Number | Karşı tarafın anahtarı değişirse uyarı gösterilir. Cihaz sıfırlandığında kullanıcı yedek parolası yoksa eski E2EE mesajlar kurtarılamaz. |
+
+- **Taşıma Güvenliği:** TLS 1.2+/HTTPS + Sertifika Sabitleme (`pinned_http_client.dart`) + HMAC-SHA256 sabit zamanlı doğrulama.
+- **Sunucu Kalkanı:** OWASP SQLi/XSS/Path Traversal WAF, Casbin RBAC/IDOR, Session Hijacking engeli, OpenPhish + YARA RAT tarayıcı.
 - **Kişisel Veri Koruma:** 6698 sayılı KVKK uyumluluğu ([KVKK_COMPLIANCE.md](KVKK_COMPLIANCE.md)).

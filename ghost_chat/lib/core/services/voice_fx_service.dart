@@ -39,16 +39,7 @@ class VoiceFxService extends ChangeNotifier {
   VoiceFxService._();
   static final VoiceFxService instance = VoiceFxService._();
 
-  static const List<FunnySoundItem> funnySounds = [
-    FunnySoundItem('horn', '🎺', 'Korna'),
-    FunnySoundItem('badum', '🥁', 'Badum-Tss'),
-    FunnySoundItem('clap', '👏', 'Alkış'),
-    FunnySoundItem('duck', '🦆', 'Vak!'),
-    FunnySoundItem('bruh', '😱', 'Bruh'),
-    FunnySoundItem('boing', '🌀', 'Boing'),
-    FunnySoundItem('fbi', '🚨', 'FBI!'),
-    FunnySoundItem('party', '🎉', 'Konfeti'),
-  ];
+  static const List<FunnySoundItem> funnySounds = [];
 
   bool _noiseSuppression = true;
   bool _echoCancellation = true;
@@ -56,11 +47,12 @@ class VoiceFxService extends ChangeNotifier {
   VoiceEffectPreset _preset = VoiceEffectPreset.normal;
   String _sfuServerUrl = const String.fromEnvironment(
     'GHOST_LIVEKIT_URL',
-    defaultValue: 'wss://ghost-chat-9ek9qk4e.livekit.cloud',
+    defaultValue: 'wss://ghost-chat-hxz41xq6.livekit.cloud',
   );
   static const String _tokenEndpoint = String.fromEnvironment(
     'GHOST_LIVEKIT_TOKEN_ENDPOINT',
-    defaultValue: 'https://ghost-chat-backend-voae.onrender.com/api/livekit/token',
+    defaultValue:
+        'https://ghost-chat-backend.onrender.com/api/rtc/livekit-token',
   );
   String get tokenEndpoint => _tokenEndpoint;
 

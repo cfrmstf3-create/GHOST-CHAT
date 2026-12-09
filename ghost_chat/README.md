@@ -1,17 +1,31 @@
-# ghost_chat
+# GHOST CHAT — Flutter İstemci Uygulaması
 
-A new Flutter project.
+Windows, Android ve Linux için tek kod tabanıyla geliştirilen **GHOST CHAT** Flutter istemcisi.
 
-## Getting Started
+## Gereksinimler
+- Flutter `3.50+` / Dart `3.14+`
+- Android derlemeleri için JDK 17 + Android SDK (API 36)
+- Windows masaüstü derlemeleri için Visual Studio 2022 C++ Build Tools
 
-This project is a starting point for a Flutter application.
+## Hızlı Geliştirici Kurulumu
+```bash
+cd ghost_chat
+flutter pub get
+flutter analyze --no-pub
+flutter test --no-pub
+```
 
-A few resources to get you started if this is your first Flutter project:
+## Çalıştırma & Derleme
+```bash
+# Windows Masaüstü
+flutter run -d windows
+flutter build windows --release
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+# Android Release APK & Google Play AAB (android/keystore.properties gerekir)
+flutter build apk --release
+flutter build appbundle --release
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Güvenlik & Yapılandırma
+- İmza anahtarı şablonu: `android/keystore.properties.example` (`keystore.properties` ve `*.jks` repoya eklenmez).
+- Güvenlik kapsamı ve bilinen sınırlamalar: [../SECURITY.md](../SECURITY.md) · [SECURITY.md](SECURITY.md)

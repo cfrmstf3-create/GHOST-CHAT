@@ -9,7 +9,7 @@
       "client_info": {
         "mobilesdk_app_id": "1:654170735883:android:5f79f3aa05e68e71b7ce0e",
         "android_client_info": {
-          "package_name": "com.ghostech.ghoschat"
+          "package_name": "com.GHOSTECH.GHOSCHAT"
         }
       },
       "oauth_client": [
@@ -17,7 +17,7 @@
           "client_id": "654170735883-m2sc52fm5uhhv06ecritgcrssgqrpmpd.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.ghostech.ghoschat",
+            "package_name": "com.GHOSTECH.GHOSCHAT",
             "certificate_hash": "a131d2f06585e250bdf15baf5731d9eb57dad9bf"
           }
         },
@@ -25,7 +25,7 @@
           "client_id": "654170735883-mujg1819ikjrh661dhuonqrd7dvrni56.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.ghostech.ghoschat",
+            "package_name": "com.GHOSTECH.GHOSCHAT",
             "certificate_hash": "9cf86f0f4faee2294956e9d8d3412e996df40f88"
           }
         },
