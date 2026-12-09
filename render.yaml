@@ -1,0 +1,66 @@
+# Render Blueprint — Ghost Chat backend (iyzico-backend/).
+# Render panelinde: New → Blueprint → bu repo. Ya da mevcut servisin
+# Settings sayfasında Root Directory, Build ve Start komutlarını aşağıdakiyle eşleştir.
+# Gizli değerler (sync: false) panelden girilir; repoya yazılmaz.
+services:
+  - type: web
+    name: ghost-chat-backend
+    runtime: node
+    rootDir: iyzico-backend
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: IYZICO_API_KEY
+        sync: false
+      - key: IYZICO_SECRET_KEY
+        sync: false
+      - key: IYZICO_URI
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: MSSQL_SERVER
+        sync: false
+      - key: MSSQL_DATABASE
+        sync: false
+      - key: MSSQL_USER
+        sync: false
+      - key: MSSQL_PASSWORD
+        sync: false
+      - key: PYTHON_ML_URL
+        fromService:
+          type: web
+          name: ghost-python-ml-api
+          property: hostport
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: GHOST_REQUEST_SIGNING_SECRET
+        sync: false
+
+  - type: web
+    name: ghost-python-ml-api
+    runtime: python
+    rootDir: deploy/python-ml-api
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install --no-cache-dir -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health

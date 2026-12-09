@@ -64,6 +64,11 @@ class _CallScreenState extends State<CallScreen>
   bool _cleanedUp = false;
   bool _sfuFallbackActive = false;
   bool _sfuConnecting = false;
+  // SFU her platformda açık. Windows dahil LiveKit Cloud kendi rölesini
+  // kullanır; aksi halde Windows `sfuDisabled` yazıp karşı tarafı da
+  // STUN-only P2P'ye kilitliyordu. Yeniden bağlanma zamanlayıcısı
+  // LiveKitBridgeService içinde oda kapatılarak atlanır.
+  bool _sfuDisabledForCall = false;
   bool _sfuRelaySignalConsumed = false;
   bool _sfuCameraOn = false;
   bool _sfuScreenSharing = false;
@@ -82,8 +87,21 @@ class _CallScreenState extends State<CallScreen>
   bool _busy = false; // ekran paylaşımı / kamera geçişi sürerken
   Offset? _pipOffset;
 
-  bool _mirrorLocal =
-      false; // Sağa çevirince sağa, sola çevirince sola (doğal yön)
+  /// Ön kamera önizlemesi ayna gibi gösterilir: başını sola çevirince
+  /// önizlemede de sola döner. Karşı taraf görüntüyü her zaman gerçek
+  /// yönüyle görür; bu yalnızca kendi önizlemeni etkiler. Kullanıcının
+  /// tercihi uygulama açık kaldıkça sonraki aramalarda da korunur.
+  static bool _mirrorLocal = true;
+
+  /// SFU'ya geçildi ama karşı taraf henüz LiveKit odasına girmedi. Bu sürede
+  /// P2P bağlantısı kapatılmaz; karşı taraf gelmezse P2P'ye geri dönülür.
+  bool _sfuAwaitingPeer = false;
+  Timer? _sfuPeerWaitTimer;
+
+  /// SFU geçişi bir kez başarısız olduysa (karşı taraf gelmedi) tekrar denenmez.
+  bool _sfuGaveUp = false;
+
+  static const Duration sfuPeerJoinTimeout = Duration(seconds: 20);
 
   final List<StreamSubscription> _subs = [];
 
@@ -99,6 +117,10 @@ class _CallScreenState extends State<CallScreen>
   String get _remoteName => widget.remoteUser.fullName.isNotEmpty
       ? widget.remoteUser.fullName
       : widget.remoteUser.username;
+
+  String get _connectFailureReason => WebRTCService.hasTurnRelay
+      ? 'Bağlantı kurulamadı. Ağınızı kontrol edin.'
+      : 'Bağlantı kurulamadı. Röle sunucusu yanıt vermiyor; farklı ağlarda görüşme için TURN servisi gerekir.';
 
   // =====================================================================
   // YAŞAM DÖNGÜSÜ
@@ -183,6 +205,7 @@ class _CallScreenState extends State<CallScreen>
     _sfuFallbackTimer?.cancel();
     _reconnectTimer?.cancel();
     _hideControlsTimer?.cancel();
+    _sfuPeerWaitTimer?.cancel();
   }
 
   // =====================================================================
@@ -194,6 +217,8 @@ class _CallScreenState extends State<CallScreen>
         .listenToCallUpdates(_callId)
         .listen((data) {
       if (!mounted || _state == CallState.ended) return;
+      // Eski sürüm `sfuDisabled` yazınca iki taraf da STUN'a düşüyordu.
+      // Farklı ağlarda o yol kurulamaz. Röle her zaman açık kalır.
       final status = data['status']?.toString();
 
       if (status == 'rejected') {
@@ -223,7 +248,9 @@ class _CallScreenState extends State<CallScreen>
 
       final sfuSignalActive = data['sfuRelay'] is Map &&
           (data['sfuRelay'] as Map)['active'] == true;
-      if (!sfuSignalActive) {
+      if (_sfuDisabledForCall) {
+        _sfuRelaySignalConsumed = true;
+      } else if (!sfuSignalActive) {
         _sfuRelaySignalConsumed = false;
       } else if (!_sfuFallbackActive &&
           !_sfuConnecting &&
@@ -245,8 +272,9 @@ class _CallScreenState extends State<CallScreen>
       // KVKK ölçülülük ve özellik bazlı izin ilkesi:
       // İzin henüz verilmemişse sistem penceresinden önce neden istendiğini açıkla.
       final micStatus = await Permission.microphone.status;
-      final camStatus =
-          _isVideoCall ? await Permission.camera.status : PermissionStatus.granted;
+      final camStatus = _isVideoCall
+          ? await Permission.camera.status
+          : PermissionStatus.granted;
       if ((!micStatus.isGranted && !micStatus.isLimited) ||
           (_isVideoCall && !camStatus.isGranted && !camStatus.isLimited)) {
         if (mounted) {
@@ -300,12 +328,20 @@ class _CallScreenState extends State<CallScreen>
 
     _subs.add(_rtc.remoteStreamUpdates.listen((stream) {
       if (!mounted) return;
-      setState(() => _remoteRenderer.srcObject = stream);
+      _bindRemoteRenderer(stream);
       _rtc.setSpeakerphoneOn(_speakerOn);
       _rtc.refreshAudioGain(); // re-apply volume on new remote stream
     }));
-    _subs.add(_rtc.remoteStateUpdates.listen((_) {
-      if (mounted) setState(() {});
+    _subs.add(_rtc.remoteStateUpdates.listen((s) {
+      if (!mounted) return;
+      // Karşı taraf kamerayı / ekran paylaşımını açtığında görüntüleyiciyi
+      // video track'e yeniden bağla (yerel katman ilk bağlamada track'i
+      // kaçırmış olabilir).
+      if (s.showsVideo && !_sfuFallbackActive) {
+        final stream = _rtc.remoteStream;
+        if (stream != null) _bindRemoteRenderer(stream);
+      }
+      setState(() {});
     }));
     _subs.add(_rtc.localChanges.listen((_) {
       if (!mounted) return;
@@ -313,6 +349,27 @@ class _CallScreenState extends State<CallScreen>
     }));
     _subs.add(_rtc.connectionStateUpdates.listen(_onConnectionState));
     return true;
+  }
+
+  /// Uzak görüntüleyiciyi akışa ve varsa doğrudan video track'ine bağlar.
+  /// Track id ile bağlamak, video track'in akışa sonradan eklendiği veya
+  /// ayrı bir akışta geldiği durumlarda da görüntünün gelmesini garanti eder.
+  void _bindRemoteRenderer(MediaStream stream) {
+    if (_sfuFallbackActive) return;
+    final videoTrack = _rtc.remoteVideoTrack;
+    // Renderer'ı video track'ini kesin içeren akışa bağla (ses akışına değil).
+    final videoStream = _rtc.remoteVideoStream ?? stream;
+    if (videoTrack?.id != null) {
+      unawaited(_remoteRenderer
+          .setSrcObject(stream: videoStream, trackId: videoTrack!.id)
+          .catchError((Object e) {
+        debugPrint('Uzak görüntü bağlanamadı: $e');
+        _remoteRenderer.srcObject = videoStream;
+      }));
+    } else {
+      _remoteRenderer.srcObject = videoStream;
+    }
+    setState(() {});
   }
 
   void _applyOrQueueAnswer(Map<String, dynamic> answer) {
@@ -345,8 +402,7 @@ class _CallScreenState extends State<CallScreen>
         .listen((c) => c.isNotEmpty ? _rtc.addRemoteIce(c) : null));
 
     final me = AppDataService.instance.currentUser;
-    final callerDisplay =
-        me.fullName.isNotEmpty ? me.fullName : me.username;
+    final callerDisplay = me.fullName.isNotEmpty ? me.fullName : me.username;
     await CallSignalingService.instance.initiateCall(
       callId: _callId,
       callerUid: me.uid,
@@ -355,12 +411,14 @@ class _CallScreenState extends State<CallScreen>
       callerEmail: me.email,
       receiverUid: widget.remoteUser.uid,
       callType: _isVideoCall ? 'video' : 'voice',
+      sfuDisabled: _sfuDisabledForCall,
     );
     unawaited(
       PushNotificationService.instance.sendPushToUser(
         targetUid: widget.remoteUser.uid,
         fromUid: me.uid,
-        title: _isVideoCall ? '📹 Gelen Görüntülü Arama' : '📞 Gelen Sesli Arama',
+        title:
+            _isVideoCall ? '📹 Gelen Görüntülü Arama' : '📞 Gelen Sesli Arama',
         body: '$callerDisplay seni arıyor...',
       ),
     );
@@ -441,20 +499,22 @@ class _CallScreenState extends State<CallScreen>
         .listenToIceCandidates(_callId, isCaller: true)
         .listen((c) => c.isNotEmpty ? _rtc.addRemoteIce(c) : null));
 
-    await CallSignalingService.instance.acceptCall(_callId);
+    await CallSignalingService.instance.acceptCall(
+      _callId,
+      sfuDisabled: _sfuDisabledForCall,
+    );
     _armConnectTimeout();
   }
 
   void _armConnectTimeout() {
     _connectTimeout?.cancel();
     _sfuFallbackTimer?.cancel();
-    // IP koruma (relay) politikası aktifse doğrudan LiveKit SFU rölesi üzerinden bağlan;
-    // aksi halde P2P 9 sn içinde kurulamazsa (4.5G/CGNAT) SFU rölesine geç.
-    if (VoiceFxService.instance.isSfuEnabled && !_sfuFallbackActive) {
-      final delay = _forceRelay
-          ? const Duration(milliseconds: 600)
-          : const Duration(seconds: 9);
-      _sfuFallbackTimer = Timer(delay, () {
+    // Ses, aynı ağ şartı olmadan LiveKit sunucusundan gider.
+    // Doğrudan P2P yalnızca aynı Wi-Fi'de tesadüfen kurulur; ona güvenilmez.
+    if (VoiceFxService.instance.isSfuEnabled &&
+        !_sfuDisabledForCall &&
+        !_sfuFallbackActive) {
+      _sfuFallbackTimer = Timer(const Duration(milliseconds: 400), () {
         if (mounted &&
             (_state == CallState.connecting ||
                 _state == CallState.reconnecting)) {
@@ -465,7 +525,7 @@ class _CallScreenState extends State<CallScreen>
     // Increased from 35s to 45s to allow slower networks more time to establish ICE connection
     _connectTimeout = Timer(const Duration(seconds: 45), () {
       if (_state == CallState.connecting && !_sfuFallbackActive) {
-        _hangUp(reason: 'Bağlantı kurulamadı. Ağınızı kontrol edin.');
+        _hangUp(reason: _connectFailureReason);
       }
     });
   }
@@ -477,6 +537,16 @@ class _CallScreenState extends State<CallScreen>
   void _onSfuUpdated() {
     if (!mounted || !_sfuFallbackActive) return;
     final lk = LiveKitBridgeService.instance;
+    if (!lk.isConnected || lk.reconnectAbandoned) {
+      unawaited(_revertSfuToP2p());
+      return;
+    }
+    if (_sfuAwaitingPeer && lk.hasRemoteParticipant(widget.remoteUser.uid)) {
+      // Karşı taraf SFU odasına girdi: artık P2P bağlantısı güvenle kapatılabilir.
+      _sfuAwaitingPeer = false;
+      _sfuPeerWaitTimer?.cancel();
+      unawaited(_rtc.finalizeSfuHandoff());
+    }
     final local = lk.localVideoStream;
     final remote = lk.remoteVideoStreamOf(widget.remoteUser.uid);
     setState(() {
@@ -497,7 +567,16 @@ class _CallScreenState extends State<CallScreen>
         _state == CallState.ended ||
         _sfuFallbackActive ||
         _sfuConnecting ||
+        _sfuDisabledForCall ||
+        _sfuGaveUp ||
         !VoiceFxService.instance.isSfuEnabled) {
+      return;
+    }
+    // LiveKit bağlantısı tek: kullanıcı bir sunucu ses odasında SFU üzerinden
+    // konuşuyorsa aramayı oraya taşımak odayı sessizce koparırdı.
+    final busyRoom = LiveKitBridgeService.instance.connectedRoomName;
+    if (busyRoom != null && busyRoom != 'call_$_callId') {
+      debugPrint('SFU geçişi atlandı: LiveKit başka odada ($busyRoom)');
       return;
     }
     _sfuConnecting = true;
@@ -507,8 +586,12 @@ class _CallScreenState extends State<CallScreen>
       final wantScreen = _rtc.isScreenSharing;
       var localMediaReleased = false;
 
+      // SFU'da E2EE yalnızca iki taraf P2P pazarlığında aynı anahtarda
+      // anlaştıysa açılır; tek taraflı şifreleme sessiz aramaya yol açar.
       Uint8List? sfuE2eeKey;
-      if (E2EEService.instance.isReady && widget.remoteUser.uid.isNotEmpty) {
+      if (_rtc.e2eeConfirmed &&
+          E2EEService.instance.isReady &&
+          widget.remoteUser.uid.isNotEmpty) {
         try {
           final derived = await E2EEService.instance.deriveCallKey(
             callId: _callId,
@@ -544,6 +627,7 @@ class _CallScreenState extends State<CallScreen>
         enableCamera: wantCam,
         enableScreenShare: wantScreen,
         e2eeKeyBytes: sfuE2eeKey,
+        requireMicPublish: wantMic,
         onConnectedBeforePublish: () async {
           if (!mounted || _state == CallState.ended) return;
           localMediaReleased = true;
@@ -574,8 +658,23 @@ class _CallScreenState extends State<CallScreen>
         return;
       }
 
-      await _rtc.finalizeSfuHandoff();
+      // P2P bağlantısı karşı taraf SFU odasına girene kadar açık kalır
+      // (bkz. _onSfuUpdated). Gelmezse _revertSfuToP2p ile geri dönülür;
+      // önceden burada hemen kapatılıyordu ve karşı taraf SFU'ya
+      // bağlanamazsa iki taraf da sessiz kalıyordu.
       _sfuFallbackActive = true;
+      _sfuAwaitingPeer = !LiveKitBridgeService.instance
+          .hasRemoteParticipant(widget.remoteUser.uid);
+      if (!_sfuAwaitingPeer) {
+        await _rtc.finalizeSfuHandoff();
+      } else {
+        _sfuPeerWaitTimer?.cancel();
+        _sfuPeerWaitTimer = Timer(sfuPeerJoinTimeout, () {
+          if (mounted && _sfuAwaitingPeer && _state != CallState.ended) {
+            unawaited(_revertSfuToP2p());
+          }
+        });
+      }
       _sfuCameraOn = wantCam;
       _sfuScreenSharing = wantScreen;
       _connectTimeout?.cancel();
@@ -608,12 +707,62 @@ class _CallScreenState extends State<CallScreen>
     }
   }
 
+  /// Karşı taraf belirlenen sürede SFU odasına girmediyse LiveKit'ten çıkıp
+  /// açık tutulan P2P bağlantısına geri döner (yerel medya yeniden bağlanır).
+  Future<void> _revertSfuToP2p() async {
+    if (!mounted || _state == CallState.ended || !_sfuFallbackActive) return;
+    _sfuFallbackActive = false;
+    debugPrint('SFU: karşı taraf odaya gelmedi, P2P bağlantısına dönülüyor');
+    _sfuGaveUp = true;
+    _sfuAwaitingPeer = false;
+    _sfuPeerWaitTimer?.cancel();
+    final wantCam = _sfuCameraOn;
+    final wantMic = _rtc.isMicEnabled;
+    LiveKitBridgeService.instance.removeListener(_onSfuUpdated);
+    _sfuFallbackActive = false;
+    _sfuCameraOn = false;
+    _sfuScreenSharing = false;
+    await LiveKitBridgeService.instance.disconnect();
+    if (!mounted || _state == CallState.ended) return;
+    await _rtc.reacquireLocalMedia(video: wantCam, micEnabled: wantMic);
+    if (!mounted || _state == CallState.ended) return;
+    setState(() {
+      _localRenderer.srcObject = _rtc.cameraStream;
+      _remoteRenderer.srcObject = null;
+    });
+    final remote = _rtc.remoteStream;
+    if (remote != null) _bindRemoteRenderer(remote);
+    await _rtc.setSpeakerphoneOn(_speakerOn);
+
+    if (_rtc.isPeerConnected) {
+      if (_state != CallState.inCall) setState(() => _state = CallState.inCall);
+      return;
+    }
+    // P2P de bağlı değil: kısa bir süre daha bekle, gelmezse aramayı bitir.
+    setState(() => _state = CallState.reconnecting);
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer(const Duration(seconds: 20), () {
+      if (_state == CallState.reconnecting && !_sfuFallbackActive) {
+        _hangUp(reason: _connectFailureReason);
+      }
+    });
+    if (mounted) {
+      showGhostToast(
+        context,
+        'Röle sunucusuna geçilemedi, doğrudan bağlantı deneniyor',
+        type: GhostToastType.warning,
+      );
+    }
+  }
+
   void _onConnectionState(RTCPeerConnectionState s) {
     if (!mounted || _state == CallState.ended) return;
     switch (s) {
       case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+        // SFU'dayken (karşı tarafı beklerken) eski P2P'nin bağlı kalması
+        // durumu değiştirmez.
+        if (_sfuFallbackActive) break;
         _connectTimeout?.cancel();
-        _sfuFallbackTimer?.cancel();
         _reconnectTimer?.cancel();
         _ringTimeout?.cancel();
         if (_state != CallState.inCall) {
@@ -631,6 +780,8 @@ class _CallScreenState extends State<CallScreen>
       case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
         if (_sfuFallbackActive) break;
         if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed &&
+            !_sfuDisabledForCall &&
+            !_sfuGaveUp &&
             VoiceFxService.instance.isSfuEnabled) {
           unawaited(_activateSfuRelay());
           break;
@@ -858,7 +1009,8 @@ class _CallScreenState extends State<CallScreen>
             : _rtc.selectAudioOutput(id),
         onCamera: (id) async {
           if (_sfuFallbackActive) {
-            final ok = await LiveKitBridgeService.instance.setCameraEnabled(true);
+            final ok =
+                await LiveKitBridgeService.instance.setCameraEnabled(true);
             if (mounted && ok) setState(() => _sfuCameraOn = true);
             return ok;
           }
@@ -886,7 +1038,8 @@ class _CallScreenState extends State<CallScreen>
   // =====================================================================
 
   bool get _remoteHasVideoTrack =>
-      _remoteRenderer.srcObject?.getVideoTracks().isNotEmpty ?? false;
+      (!_sfuFallbackActive && _rtc.remoteVideoTrack != null) ||
+      (_remoteRenderer.srcObject?.getVideoTracks().isNotEmpty ?? false);
 
   bool get _showRemoteVideo {
     if (_state != CallState.inCall && _state != CallState.reconnecting) {
@@ -900,6 +1053,9 @@ class _CallScreenState extends State<CallScreen>
     }
     if (!_remoteHasVideoTrack) return false;
     if (_rtc.remoteStateKnown) return _rtc.remoteState.showsVideo;
+    if (_remoteRenderer.videoWidth > 0 && _remoteRenderer.videoHeight > 0) {
+      return true;
+    }
     return _isVideoCall; // durum bilgisi henüz gelmediyse arama tipine göre tahmin et
   }
 
@@ -1491,7 +1647,15 @@ class _CallScreenState extends State<CallScreen>
             children: [
               RTCVideoView(
                 _localRenderer,
-                mirror: _mirrorLocal && !_isLocalScreenSharing,
+                // Arka kamera ve ekran paylaşımı aynalanmaz (yazılar ters
+                // görünmesin); masaüstü web kamerası her zaman ön kameradır.
+                mirror: WebRTCService.shouldMirrorLocal(
+                  userPrefersMirror: _mirrorLocal,
+                  frontCamera: _sfuFallbackActive
+                      ? LiveKitBridgeService.instance.isLocalCameraFront
+                      : _rtc.isFrontCamera,
+                  screenSharing: _isLocalScreenSharing,
+                ),
                 objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
               ),
               Positioned(

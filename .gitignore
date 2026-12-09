@@ -9,8 +9,14 @@ ghost_chat/dist/
 ghost_chat/build/
 ghost_chat/android/build/
 ghost_chat/website/downloads/
+dist/
+ghost_chat/crash-dumps/
 GHOST_CHAT_Linux_Kurulum_x64.sh
 GHOST_CHAT_Reels.mp4
+
+# Test tool installs and oversized raw dumps (GitHub rejects files > 100 MB)
+**/zap-home/
+tests/load/results/**/k6_raw_metrics.json
 
 # Logs & analysis dumps
 *.log
@@ -35,6 +41,7 @@ node_modules/
 ghost_chat/functions/node_modules/
 iyzico-backend/node_modules/
 .dart_tool/
+ghost_chat/.dart_local/
 .flutter-plugins
 .flutter-plugins-dependencies
 
@@ -54,3 +61,11 @@ Thumbs.db
 .idea/
 .vscode/
 node_modules
+
+# Large local AI model weights (keep out of GitHub 100MB limit)
+deploy/python-ml-api/models/
+*.safetensors
+*.onnx
+NudeNet-3.zip
+deploy/security/vendor/
+*.zip

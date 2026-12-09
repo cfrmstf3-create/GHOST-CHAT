@@ -1,0 +1,11 @@
+p, user, /api/recommendations/*, *
+p, user, /api/moderation/analyze*, POST
+p, user, /api/moderation/scan-*, POST
+p, user, /api/kvkk/*, *
+p, user, /api/db/*, *
+p, moderator, /api/moderation/*, *
+p, admin, /api/*, *
+p, founder, /api/*, *
+g, moderator, user
+g, admin, moderator
+g, founder, admin

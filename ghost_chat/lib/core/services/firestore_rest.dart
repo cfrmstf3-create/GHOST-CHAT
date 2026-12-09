@@ -10,6 +10,20 @@ import 'mssql_api_service.dart';
 /// `cloud_firestore` eklentisinin yerel desteği olmayan platformlarda (Linux)
 /// Firestore'a doğrudan HTTPS üzerinden erişir. Sertifika sabitleme ve JWT
 /// kimlik doğrulama başlığı içerir.
+class FirestoreReadResult {
+  final Map<String, dynamic>? doc;
+  final bool confirmed;
+  final bool missing;
+  final bool transportFailed;
+
+  const FirestoreReadResult({
+    this.doc,
+    this.confirmed = false,
+    this.missing = false,
+    this.transportFailed = false,
+  });
+}
+
 class FirestoreRest {
   static const String apiKey = 'AIzaSyCck-ZZg8qWRthly8gs4JSQbF9M8_AYkIQ';
   static const String projectId = 'ghost-chat-ae9f9';
@@ -20,19 +34,32 @@ class FirestoreRest {
   static http.Client get _client => SecureHttp.client;
   static const _timeout = Duration(seconds: 15);
 
-  /// 429 Quota Exceeded koruması (circuit breaker)
+  /// 429 Quota Exceeded koruması (circuit breaker + yerel sorgu önbelleği)
   static DateTime? _quotaCooldownUntil;
+  static const Duration _queryCacheTtl = Duration(seconds: 15);
+  static final Map<String, ({List<Map<String, dynamic>> rows, DateTime at})>
+      _queryCache = {};
+
   static bool get isQuotaBlocked =>
       _quotaCooldownUntil != null &&
       DateTime.now().isBefore(_quotaCooldownUntil!);
 
   static void _handleResponseCode(int code, String action) {
     if (code == 429) {
-      _quotaCooldownUntil = DateTime.now().add(const Duration(seconds: 45));
+      _quotaCooldownUntil = DateTime.now().add(const Duration(seconds: 180));
       debugPrint(
-          'FirestoreRest: 429 Kota aşıldı ($action). 45 saniye soğuma başlatıldı.');
+          'FirestoreRest: 429 Kota aşıldı ($action). 180 saniye soğuma başlatıldı (önbellek devrede).');
     }
   }
+
+  static String _cacheKey(
+    String collection,
+    List<List<dynamic>> where,
+    String? orderBy,
+    bool descending,
+    int? limit,
+  ) =>
+      '$collection|${jsonEncode(where)}|${orderBy ?? ''}|$descending|${limit ?? 0}';
 
   static Future<Map<String, String>> _headers() async {
     final token = await AuthTokenManager.instance.getValidIdToken();
@@ -109,12 +136,35 @@ class FirestoreRest {
   // ───────────────────────── CRUD ─────────────────────────
 
   static Future<Map<String, dynamic>?> getDoc(
-      String collection, String id) async {
-    if (MssqlApiService.handlesCollection(collection)) {
+    String collection,
+    String id, {
+    bool firestoreOnly = false,
+  }) async {
+    final result = await getDocResult(
+      collection,
+      id,
+      firestoreOnly: firestoreOnly,
+    );
+    return result.doc;
+  }
+
+  /// Firestore okumasının sonucunu ayırır: doküman, bilinçli yokluk (404)
+  /// veya taşıma hatası. E2EE anahtarı yokluğu ile ağ hatasını karıştırmamak
+  /// için kullanılır.
+  static Future<FirestoreReadResult> getDocResult(
+    String collection,
+    String id, {
+    bool firestoreOnly = false,
+  }) async {
+    if (!firestoreOnly && MssqlApiService.handlesCollection(collection)) {
       final sqlDoc = await MssqlApiService.getDoc(collection, id);
-      if (sqlDoc != null) return sqlDoc;
+      if (sqlDoc != null) {
+        return FirestoreReadResult(doc: sqlDoc, confirmed: true);
+      }
     }
-    if (isQuotaBlocked) return null;
+    if (isQuotaBlocked) {
+      return const FirestoreReadResult(transportFailed: true);
+    }
     try {
       final headers = await _headers();
       final res = await _client
@@ -122,20 +172,31 @@ class FirestoreRest {
               headers: headers)
           .timeout(_timeout);
       _handleResponseCode(res.statusCode, 'getDoc $collection/$id');
-      if (res.statusCode != 200) return null;
-      return _decodeDoc(jsonDecode(res.body));
+      if (res.statusCode == 404) {
+        return const FirestoreReadResult(confirmed: true, missing: true);
+      }
+      if (res.statusCode != 200) {
+        return const FirestoreReadResult(transportFailed: true);
+      }
+      return FirestoreReadResult(
+        doc: _decodeDoc(jsonDecode(res.body)),
+        confirmed: true,
+      );
     } catch (e) {
       debugPrint('FirestoreRest.getDoc $collection/$id: $e');
-      return null;
+      return const FirestoreReadResult(transportFailed: true);
     }
   }
 
   /// Dokümanı yazar. [merge] true ise yalnızca verilen alanlar güncellenir.
+  /// [firestoreOnly] true ise MSSQL katmanı atlanır; açık anahtar her iki
+  /// depoya da yazılabilsin diye kullanılır.
   static Future<bool> setDoc(
       String collection, String id, Map<String, dynamic> data,
-      {bool merge = false}) async {
-    if (MssqlApiService.handlesCollection(collection)) {
-      final ok = await MssqlApiService.setDoc(collection, id, data, merge: merge);
+      {bool merge = false, bool firestoreOnly = false}) async {
+    if (!firestoreOnly && MssqlApiService.handlesCollection(collection)) {
+      final ok =
+          await MssqlApiService.setDoc(collection, id, data, merge: merge);
       if (ok) return true;
     }
     if (isQuotaBlocked) return false;
@@ -257,8 +318,10 @@ class FirestoreRest {
     String? orderBy,
     bool descending = false,
     int? limit,
+    bool firestoreOnly = false,
   }) async {
-    if (MssqlApiService.handlesCollection(collection) &&
+    if (!firestoreOnly &&
+        MssqlApiService.handlesCollection(collection) &&
         !MssqlApiService.isTemporarilyUnavailable) {
       final rows = await MssqlApiService.query(
         collection,
@@ -269,7 +332,13 @@ class FirestoreRest {
       );
       if (rows.isNotEmpty) return rows;
     }
-    if (isQuotaBlocked) return [];
+    final key = _cacheKey(collection, where, orderBy, descending, limit);
+    final cached = _queryCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _queryCacheTtl) {
+      return cached.rows;
+    }
+    if (isQuotaBlocked) return cached?.rows ?? [];
     const ops = {
       '==': 'EQUAL',
       '<': 'LESS_THAN',
@@ -318,7 +387,118 @@ class FirestoreRest {
       if (res.statusCode != 200) {
         debugPrint(
             'FirestoreRest.query $collection ${res.statusCode}: ${res.body}');
-        return [];
+        return cached?.rows ?? [];
+      }
+      final list = jsonDecode(res.body) as List;
+      final rows = list
+          .where((e) => e is Map && e['document'] != null)
+          .map((e) => _decodeDoc(Map<String, dynamic>.from(e['document'])))
+          .toList();
+      if (_queryCache.length > 120) _queryCache.clear();
+      _queryCache[key] = (rows: rows, at: DateTime.now());
+      return rows;
+    } catch (e) {
+      debugPrint('FirestoreRest.query $collection: $e');
+      return cached?.rows ?? [];
+    }
+  }
+
+  /// Tüm eşleşen belgeleri sayfa sayfa çeker.
+  ///
+  /// İlk sayfa hata verirse `null` döner; boş sohbet ile ağ hatası karışmaz.
+  /// Sonraki bir sayfa koparsa eldeki satırlar `complete: false` ile döner.
+  static Future<({List<Map<String, dynamic>> rows, bool complete})?> queryAll(
+    String collection, {
+    List<List<dynamic>> where = const [],
+    int pageSize = 250,
+  }) async {
+    final out = <Map<String, dynamic>>[];
+    String? afterId;
+    for (var page = 0; page < 40; page++) {
+      final rows = await _queryPage(
+        collection,
+        where: where,
+        limit: pageSize,
+        startAfterId: afterId,
+      );
+      if (rows == null) {
+        if (page == 0) return null;
+        return (rows: out, complete: false);
+      }
+      out.addAll(rows);
+      if (rows.length < pageSize) return (rows: out, complete: true);
+      final next = '${rows.last['_docId'] ?? ''}';
+      if (next.isEmpty || next == afterId) {
+        return (rows: out, complete: false);
+      }
+      afterId = next;
+    }
+    return (rows: out, complete: false);
+  }
+
+  static Future<List<Map<String, dynamic>>?> _queryPage(
+    String collection, {
+    required List<List<dynamic>> where,
+    required int limit,
+    String? startAfterId,
+  }) async {
+    if (isQuotaBlocked) return null;
+    const ops = {
+      '==': 'EQUAL',
+      '<': 'LESS_THAN',
+      '<=': 'LESS_THAN_OR_EQUAL',
+      '>': 'GREATER_THAN',
+      '>=': 'GREATER_THAN_OR_EQUAL',
+      'array-contains': 'ARRAY_CONTAINS',
+      'in': 'IN',
+    };
+    final filters = where
+        .map((w) => {
+              'fieldFilter': {
+                'field': {'fieldPath': w[0]},
+                'op': ops[w[1]],
+                'value': encodeValue(w[2]),
+              }
+            })
+        .toList();
+    final sq = <String, dynamic>{
+      'from': [
+        {'collectionId': collection}
+      ],
+      if (filters.length == 1) 'where': filters.first,
+      if (filters.length > 1)
+        'where': {
+          'compositeFilter': {'op': 'AND', 'filters': filters}
+        },
+      'orderBy': [
+        {
+          'field': {'fieldPath': '__name__'},
+          'direction': 'ASCENDING'
+        }
+      ],
+      'limit': limit,
+      if (startAfterId != null && startAfterId.isNotEmpty)
+        'startAt': {
+          'values': [
+            {
+              'referenceValue':
+                  'projects/$projectId/databases/(default)/documents/$collection/$startAfterId'
+            }
+          ],
+          'before': false,
+        },
+    };
+    try {
+      final headers = await _headers();
+      final res = await _client
+          .post(Uri.parse('$_base:runQuery?key=$apiKey'),
+              headers: headers, body: jsonEncode({'structuredQuery': sq}))
+          .timeout(_timeout);
+      _handleResponseCode(res.statusCode, 'queryAll $collection');
+      if (res.statusCode != 200) {
+        debugPrint(
+            'FirestoreRest.queryAll $collection ${res.statusCode}: ${res.body}');
+        return null;
       }
       final list = jsonDecode(res.body) as List;
       return list
@@ -326,8 +506,8 @@ class FirestoreRest {
           .map((e) => _decodeDoc(Map<String, dynamic>.from(e['document'])))
           .toList();
     } catch (e) {
-      debugPrint('FirestoreRest.query $collection: $e');
-      return [];
+      debugPrint('FirestoreRest.queryAll $collection: $e');
+      return null;
     }
   }
 
@@ -353,10 +533,17 @@ class FirestoreRest {
   }) async {
     if (MssqlApiService.handlesCollection('$parent/$collection') &&
         !MssqlApiService.isTemporarilyUnavailable) {
-      final rows = await MssqlApiService.queryUnder(parent, collection, limit: limit);
+      final rows =
+          await MssqlApiService.queryUnder(parent, collection, limit: limit);
       if (rows.isNotEmpty) return rows;
     }
-    if (isQuotaBlocked) return [];
+    final key = _cacheKey('$parent/$collection', const [], null, false, limit);
+    final cached = _queryCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.at) < _queryCacheTtl) {
+      return cached.rows;
+    }
+    if (isQuotaBlocked) return cached?.rows ?? [];
     final sq = <String, dynamic>{
       'from': [
         {'collectionId': collection}

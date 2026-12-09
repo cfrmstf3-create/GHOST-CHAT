@@ -110,7 +110,8 @@ class VoiceMeshService extends ChangeNotifier {
     if (!_usingSfu || !LiveKitBridgeService.instance.isConnected) return;
     var changed = false;
     for (final peer in _peers.values) {
-      final stream = LiveKitBridgeService.instance.remoteVideoStreamOf(peer.uid);
+      final stream =
+          LiveKitBridgeService.instance.remoteVideoStreamOf(peer.uid);
       if (peer.renderer.srcObject != stream) {
         peer.renderer.srcObject = stream;
         changed = true;
@@ -133,12 +134,46 @@ class VoiceMeshService extends ChangeNotifier {
   String _watchUrl = '';
   String _watchTitle = '';
   DateTime? _watchUpdatedAt;
+  String? _whisperTargetUid;
+  String _whisperTargetName = '';
   bool get pushToTalk => _pushToTalk;
   bool get isPttTalking => _pttActive;
   bool get isMuted => _muted;
   bool get proximityAudio => _proximityAudio;
   String get watchUrl => _watchUrl;
   String get watchTitle => _watchTitle;
+  String? get whisperTargetUid => _whisperTargetUid;
+  String get whisperTargetName => _whisperTargetName;
+  bool get isWhispering =>
+      _whisperTargetUid != null && _whisperTargetUid!.isNotEmpty;
+
+  /// Fısıltı (Whisper): Sesin yalnızca seçili kişiye gitmesini sağlar;
+  /// null verildiğinde tüm odaya normal konuşmaya döner.
+  void setWhisperTarget(String? uid, {String name = ''}) {
+    final clean = uid?.trim();
+    if (clean == null || clean.isEmpty) {
+      _whisperTargetUid = null;
+      _whisperTargetName = '';
+    } else {
+      _whisperTargetUid = clean;
+      _whisperTargetName = name.trim().isEmpty ? clean : name.trim();
+    }
+    for (final entry in _peers.entries) {
+      final pc = entry.value.pc;
+      if (pc == null) continue;
+      final allowAudio =
+          _whisperTargetUid == null || entry.key == _whisperTargetUid;
+      pc.getSenders().then((senders) {
+        for (final s in senders) {
+          final track = s.track;
+          if (track != null && track.kind == 'audio') {
+            track.enabled = !_muted && allowAudio;
+          }
+        }
+      }).catchError((_) {});
+    }
+    notifyListeners();
+  }
 
   void setProximityAudio(bool enabled) {
     _proximityAudio = enabled;
@@ -249,6 +284,7 @@ class VoiceMeshService extends ChangeNotifier {
     _pttActive = active;
     await updateLocalMedia(muted: !active);
   }
+
   bool _cameraOn = false;
   bool _screenOn = false;
   bool _videoAllowed = true;
@@ -308,14 +344,18 @@ class VoiceMeshService extends ChangeNotifier {
     final uid = _myUid;
     if (ch == null || uid == null) return;
     try {
-      await FirestoreRest.setDoc('voice_rooms/$ch/social', uid, {
-        'uid': uid,
-        'emote': _emote,
-        'emoteAt': _emoteAt?.toIso8601String() ?? '',
-        'knock': _knock,
-        'admitUid': _admitUid,
-        'updatedAt': DateTime.now().toIso8601String(),
-      }, merge: true);
+      await FirestoreRest.setDoc(
+          'voice_rooms/$ch/social',
+          uid,
+          {
+            'uid': uid,
+            'emote': _emote,
+            'emoteAt': _emoteAt?.toIso8601String() ?? '',
+            'knock': _knock,
+            'admitUid': _admitUid,
+            'updatedAt': DateTime.now().toIso8601String(),
+          },
+          merge: true);
     } catch (_) {}
   }
 
@@ -401,6 +441,8 @@ class VoiceMeshService extends ChangeNotifier {
     final session = ++_session;
     _joiningId = channelId;
     var openedMic = false;
+    var sfuConnected = false;
+    var roomCommitted = false;
     final resolvedRoomKeyBytes =
         _normalizeRoomKey(roomKeyBytes, roomKey) ?? _roomKeyBytes;
     final resolvedPeerE2ee = enableE2ee || _enablePeerE2EE;
@@ -408,8 +450,14 @@ class VoiceMeshService extends ChangeNotifier {
       final others = await _countActiveOthers(channelId, uid);
       if (session != _session) return;
 
-      var sfuConnected = false;
-      if (VoiceFxService.instance.isSfuEnabled) {
+      final sfuEnabled = VoiceFxService.instance.isSfuEnabled;
+      // Avoid creating an SFU session for a room that is already at its hard limit.
+      if (sfuEnabled && !VoiceRoomPolicy.canJoin(others, sfuActive: true)) {
+        throw const VoiceRoomFullException(
+          VoiceRoomPolicy.sfuMaxParticipants,
+        );
+      }
+      if (sfuEnabled) {
         sfuConnected = await LiveKitBridgeService.instance.connectToRoom(
           roomName: channelId,
           displayName: name,
@@ -453,6 +501,7 @@ class VoiceMeshService extends ChangeNotifier {
       _usingSfu = sfuConnected;
       _channelId = channelId;
       _myUid = uid;
+      roomCommitted = true;
       _myName = name;
       _myAvatar = avatar;
       _muted = muted;
@@ -499,6 +548,22 @@ class VoiceMeshService extends ChangeNotifier {
         if (session != _session) return;
         _publishPresence();
       });
+    } catch (e) {
+      debugPrint('VoiceMesh: odaya katılım tamamlanamadı: $e');
+      if (session == _session) {
+        if (roomCommitted) {
+          await _dropRoom();
+        } else {
+          if (sfuConnected) {
+            await LiveKitBridgeService.instance.disconnect();
+          }
+          if (openedMic && _ownsLocalAudioStream) {
+            await _releaseMic(_localAudioStream);
+            _ownsLocalAudioStream = false;
+          }
+        }
+      }
+      rethrow;
     } finally {
       if (_joiningId == channelId && session == _session) {
         _joiningId = null;
@@ -655,8 +720,7 @@ class VoiceMeshService extends ChangeNotifier {
   }
 
   double _volumeFor(double x, double y) {
-    final level =
-        _proximityAudio ? computeProximityGain(_x, _y, x, y) : 1.0;
+    final level = _proximityAudio ? computeProximityGain(_x, _y, x, y) : 1.0;
     return (level * AppDataService.instance.speakerGain).toDouble();
   }
 
@@ -1046,7 +1110,8 @@ class VoiceMeshService extends ChangeNotifier {
       try {
         await pc.dispose();
       } catch (_) {}
-      throw StateError('VoiceMesh: oda veya eş değiştiği için bağlantı iptal edildi');
+      throw StateError(
+          'VoiceMesh: oda veya eş değiştiği için bağlantı iptal edildi');
     }
     if (peer.pc != null) {
       try {
@@ -1067,11 +1132,13 @@ class VoiceMeshService extends ChangeNotifier {
         ? await pc.addTransceiver(
             track: audioTrack,
             kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
-            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            init:
+                RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
           )
         : await pc.addTransceiver(
             kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
-            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            init:
+                RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
           );
     peer.audioSender = audioTx.sender;
 
@@ -1083,11 +1150,13 @@ class VoiceMeshService extends ChangeNotifier {
         ? await pc.addTransceiver(
             track: videoTrack,
             kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
-            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            init:
+                RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
           )
         : await pc.addTransceiver(
             kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
-            init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+            init:
+                RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
           );
     peer.videoSender = videoTx.sender;
 

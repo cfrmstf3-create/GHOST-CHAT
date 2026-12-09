@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../admin/presentation/pages/admin_panel_view.dart';
 import 'server_common.dart';
 
 class DiscordCreateServerDialog extends StatefulWidget {
@@ -21,6 +22,7 @@ class _DiscordCreateServerDialogState extends State<DiscordCreateServerDialog> {
 
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _descCtrl = TextEditingController();
+  final TextEditingController _firstMemberCtrl = TextEditingController();
   final TextEditingController _customBannerUrlCtrl = TextEditingController();
 
   String _selectedEmoji = '👾';
@@ -102,6 +104,7 @@ class _DiscordCreateServerDialogState extends State<DiscordCreateServerDialog> {
   void dispose() {
     _nameCtrl.dispose();
     _descCtrl.dispose();
+    _firstMemberCtrl.dispose();
     _customBannerUrlCtrl.dispose();
     super.dispose();
   }
@@ -197,9 +200,63 @@ class _DiscordCreateServerDialogState extends State<DiscordCreateServerDialog> {
     }
   }
 
-  void _submitCreate() {
+  Future<void> _submitCreate() async {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
+
+    final firstMember = _firstMemberCtrl.text.trim().replaceFirst('@', '');
+    if (firstMember.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Sunucu kurmak için en az 1 kişi (@kullaniciadi) eklemelisin (min. 2 kişi).',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final currentUid = AppDataService.instance.currentUser.uid;
+    final ownedCount = AppDataService.instance
+        .getServers()
+        .where((s) => s.ownerId == currentUid)
+        .length;
+    final isAdmin = await AdminPanelView.isCurrentUserAdmin();
+    final maxAllowed = isAdmin ? 50 : 3;
+    if (!mounted) return;
+    if (ownedCount >= maxAllowed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isAdmin
+                ? 'Yönetici sunucu limitine ($maxAllowed) ulaştın.'
+                : 'Normal kullanıcılar en fazla 3 sunucu kurabilir.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final matches = await AppDataService.instance.searchUsers(firstMember);
+    if (!mounted) return;
+    final lowerTarget = firstMember.toLowerCase();
+    final invited = matches.where((u) => u.uid != currentUid).toList();
+    final exactMatch = invited.where(
+      (u) => u.username.toLowerCase() == lowerTarget,
+    );
+    final selectedMember = exactMatch.isNotEmpty
+        ? exactMatch.first
+        : (invited.isNotEmpty ? invited.first : null);
+    if (selectedMember == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '@$firstMember kullanıcısı bulunamadı. Geçerli bir GHOST CHAT kullanıcı adı gir.',
+          ),
+        ),
+      );
+      return;
+    }
 
     final channels = _getChannelsForTemplate(_selectedTemplateKey);
 
@@ -211,6 +268,7 @@ class _DiscordCreateServerDialogState extends State<DiscordCreateServerDialog> {
       imageUrl: _selectedImageUrl,
       bannerUrl: _selectedBannerUrl,
       customChannels: channels,
+      initialMemberIds: [selectedMember.uid],
     );
 
     Navigator.of(context).pop();
@@ -792,9 +850,16 @@ class _DiscordCreateServerDialogState extends State<DiscordCreateServerDialog> {
           maxLines: 3,
           minLines: 2,
         ),
+        const SizedBox(height: 14),
+        // Zorunlu ilk üye (Min. 2 kişilik sunucu)
+        GhostTextField(
+          controller: _firstMemberCtrl,
+          label: 'İlk Üye Daveti (Zorunlu · Min. 2 Kişi)',
+          hint: '@arkadas_kullaniciadi',
+        ),
         const SizedBox(height: 12),
         Text(
-          'Bir sunucu oluşturarak GHOST CHAT Topluluk Kuralları\'nı kabul etmiş olursun.',
+          'Normal kullanıcılar en fazla 3 sunucu açabilir. Bir sunucu oluşturarak GHOST CHAT Topluluk Kuralları\'nı kabul etmiş olursun.',
           style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
         ),
       ],

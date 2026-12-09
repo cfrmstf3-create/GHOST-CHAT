@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_windowmanager/flutter_windowmanager.dart';
 
 /// Ekran görüntüsü ve ekran kaydı koruması.
 ///
@@ -39,15 +38,7 @@ class ScreenshotService extends ChangeNotifier {
 
   Future<void> _applyNative(bool enable) async {
     try {
-      if (!kIsWeb && Platform.isAndroid) {
-        if (enable) {
-          await FlutterWindowManager.addFlags(FlutterWindowManager.FLAG_SECURE);
-        } else {
-          await FlutterWindowManager.clearFlags(FlutterWindowManager.FLAG_SECURE);
-        }
-        return;
-      }
-      if (!kIsWeb && (Platform.isWindows || Platform.isMacOS)) {
+      if (!kIsWeb && (Platform.isAndroid || Platform.isWindows || Platform.isMacOS)) {
         await _channel.invokeMethod('setSecure', {'enable': enable});
       }
     } catch (e) {

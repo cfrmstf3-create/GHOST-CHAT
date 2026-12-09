@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from moderation_model import active_ml_backend, predict_moderation
 from noise_suppression import denoise_pcm16_base64
+from vision_guard import analyze_image_base64, installed_models_status
 
 app = FastAPI(title="Ghost Chat Python ML & Business Logic API", version="4.0.0")
 
@@ -24,6 +25,10 @@ METRICS = {
 
 class ModerateRequest(BaseModel):
     text: str = Field(default="", max_length=4000)
+
+
+class ModerateImageRequest(BaseModel):
+    image_b64: str = Field(..., max_length=2_000_000)
 
 
 class DenoiseRequest(BaseModel):
@@ -45,6 +50,7 @@ def health():
         "service": "ghost-python-ml-api",
         "ml_backend": active_ml_backend(),
         "audio_dsp": "krisp-rnnoise-spectral-gate",
+        "vision_models": installed_models_status(),
     }
 
 
@@ -74,6 +80,12 @@ def moderate(req: ModerateRequest):
         "reasons": pred.reasons,
         "backend": pred.backend,
     }
+
+
+@app.post("/v1/moderate/image")
+def moderate_image(req: ModerateImageRequest):
+    METRICS["moderate_requests"] += 1
+    return analyze_image_base64(req.image_b64)
 
 
 @app.post("/v1/audio/denoise")

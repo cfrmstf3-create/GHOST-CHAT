@@ -1,78 +1,34 @@
-## Flutter wrapper
+## Flutter wrapper (required for Flutter JNI / plugin reflection)
 -keep class io.flutter.app.** { *; }
 -keep class io.flutter.plugin.** { *; }
 -keep class io.flutter.util.** { *; }
 -keep class io.flutter.view.** { *; }
--keep class io.flutter.** { *; }
+-keep class io.flutter.embedding.** { *; }
 -keep class io.flutter.plugins.** { *; }
--keep class com.google.firebase.** { *; }
--keepattributes *Annotation*
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 
-## Firebase
--keep class com.google.firebase.** { *; }
--keep class com.google.android.gms.** { *; }
--dontwarn com.google.firebase.**
--dontwarn com.google.android.gms.**
-
-## Firestore
--keep class com.google.firebase.firestore.** { *; }
--keep class com.google.firestore.** { *; }
--keepclassmembers class com.google.firebase.firestore.** { *; }
-
-## Firebase Auth
--keep class com.google.firebase.auth.** { *; }
--keepclassmembers class com.google.firebase.auth.** { *; }
-
-## Firebase Storage
--keep class com.google.firebase.storage.** { *; }
--keepclassmembers class com.google.firebase.storage.** { *; }
-
-## Gson
--keepattributes Signature
--keepattributes *Annotation*
--dontwarn sun.misc.**
--keep class com.google.gson.** { *; }
--keep class * implements com.google.gson.TypeAdapter
--keep class * implements com.google.gson.TypeAdapterFactory
--keep class * implements com.google.gson.JsonSerializer
--keep class * implements com.google.gson.JsonDeserializer
-
-## OkHttp
--dontwarn okhttp3.**
--dontwarn okio.**
--keep class okhttp3.** { *; }
--keep interface okhttp3.** { *; }
-
-## Kotlin
--keep class kotlin.** { *; }
--keep class kotlin.Metadata { *; }
--dontwarn kotlin.**
--keepclassmembers class **$WhenMappings {
-    <fields>;
-}
--keepclassmembers class kotlin.Metadata {
-    public <methods>;
-}
-
-## AndroidX
--keep class androidx.** { *; }
--keep interface androidx.** { *; }
--dontwarn androidx.**
--dontwarn com.google.android.play.core.**
-
-## WebRTC
+## WebRTC native JNI bindings
 -keep class org.webrtc.** { *; }
--dontwarn org.webrtc.**
 -keep class com.cloudwebrtc.webrtc.** { *; }
+-dontwarn org.webrtc.**
 -dontwarn com.cloudwebrtc.webrtc.**
 
-## İyzico Payment Integration
+## Iyzico Payment Integration
 -keep class com.iyzipay.** { *; }
 
-## Aggressive Optimization Flags for 80%+ Obfuscation
+## Suppress harmless third-party lint warnings (consumer rules from Firebase/GMS/AndroidX/OkHttp/Gson are merged automatically by R8)
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.android.play.core.**
+-dontwarn androidx.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn sun.misc.**
+-dontwarn kotlin.**
+
+## R8 Obfuscation & Optimization (raises DEX obfuscation well above Play Console 25% threshold)
 -repackageclasses 'o'
 -allowaccessmodification
--overloadaggressively
 
 ## Strip debug logs in release builds
 -assumenosideeffects class android.util.Log {
@@ -80,7 +36,3 @@
     public static *** v(...);
     public static *** i(...);
 }
-
-## Safe optimizations
--optimizations !code/simplification/arithmetic,!code/simplification/cast,!field/*,!class/merging/*
--optimizationpasses 5

@@ -4046,8 +4046,14 @@ class AppDataService extends ChangeNotifier {
     String? bannerUrl,
     List<String>? tags,
     List<Map<String, String>>? customChannels,
+    List<String>? initialMemberIds,
   }) {
     final user = currentUser;
+    final extraMemberIds = (initialMemberIds ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && e != user.uid)
+        .toSet()
+        .toList();
     final serverId = 'srv_${DateTime.now().millisecondsSinceEpoch}';
     final meetingCode = (code != null && code.trim().isNotEmpty)
         ? code.trim().toUpperCase()
@@ -4062,7 +4068,7 @@ class AppDataService extends ChangeNotifier {
       createdAt: DateTime.now(),
       code: meetingCode,
       category: category ?? 'Topluluk',
-      memberCount: 1,
+      memberCount: 1 + extraMemberIds.length,
       onlineCount: 1,
       imageUrl: imageUrl,
       bannerUrl: bannerUrl,
@@ -4102,6 +4108,15 @@ class AppDataService extends ChangeNotifier {
       roleIds: const ['owner'],
       joinedAt: DateTime.now(),
     ));
+    for (final memberUid in extraMemberIds) {
+      _members.add(GhostMember(
+        userId: memberUid,
+        serverId: serverId,
+        nickname: '',
+        roleIds: const ['member'],
+        joinedAt: DateTime.now(),
+      ));
+    }
 
     final cloudChannels = <Map<String, String>>[];
     for (final ch in _channels.where((c) => c.serverId == serverId)) {
@@ -4122,7 +4137,14 @@ class AppDataService extends ChangeNotifier {
       category: category ?? 'Topluluk',
       code: meetingCode,
       channels: cloudChannels,
-    ).catchError((Object e) {
+    ).then((_) async {
+      for (final memberUid in extraMemberIds) {
+        await FirestoreService.joinServer(
+          serverId: serverId,
+          userId: memberUid,
+        );
+      }
+    }).catchError((Object e) {
       GhostErrorLog.instance.record('Sunucu buluta yazılamadı: $e');
     }));
 

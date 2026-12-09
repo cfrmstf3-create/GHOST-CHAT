@@ -45,7 +45,17 @@ app.set('trust proxy', 1);
 
 // Güvenlik başlıkları
 app.use(helmet({
-  contentSecurityPolicy: false, // İyzico redirect için
+  // The backend returns JSON and redirects to the checkout URL; it does not
+  // host checkout forms, so a restrictive policy does not interfere with iyzico.
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'none'"],
+      formAction: ["'self'"],
+      objectSrc: ["'none'"],
+    },
+  },
   hsts: {
     maxAge: 31536000,
     includeSubDomains: true,
@@ -136,11 +146,16 @@ app.use(speedLimiter);
 
 // Firebase Admin SDK (v14 modular API)
 const hasFirebaseApp = () => getApps().length > 0;
+const firebaseAuthEmulator = Boolean(process.env.FIREBASE_AUTH_EMULATOR_HOST);
 const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || '{}');
-if (Object.keys(serviceAccount).length > 0 && !hasFirebaseApp()) {
+if (firebaseAuthEmulator && process.env.NODE_ENV === 'production') {
+  throw new Error('FIREBASE_AUTH_EMULATOR_HOST cannot be enabled in production.');
+} else if (Object.keys(serviceAccount).length > 0 && !hasFirebaseApp()) {
   initializeApp({
     credential: cert(serviceAccount),
   });
+} else if (firebaseAuthEmulator && process.env.NODE_ENV !== 'production' && !hasFirebaseApp()) {
+  initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'demo-ghost-chat' });
 } else if (!hasFirebaseApp()) {
   console.warn('⚠️ Firebase Admin SDK başlatılamadı - FIREBASE_SERVICE_ACCOUNT eksik');
 }
@@ -152,14 +167,17 @@ const iyzicoSecretKey = process.env.IYZICO_SECRET_KEY || (isProd ? '' : 'sandbox
 const iyzicoUri = process.env.IYZICO_URI || 'https://sandbox-api.iyzipay.com';
 
 if (isProd && (!process.env.IYZICO_API_KEY || !process.env.IYZICO_SECRET_KEY)) {
-  console.error('❌ Production ortamında IYZICO_API_KEY ve IYZICO_SECRET_KEY zorunludur!');
+  console.warn('⚠️ IYZICO_API_KEY/SECRET_KEY eksik — ödeme uçları pasif, GHOST GUARD ve API normal çalışıyor.');
 }
 
-const iyzipay = new Iyzipay({
-  apiKey: iyzicoApiKey,
-  secretKey: iyzicoSecretKey,
-  uri: iyzicoUri,
-});
+const iyzipay =
+  iyzicoApiKey && iyzicoSecretKey
+    ? new Iyzipay({
+        apiKey: iyzicoApiKey,
+        secretKey: iyzicoSecretKey,
+        uri: iyzicoUri,
+      })
+    : null;
 
 // Sabit zamanlı webhook HMAC-SHA256 imza doğrulaması
 function verifyWebhookSignature(rawBody, signature, secretKey = iyzicoSecretKey) {
@@ -221,7 +239,7 @@ function buildHealthPayload() {
       prometheusMetrics: true,
       livekit: Boolean(process.env.LIVEKIT_API_SECRET),
       turn: isTurnConfigured(),
-      fcmPush: hasFirebaseApp(),
+      fcmPush: hasFirebaseApp() && !firebaseAuthEmulator,
     },
   };
 }
@@ -235,6 +253,10 @@ app.use('/api/kvkk', kvkkApiRouter);
 app.use('/api/read-states', readStatesApiRouter);
 app.use('/api/search', searchEsApiRouter);
 app.use('/api/telemetry', telemetryApiRouter);
+const { router: recommendationApiRouter } = require('./routes/recommendationApi');
+const { owaspWafMiddleware } = require('./middleware/ghostGuardWaf');
+app.use('/api', owaspWafMiddleware);
+app.use('/api/recommendations', recommendationApiRouter);
 app.use('/api', rtcApiRouter);
 
 // Health check
@@ -928,6 +950,13 @@ app.post(
   }
 );
 
+// Keep unknown API paths on the same response/header policy as declared routes.
+// Express's default final handler adds a partial `default-src 'none'` CSP that
+// scanners report because it omits non-fallback directives.
+app.use((req, res) => {
+  return res.status(404).json({ success: false, error: 'Not found' });
+});
+
 let server = null;
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
@@ -944,9 +973,9 @@ if (require.main === module) {
   });
   attachWebSocketServer(server);
   server.maxHeadersCount = 100;
-  server.headersTimeout = 60000;
-  server.requestTimeout = 60000;
   server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  server.requestTimeout = 60000;
 }
 
 module.exports = {

@@ -10,7 +10,13 @@ const {
   signLiveKitJwt,
 } = require('../server');
 const { validateCollectionPath, validateDocId } = require('../routes/mssqlApi');
-const { escapeLike, normalizeTr } = require('../db/mssqlRepository');
+const {
+  escapeLike,
+  normalizeTr,
+  foldSearch,
+  searchTokens,
+  foldedColumn,
+} = require('../db/mssqlRepository');
 const { scoreText } = require('../routes/moderationApi');
 const { encodeFrame, decodeFrame } = require('../realtime/binaryFrameCodec');
 const { InMemoryRouter } = require('../realtime/inMemoryRouter');
@@ -36,7 +42,7 @@ function requestJson(server, method, path, { headers = {}, body = null } = {}) {
       (res) => {
         let data = '';
         res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => resolve({ status: res.statusCode, body: data }));
+        res.on('end', () => resolve({ status: res.statusCode, body: data, headers: res.headers }));
       }
     );
     req.on('error', reject);
@@ -71,6 +77,7 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
   try {
     const health = await requestJson(server, 'GET', '/');
     assert.equal(health.status, 200);
+    assert.match(health.headers['content-security-policy'], /frame-ancestors 'none'/);
     const healthJson = JSON.parse(health.body);
     assert.equal(healthJson.status, 'ok');
     assert.equal(typeof healthJson.services.livekit, 'boolean');
@@ -83,6 +90,10 @@ test('HTTP endpoints enforce auth and webhook signature checks', async () => {
 
     const healthAlias = await requestJson(server, 'GET', '/health');
     assert.equal(healthAlias.status, 200);
+
+    const missing = await requestJson(server, 'GET', '/not-a-real-route');
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers['content-security-policy'], /form-action 'self'/);
 
     // Protected endpoints reject unauthenticated requests (401 or 500 if Firebase Admin not configured)
     const payRes = await requestJson(server, 'POST', '/create-payment', {
@@ -155,6 +166,17 @@ test('MSSQL helpers sanitize collection paths, enforce Firebase-only split, LIKE
   assert.equal(validateDocId('bad/id;DROP'), null);
   assert.equal(escapeLike('100%_test[a]'), '100[%][_]test[[]a]');
   assert.equal(normalizeTr('İstanbul IŞIK'), 'istanbul ışık');
+});
+
+test('search folding ignores Turkish case and diacritics', () => {
+  assert.equal(foldSearch('İSTANBUL Işık'), 'istanbul isik');
+  assert.equal(foldSearch('  Çağrı   ÖZGÜR  '), 'cagri ozgur');
+  assert.equal(foldSearch('Café Ñandú'), 'cafe nandu');
+  assert.deepEqual(searchTokens('@Ali  #oyun ali'), ['ali', 'oyun']);
+  assert.deepEqual(searchTokens('   '), []);
+  assert.equal(searchTokens('a b c d e f g').length, 5);
+  // Sütun ifadesi sabit adla üretilir ve noktasız ı'yı i'ye çevirir.
+  assert.match(foldedColumn('username'), /COLLATE Latin1_General_100_CI_AI, N'ı', N'i'\)$/);
 });
 
 test('AI moderation scores crypto scams, phishing bots, and violence accurately', () => {
@@ -299,4 +321,42 @@ test('v4.0.0 Redis cache, Elasticsearch Turkish search, Erlpack ETF and Promethe
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }
+});
+
+test('GHOST GUARD blocks SQLi, XSS, Path Traversal, Session Hijacking and Broken Access Control (Casbin/IDOR)', async () => {
+  const {
+    inspectForWafThreat,
+    verifySessionBinding,
+    revokeUserSessions,
+    clearRevokedUser,
+    checkAccessControl,
+  } = require('../middleware/ghostGuardWaf');
+
+  // 1. SQL Injection, XSS & Path Traversal WAF
+  assert.equal(inspectForWafThreat({ originalUrl: "/api/db?q=' OR 1=1 --" })?.category, 'SQL Injection');
+  assert.equal(inspectForWafThreat({ body: { name: 'a; DROP TABLE users' } })?.category, 'SQL Injection');
+  assert.equal(inspectForWafThreat({ body: { text: '<script>alert(1)</script>' } })?.category, 'XSS');
+  assert.equal(inspectForWafThreat({ originalUrl: '/api/files/../../etc/passwd' })?.category, 'Path Traversal');
+  assert.equal(inspectForWafThreat({ body: { text: 'Merhaba Ghost Chat!' } }), null);
+
+  // 2. Session Hijacking (User-Agent fingerprint mismatch + revocation)
+  clearRevokedUser('u_sess_1');
+  const firstUse = verifySessionBinding({ token: 'tok_abc_123', uid: 'u_sess_1', userAgent: 'GhostChat-Windows/4.3' });
+  assert.equal(firstUse.ok, true);
+  const hijacked = verifySessionBinding({ token: 'tok_abc_123', uid: 'u_sess_1', userAgent: 'AttackerCurl/1.0' });
+  assert.equal(hijacked.ok, false);
+  revokeUserSessions('u_sess_1');
+  const revoked = verifySessionBinding({ token: 'tok_new_456', uid: 'u_sess_1', userAgent: 'GhostChat-Windows/4.3' });
+  assert.equal(revoked.ok, false);
+  clearRevokedUser('u_sess_1');
+
+  // 3. Broken Access Control / IDOR (Casbin RBAC)
+  const userToAdmin = await checkAccessControl({ role: 'user', resource: '/api/admin/users', action: 'DELETE', actorUid: 'u1' });
+  assert.equal(userToAdmin.allowed, false);
+  const idorAttempt = await checkAccessControl({ role: 'user', resource: '/api/db/messages', action: 'DELETE', actorUid: 'u1', ownerUid: 'u2' });
+  assert.equal(idorAttempt.allowed, false);
+  const ownerSelf = await checkAccessControl({ role: 'user', resource: '/api/db/messages', action: 'DELETE', actorUid: 'u1', ownerUid: 'u1' });
+  assert.equal(ownerSelf.allowed, true);
+  const adminAllowed = await checkAccessControl({ role: 'admin', resource: '/api/admin/users', action: 'DELETE', actorUid: 'adm1', ownerUid: 'u2' });
+  assert.equal(adminAllowed.allowed, true);
 });

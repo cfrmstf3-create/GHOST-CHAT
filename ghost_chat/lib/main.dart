@@ -30,6 +30,9 @@ import 'core/services/push_notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Akıcı avatar/medya yüklemesi ve düşük RAM cihazlarda OOM önleme
+  PaintingBinding.instance.imageCache.maximumSize = 200;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 120 * 1024 * 1024;
 
   // Merkezi hata yakalama (Sentry / Backend Telemetri entegrasyonu)
   FlutterError.onError = (FlutterErrorDetails details) {

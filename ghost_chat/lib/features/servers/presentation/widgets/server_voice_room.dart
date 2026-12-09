@@ -60,15 +60,24 @@ class ServerVoiceRoom extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: VoiceMeshService.instance,
+      builder: (context, _) => _buildRoom(context),
+    );
+  }
+
+  Widget _buildRoom(BuildContext context) {
     final l10n = AppL10n.instance;
     final totalActive = 1 + remotePeers.length;
+    final localSpeaking =
+        !isMuted && VoiceMeshService.instance.isSpeaking(user.uid);
     final videoTiles = <Widget>[
       if ((isCameraOn || isScreenSharing) && localRenderer.srcObject != null)
         _ParticipantTile(
           name: user.fullName.isNotEmpty ? user.fullName : user.username,
           avatar: user.profileImageUrl,
           isMe: true,
-          speaking: VoiceMeshService.instance.isSpeaking(user.uid),
+          speaking: localSpeaking,
           isMuted: isMuted,
           isCameraOn: isCameraOn,
           isScreenSharing: isScreenSharing,
@@ -691,29 +700,29 @@ class _PushToTalkBar extends StatelessWidget {
                 ),
                 onSelected: (v) => mesh.setPushToTalk(v),
               ),
-              FilterChip(
-                selected: mesh.proximityAudio,
-                label: const Text('3D Mesafe Sesi'),
-                avatar: Icon(
-                  mesh.proximityAudio
-                      ? Icons.spatial_audio_rounded
-                      : Icons.volume_up_rounded,
-                  size: 16,
-                ),
-                onSelected: (v) => mesh.setProximityAudio(v),
-              ),
               if (isAdmin)
+                FilterChip(
+                  selected: mesh.proximityAudio,
+                  label: const Text('3D Mesafe Sesi'),
+                  avatar: Icon(
+                    mesh.proximityAudio
+                        ? Icons.spatial_audio_rounded
+                        : Icons.volume_up_rounded,
+                    size: 16,
+                  ),
+                  onSelected: (v) => mesh.setProximityAudio(v),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.music_note_rounded, size: 16),
+                label: Text(mesh.watchUrl.isEmpty
+                    ? 'Spotify / YouTube Dinle'
+                    : '🎵 ${mesh.watchTitle}'),
+                onPressed: () => _showWatchTogetherDialog(context),
+              ),
+              if (mesh.watchUrl.isNotEmpty)
                 ActionChip(
-                  avatar: const Icon(Icons.live_tv_rounded, size: 16),
-                  label: Text(mesh.watchUrl.isEmpty
-                      ? 'Birlikte İzle'
-                      : '🎬 ${mesh.watchTitle}'),
-                  onPressed: () => _showWatchTogetherDialog(context),
-                )
-              else if (mesh.watchUrl.isNotEmpty)
-                ActionChip(
-                  avatar: const Icon(Icons.live_tv_rounded, size: 16),
-                  label: Text('🎬 ${mesh.watchTitle} (Aç)'),
+                  avatar: const Icon(Icons.open_in_new_rounded, size: 16),
+                  label: const Text('Aç & Dinle'),
                   onPressed: () {
                     final uri = Uri.tryParse(mesh.watchUrl);
                     if (uri != null) {
@@ -721,27 +730,37 @@ class _PushToTalkBar extends StatelessWidget {
                     }
                   },
                 ),
+              ActionChip(
+                avatar: Icon(
+                  mesh.isWhispering
+                      ? Icons.hearing_rounded
+                      : Icons.record_voice_over_rounded,
+                  size: 16,
+                  color: mesh.isWhispering ? const Color(0xFF22C55E) : null,
+                ),
+                label: Text(
+                  mesh.isWhispering
+                      ? '🤫 ${mesh.whisperTargetName} (Bitir)'
+                      : '🤫 Fısıltı (Whisper)',
+                ),
+                onPressed: () {
+                  if (mesh.isWhispering) {
+                    mesh.setWhisperTarget(null);
+                  } else {
+                    _showWhisperPickerDialog(context);
+                  }
+                },
+              ),
               if (isAdmin)
                 ListenableBuilder(
                   listenable: VoiceFxService.instance,
                   builder: (context, _) {
                     final fx = VoiceFxService.instance;
-                    return Wrap(
-                      spacing: 8,
-                      children: [
-                        ActionChip(
-                          avatar: Text(fx.preset.emoji,
-                              style: const TextStyle(fontSize: 14)),
-                          label: Text('Ses: ${fx.preset.label}'),
-                          onPressed: () => _showVoiceFxDialog(context),
-                        ),
-                        ActionChip(
-                          avatar:
-                              const Text('🎺', style: TextStyle(fontSize: 14)),
-                          label: const Text('Komik Sesler'),
-                          onPressed: () => _showFunnySoundboardDialog(context),
-                        ),
-                      ],
+                    return ActionChip(
+                      avatar: Text(fx.preset.emoji,
+                          style: const TextStyle(fontSize: 14)),
+                      label: Text('Ses: ${fx.preset.label}'),
+                      onPressed: () => _showVoiceFxDialog(context),
                     );
                   },
                 ),
@@ -788,7 +807,7 @@ Future<void> _showWatchTogetherDialog(BuildContext context) async {
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Text(
-        'Birlikte İzle (Watch-Together)',
+        '🎵 Ortak Spotify / YouTube Dinle',
         style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
       ),
       content: Column(
@@ -797,16 +816,16 @@ Future<void> _showWatchTogetherDialog(BuildContext context) async {
           TextField(
             controller: titleCtrl,
             decoration: const InputDecoration(
-              labelText: 'Başlık (isteğe bağlı)',
-              hintText: 'Örn. Lo-Fi Kamp Ateşi',
+              labelText: 'Şarkı / Video Başlığı (isteğe bağlı)',
+              hintText: 'Örn. Gece Lo-Fi · Spotify',
             ),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: urlCtrl,
             decoration: const InputDecoration(
-              labelText: 'YouTube veya Video Bağlantısı',
-              hintText: 'https://youtube.com/...',
+              labelText: 'Spotify veya YouTube Bağlantısı',
+              hintText: 'https://open.spotify.com/... veya https://youtube.com/...',
             ),
           ),
         ],
@@ -837,19 +856,73 @@ Future<void> _showWatchTogetherDialog(BuildContext context) async {
         ),
         FilledButton(
           onPressed: () {
-            final raw = urlCtrl.text.trim();
-            if (raw.startsWith('https://') || raw.startsWith('http://')) {
-              mesh.setWatchTogether(url: raw, title: titleCtrl.text);
+            var raw = urlCtrl.text.trim();
+            if (raw.isEmpty) return;
+            if (!raw.startsWith('https://') && !raw.startsWith('http://')) {
+              raw = 'https://$raw';
+            }
+            final uri = Uri.tryParse(raw);
+            if (uri != null && uri.host.isNotEmpty) {
+              mesh.setWatchTogether(
+                url: raw,
+                title: titleCtrl.text.trim().isEmpty
+                    ? uri.host
+                    : titleCtrl.text.trim(),
+              );
+              launchUrl(uri, mode: LaunchMode.externalApplication);
               Navigator.of(ctx).pop();
             }
           },
-          child: const Text('Paylaş'),
+          child: const Text('Paylaş & Aç'),
         ),
       ],
     ),
   );
   urlCtrl.dispose();
   titleCtrl.dispose();
+}
+
+Future<void> _showWhisperPickerDialog(BuildContext context) async {
+  final mesh = VoiceMeshService.instance;
+  final peers = mesh.peers;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        '🤫 Fısıltı (Tek Kişiye Konuş)',
+        style: TextStyle(color: AppColors.textPrimary, fontSize: 16),
+      ),
+      content: peers.isEmpty
+          ? Text(
+              'Odada fısıldayabileceğin başka bir katılımcı yok.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final p in peers)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.hearing_rounded, size: 18),
+                    title: Text(p.name.isNotEmpty ? p.name : p.uid),
+                    subtitle: const Text('Sesin sadece bu kişiye gider'),
+                    onTap: () {
+                      mesh.setWhisperTarget(p.uid, name: p.name);
+                      Navigator.of(ctx).pop();
+                    },
+                  ),
+              ],
+            ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('Kapat'),
+        ),
+      ],
+    ),
+  );
 }
 
 Future<void> _showVoiceFxDialog(BuildContext context) async {
@@ -929,42 +1002,6 @@ Future<void> _showVoiceFxDialog(BuildContext context) async {
           ],
         );
       },
-    ),
-  );
-}
-
-Future<void> _showFunnySoundboardDialog(BuildContext context) async {
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: Text('🎺 Komik Ses Paneli (Soundboard)',
-          style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
-      content: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final sound in VoiceFxService.funnySounds)
-            ActionChip(
-              backgroundColor: AppColors.surfaceAlt,
-              avatar: Text(sound.emoji, style: const TextStyle(fontSize: 15)),
-              label: Text(sound.label),
-              onPressed: () {
-                VoiceMeshService.instance.setRoomCue(
-                  emote: '${sound.emoji} ${sound.label}',
-                );
-                showGhostToast(context, '${sound.emoji} ${sound.label} çalındı!');
-              },
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('Kapat'),
-        ),
-      ],
     ),
   );
 }

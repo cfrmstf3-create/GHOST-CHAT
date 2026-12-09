@@ -1,15 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:mime/mime.dart';
 import '../../firebase_options.dart';
 import '../security/auth_token_manager.dart';
+import '../security/explicit_content_guard.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
 import '../security/watermark_service.dart';
 import 'app_data_service.dart';
+import 'firestore_rest.dart';
+import 'ghost_guard_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 class MediaService {
@@ -18,6 +23,77 @@ class MediaService {
       'ghost-chat-ae9f9.firebasestorage.app';
 
   static String get _storageBucket => storageBucket;
+
+  static const String _backendBase = String.fromEnvironment(
+    'GHOST_BACKEND_URL',
+    defaultValue: 'https://ghost-chat-backend.onrender.com',
+  );
+
+  /// Katman 2: Backend Multimodal AI Vision (Gemini Vision / OpenAI Omni Moderation).
+  static Future<ExplicitScanResult?> _scanWithBackendAi(Uint8List bytes) async {
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return null;
+      final thumb = decoded.width > 256
+          ? img.copyResize(decoded, width: 256)
+          : decoded;
+      final jpg = Uint8List.fromList(img.encodeJpg(thumb, quality: 72));
+      final b64 = base64Encode(jpg);
+      final resp = await http
+          .post(
+            Uri.parse('$_backendBase/api/moderation/analyze-media'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'imageBase64': b64, 'mimeType': 'image/jpeg'}),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode != 200) return null;
+      final data = jsonDecode(resp.body) as Map<String, dynamic>;
+      if (data['blocked'] == true) {
+        final provider = '${data['provider'] ?? 'AI'}';
+        final cat = '${data['category'] ?? 'NSFW / Şiddet'}';
+        final reason =
+            '${data['reason'] ?? 'Ghost Guard AI uygunsuz görseli engelledi.'} [$provider]';
+        return ExplicitScanResult(
+          blocked: true,
+          category: cat,
+          reason: reason,
+          score: (data['confidence'] as num?)?.toDouble() ?? 0.95,
+        );
+      }
+    } catch (_) {
+      // Backend çevrimdışıysa cihaz içi Katman 1 sonucuyla devam edilir.
+    }
+    return null;
+  }
+
+  static void _reportBlockedMedia(
+    String category,
+    String reason,
+    String filePath,
+  ) {
+    final user = AppDataService.instance.currentUser;
+    final uid = _resolveAuthenticatedUid() ?? user.uid;
+    final handle = user.username.isNotEmpty ? '@${user.username}' : uid;
+    final baseName = filePath.split(RegExp(r'[\\/]')).last;
+    final detail = '$handle ($uid) · Dosya: $baseName · $reason';
+
+    GhostGuardService.instance.logSecurityEvent(
+      type: 'Engellenen Medya ($category)',
+      details: detail,
+      level: ThreatLevel.dangerous,
+    );
+
+    unawaited(FirestoreRest.addDoc('admin_audit_logs', {
+      'action': 'MEDIA_BLOCKED',
+      'category': category,
+      'adminName': 'GHOST GUARD AI',
+      'targetUid': uid,
+      'targetHandle': handle,
+      'fileName': baseName,
+      'details': detail,
+      'timestamp': DateTime.now().toUtc().toIso8601String(),
+    }).catchError((_) => null));
+  }
 
   /// Kimliği doğrulanmış kullanıcı UID'sini güvenli biçimde çözer.
   static String? _resolveAuthenticatedUid() {
@@ -196,6 +272,24 @@ class MediaService {
       }
 
       final bytes = await fileToUpload.readAsBytes();
+      if (ExplicitContentGuard.textIsExplicit(file.path)) {
+        _reportBlockedMedia(
+          'Müstehcen / Şiddet Dosya Adı',
+          'Yasaklı dosya adı tespit edildi.',
+          file.path,
+        );
+        throw const ExplicitContentException();
+      }
+      final scan = await compute(explicitImageAnalyze, bytes);
+      if (scan.blocked) {
+        _reportBlockedMedia(scan.category, scan.reason, file.path);
+        throw ExplicitContentException(scan.reason, scan.category);
+      }
+      final aiScan = await _scanWithBackendAi(bytes);
+      if (aiScan != null && aiScan.blocked) {
+        _reportBlockedMedia(aiScan.category, aiScan.reason, file.path);
+        throw ExplicitContentException(aiScan.reason, aiScan.category);
+      }
 
       final fileName =
           'media_${DateTime.now().millisecondsSinceEpoch}_${fileToUpload.path.split('/').last.split('\\').last}';
@@ -321,6 +415,8 @@ class MediaService {
       }
 
       return result;
+    } on ExplicitContentException {
+      rethrow;
     } catch (e) {
       debugPrint('MediaService.processAndUploadImage hatası: $e');
       return null;
@@ -337,6 +433,30 @@ class MediaService {
       }
 
       final bytes = await file.readAsBytes();
+      if (ExplicitContentGuard.textIsExplicit(file.path)) {
+        _reportBlockedMedia(
+          'Müstehcen / Şiddet Video',
+          'Yasaklı video dosya adı tespit edildi.',
+          file.path,
+        );
+        throw const ExplicitContentException();
+      }
+      final sample = bytes.length <= 9000000
+          ? bytes
+          : Uint8List.fromList([
+              ...bytes.sublist(0, 8000000),
+              ...bytes.sublist(bytes.length - 1000000),
+            ]);
+      if (await compute(explicitVideoFrameScan, sample)) {
+        _reportBlockedMedia(
+          'Müstehcen / Kanlı Video Karesi',
+          'Video içinde uygunsuz veya şiddet içeren kare tespit edildi.',
+          file.path,
+        );
+        throw const ExplicitContentException(
+          'Ghost Guard uygunsuz/şiddet içeren videoyu engelledi.',
+        );
+      }
       final ext = FileSecurity.extensionOf(file.path);
       final contentType = lookupMimeType(file.path) ?? 'video/mp4';
 
@@ -402,10 +522,78 @@ class MediaService {
         return 'data:$contentType;base64,${base64Encode(bytes)}';
       }
       return null;
+    } on ExplicitContentException {
+      rethrow;
     } catch (e) {
       debugPrint('MediaService.processAndUploadVideo hatası: $e');
       return null;
     }
+  }
+
+  /// `data:audio/...;base64,...` yükünü Storage'a koyar. Kısa kayıtlar olduğu gibi kalır.
+  static Future<String> uploadAudioDataUri(String dataUri) async {
+    if (!dataUri.startsWith('data:audio/') || dataUri.length < 80000) {
+      return dataUri;
+    }
+    final comma = dataUri.indexOf(',');
+    if (comma < 0) return dataUri;
+    final header = dataUri.substring(0, comma);
+    final contentType = header.substring('data:'.length).split(';').first;
+    List<int> bytes;
+    try {
+      bytes = base64Decode(dataUri.substring(comma + 1));
+    } catch (_) {
+      return dataUri;
+    }
+    final ext = contentType.contains('wav')
+        ? 'wav'
+        : contentType.contains('mpeg')
+            ? 'mp3'
+            : 'm4a';
+    final url = await _postStorageBytes(
+      bytes,
+      'voice_${DateTime.now().millisecondsSinceEpoch}.$ext',
+      contentType.isEmpty ? 'audio/mp4' : contentType,
+    );
+    return (url == null || url.isEmpty) ? dataUri : url;
+  }
+
+  static Future<String?> _postStorageBytes(
+    List<int> bytes,
+    String fileName,
+    String contentType,
+  ) async {
+    try {
+      final uid = _resolveAuthenticatedUid();
+      final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final objectPath = buildUploadObjectPath(uid, safeName);
+      final encodedPath = Uri.encodeComponent(objectPath);
+      final idToken = await AuthTokenManager.instance.getValidIdToken();
+      final uri = Uri.parse(
+        'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedPath',
+      );
+      final res = await SecureHttp.client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': contentType,
+              if (idToken != null && idToken.isNotEmpty)
+                'Authorization': 'Bearer $idToken',
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final data = jsonDecode(res.body);
+        return buildDownloadUrl(
+          encodedPath,
+          data is Map ? data['downloadTokens'] : null,
+        );
+      }
+    } catch (e) {
+      debugPrint('MediaService._postStorageBytes: $e');
+    }
+    return null;
   }
 
   /// PDF, ofis ve arşiv dosyasını Storage'a koyar. Satır içi kopya tutulmaz.
@@ -413,7 +601,22 @@ class MediaService {
     try {
       final err = await FileSecurity.validateFileUpload(file);
       if (err != null) throw Exception(err);
+      if (ExplicitContentGuard.textIsExplicit(file.path)) {
+        _reportBlockedMedia(
+          'Müstehcen / Şiddet Dosya',
+          'Yasaklı dosya adı tespit edildi.',
+          file.path,
+        );
+        throw const ExplicitContentException();
+      }
       final bytes = await file.readAsBytes();
+      if (FileSecurity.detectImageMime(bytes) != null) {
+        final scan = await compute(explicitImageAnalyze, bytes);
+        if (scan.blocked) {
+          _reportBlockedMedia(scan.category, scan.reason, file.path);
+          throw ExplicitContentException(scan.reason, scan.category);
+        }
+      }
       final contentType = lookupMimeType(file.path) ?? 'application/octet-stream';
       final uid = _resolveAuthenticatedUid();
       final base = file.path.split(RegExp(r'[\\/]')).last;
@@ -444,6 +647,8 @@ class MediaService {
       }
       debugPrint('Doküman yüklenemedi: ${res.statusCode}');
       return null;
+    } on ExplicitContentException {
+      rethrow;
     } catch (e) {
       debugPrint('MediaService.processAndUploadDocument hatası: $e');
       return null;

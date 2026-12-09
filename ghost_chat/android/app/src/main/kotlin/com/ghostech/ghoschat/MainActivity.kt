@@ -8,8 +8,11 @@ import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.PresetReverb
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -18,9 +21,15 @@ class MainActivity : FlutterActivity() {
 
     private val channelName = "ghost_chat/call_service"
     private val voiceFxChannelName = "ghost_chat/voice_fx"
+    private val screenSecureChannelName = "ghost_chat/screen_secure"
     private var voiceEqualizer: Equalizer? = null
     private var voiceBassBoost: BassBoost? = null
     private var voiceReverb: PresetReverb? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -60,6 +69,24 @@ class MainActivity : FlutterActivity() {
                         val preset = call.argument<String>("preset") ?: "normal"
                         val applied = applyVoiceFxPreset(preset)
                         result.success(applied)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, screenSecureChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setSecure" -> {
+                        val enable = call.argument<Boolean>("enable") ?: false
+                        runOnUiThread {
+                            if (enable) {
+                                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                        }
+                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

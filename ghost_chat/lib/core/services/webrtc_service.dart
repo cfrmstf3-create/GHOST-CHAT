@@ -105,11 +105,16 @@ class WebRTCService {
         'https://ghost-chat-backend-voae.onrender.com/api/turn/credentials',
   );
 
+  static const Duration _turnFastTimeout = Duration(seconds: 3);
+  static const Duration _turnColdStartTimeout = Duration(seconds: 25);
+
   static String _runtimeTurnUrl = '';
   static String _runtimeTurnUsername = '';
   static String _runtimeTurnCredential = '';
   static List<Map<String, dynamic>> _runtimeIceServers = const [];
   static DateTime? _runtimeTurnFetchedAt;
+  static bool _turnEndpointMissing = false;
+  static Future<bool>? _turnLoadInFlight;
 
   /// Çalışma zamanında (ör. uzak yapılandırmadan) TURN sunucusu tanımlamak için.
   static void configureRuntimeTurn({
@@ -130,26 +135,57 @@ class WebRTCService {
     _runtimeTurnCredential = '';
     _runtimeIceServers = const [];
     _runtimeTurnFetchedAt = null;
+    _turnEndpointMissing = false;
+    _turnLoadInFlight = null;
+  }
+
+  /// Derleme zamanı TURN'ü veya backend'den gelen ICE sunucusu var mı?
+  static bool get hasTurnRelay {
+    if (_turnUrl.isNotEmpty || _runtimeTurnUrl.isNotEmpty) return true;
+    return _runtimeIceServers.isNotEmpty;
   }
 
   /// Backend (`/api/turn/credentials`) üzerinden dinamik TURN ICE sunucularını
   /// yükler. `--dart-define=GHOST_TURN_URL` veya manuel `configureRuntimeTurn`
-  /// tanımlıysa istek atmaz. Hata/503 durumunda sessizce STUN + LiveKit SFU
-  /// fallback yoluna devam eder.
+  /// tanımlıysa istek atmaz. 404 (eski backend) oturum boyunca tekrar denenmez.
+  /// Hata/503 durumunda sessizce STUN yoluna devam edilir.
   static Future<bool> ensureRuntimeTurnLoaded({
     http.Client? client,
     Future<String?> Function()? authTokenResolver,
+    Duration? timeout,
   }) async {
     if (_turnUrl.isNotEmpty || _runtimeTurnUrl.isNotEmpty) {
       return true;
     }
+    if (_turnEndpointMissing) return false;
     final fetchedAt = _runtimeTurnFetchedAt;
     if (_runtimeIceServers.isNotEmpty &&
         fetchedAt != null &&
         DateTime.now().difference(fetchedAt) < const Duration(minutes: 10)) {
       return true;
     }
+    final inflight = _turnLoadInFlight;
+    if (inflight != null) return inflight;
+    final future = _fetchRuntimeTurn(
+      client: client,
+      authTokenResolver: authTokenResolver,
+      timeout: timeout ?? _turnFastTimeout,
+    );
+    _turnLoadInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_turnLoadInFlight, future)) {
+        _turnLoadInFlight = null;
+      }
+    }
+  }
 
+  static Future<bool> _fetchRuntimeTurn({
+    http.Client? client,
+    Future<String?> Function()? authTokenResolver,
+    required Duration timeout,
+  }) async {
     String? idToken;
     if (authTokenResolver != null) {
       idToken = await authTokenResolver();
@@ -172,12 +208,14 @@ class WebRTCService {
     final httpClient = client ?? http.Client();
     final shouldClose = client == null;
     try {
-      final resp = await httpClient
-          .get(
-            Uri.parse(_turnEndpoint),
-            headers: {'Authorization': 'Bearer $idToken'},
-          )
-          .timeout(const Duration(seconds: 3));
+      final resp = await httpClient.get(
+        Uri.parse(_turnEndpoint),
+        headers: {'Authorization': 'Bearer $idToken'},
+      ).timeout(timeout);
+      if (resp.statusCode == 404) {
+        _turnEndpointMissing = true;
+        return false;
+      }
       if (resp.statusCode != 200) {
         return false;
       }
@@ -251,6 +289,9 @@ class WebRTCService {
   MediaStream? _screenStream;
   MediaStream? _remoteStream;
   MediaStream? _remoteFallbackStream;
+  MediaStreamTrack? _remoteVideoTrack;
+  MediaStream? _remoteVideoStream;
+  MediaStream? _remoteVideoOwnStream;
 
   String? _callId;
   String? _peerUid;
@@ -260,6 +301,11 @@ class WebRTCService {
   bool _answerHandled = false;
   bool _closed = false;
   bool _forceRelay = false;
+  bool _e2eeConfirmed = false;
+  bool _peerConnected = false;
+
+  /// P2P bağlantısı şu an bağlı mı (SFU geçişi geri alınırken kullanılır)?
+  bool get isPeerConnected => _peerConnected && _pc != null && !_closed;
   final List<Map<String, dynamic>> _pendingRemoteIce = [];
 
   bool _micEnabled = true;
@@ -284,6 +330,14 @@ class WebRTCService {
   Stream<void> get localChanges => _localChangedCtrl.stream;
 
   MediaStream? get remoteStream => _remoteStream;
+
+  /// Karşı tarafın video alıcısındaki track (kamera veya ekran paylaşımı).
+  /// Ekran paylaşımı / kamera `replaceTrack` ile değiştiğinde aynı kalır;
+  /// görüntüleyici doğrudan bu track'e bağlanır.
+  MediaStreamTrack? get remoteVideoTrack => _remoteVideoTrack;
+
+  /// Uzak video track'ini KESİN içeren akış (renderer bunu kullanmalı).
+  MediaStream? get remoteVideoStream => _remoteVideoStream;
   MediaStream? get cameraStream => _cameraStream;
   MediaStream? get screenStream => _screenStream;
   RemoteMediaState get remoteState => _remoteState;
@@ -296,11 +350,53 @@ class WebRTCService {
   bool get isFrontCamera => _facingMode == 'user';
   bool get isRelayOnly => _forceRelay;
 
+  /// İki taraf offer/answer ile FrameCryptor'da ve aynı anahtarda anlaştı mı?
+  /// SFU'ya geçerken E2EE yalnızca bu durumda açılır; tek taraflı şifreleme
+  /// sessiz aramaya yol açar.
+  bool get e2eeConfirmed =>
+      _e2eeConfirmed &&
+      _callId != null &&
+      WebRTCE2EEService.instance.isE2EEActive(_callId!);
+
+  /// Yerel önizleme aynalansın mı? Masaüstü web kameraları her zaman kullanıcıya
+  /// bakar; mobilde yalnızca ön kamera aynalanır (arka kamerada yazılar ters
+  /// görünmesin). Ekran paylaşımı hiçbir zaman aynalanmaz. Karşı tarafa giden
+  /// görüntü hiçbir durumda aynalanmaz; bu yalnızca önizlemeyi etkiler.
+  /// Kamera etiketinden yön: Android "Camera 1, Facing back", iOS "Back Camera".
+  @visibleForTesting
+  static String? facingFromLabel(String label) {
+    final l = label.toLowerCase();
+    if (l.contains('back') || l.contains('rear') || l.contains('environment')) {
+      return 'environment';
+    }
+    if (l.contains('front') || l.contains('user') || l.contains('selfie')) {
+      return 'user';
+    }
+    return null;
+  }
+
+  static bool shouldMirrorLocal({
+    required bool userPrefersMirror,
+    required bool frontCamera,
+    required bool screenSharing,
+    bool? desktop,
+  }) {
+    if (!userPrefersMirror || screenSharing) return false;
+    if (desktop ?? isDesktop) return true;
+    return frontCamera;
+  }
+
   @visibleForTesting
   bool get hasVideoSenderForTest => _videoSender != null;
 
   @visibleForTesting
   bool get hasPeerConnectionForTest => _pc != null && !_closed;
+
+  /// Bire bir aramada video kodeği: VP8 her cihazda donanım/yazılım
+  /// kodlayıcıyla çalışır ve FrameCryptor (E2EE) ile uyumludur. AV1 telefonlarda
+  /// yazılımla kodlandığı için kare gönderemiyor, karşı taraf siyah ekran
+  /// görüyordu; bu yüzden P2P'de kullanıcı tercihine bakılmaz.
+  static const PreferredVideoCodec p2pVideoCodec = PreferredVideoCodec.vp8;
 
   static bool get isMobile => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
   static bool get isDesktop =>
@@ -371,7 +467,8 @@ class WebRTCService {
         throw StateError('Mikrofon açıldı ama ses track bulunamadı');
       }
       if (needsVideo && stream.getVideoTracks().isEmpty) {
-        debugPrint('WebRTC: UYARI - Kamera açıldı ama görüntü track bulunamadı');
+        debugPrint(
+            'WebRTC: UYARI - Kamera açıldı ama görüntü track bulunamadı');
         await _disposeStream(stream);
         throw StateError('Kamera açıldı ama görüntü track bulunamadı');
       }
@@ -401,6 +498,33 @@ class WebRTCService {
     );
   }
 
+  Map<String, dynamic> _peerConnectionConfig({required bool forceRelay}) {
+    return {
+      'iceServers': iceServers,
+      'sdpSemantics': 'unified-plan',
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
+      'iceCandidatePoolSize': 2,
+      if (forceRelay) 'iceTransportPolicy': 'relay',
+      if (kIsWeb && WebRTCE2EEService.isSupported)
+        'encodedInsertableStreams': true,
+    };
+  }
+
+  /// Soğuk başlayan TURN uç noktası geç yanıt verirse açık eşleşmenin ICE
+  /// sunucularını günceller. Uç nokta yoksa (404) yeniden beklemez.
+  Future<void> _upgradeIceWithTurn() async {
+    final ok = await ensureRuntimeTurnLoaded(timeout: _turnColdStartTimeout);
+    final pc = _pc;
+    if (!ok || _closed || pc == null || _peerConnected) return;
+    try {
+      await pc.setConfiguration(_peerConnectionConfig(forceRelay: _forceRelay));
+      await pc.restartIce();
+    } catch (e) {
+      debugPrint('WebRTCService TURN ICE yenileme: $e');
+    }
+  }
+
   // =====================================================================
   // PEER CONNECTION
   // =====================================================================
@@ -426,25 +550,15 @@ class WebRTCService {
     }
 
     // Dinamik TURN sunucusu varsa hızlıca (en fazla 3 sn) yükle.
+    // Render soğuk başlangıcı bu süreyi aşarsa bağlantı STUN ile açılır ve
+    // kimlik bilgisi gelince ICE yenilenir.
     try {
-      await ensureRuntimeTurnLoaded();
+      await ensureRuntimeTurnLoaded(
+        timeout: forceRelay ? _turnColdStartTimeout : _turnFastTimeout,
+      );
     } catch (_) {}
 
-    final config = {
-      'iceServers': iceServers,
-      'sdpSemantics': 'unified-plan',
-      'bundlePolicy': 'max-bundle',
-      'rtcpMuxPolicy': 'require',
-      'iceCandidatePoolSize': 2,
-      // IP koruma modu aktifse P2P yerel/genel IP adayları asla gönderilmez.
-      if (forceRelay) 'iceTransportPolicy': 'relay',
-    };
-
-    // Web için encodedInsertableStreams desteği ekle (E2EE için gerekli)
-    if (kIsWeb && WebRTCE2EEService.isSupported) {
-      config['encodedInsertableStreams'] = true;
-    }
-
+    final config = _peerConnectionConfig(forceRelay: forceRelay);
     final created = await createPeerConnection(config);
 
     if (_closed) {
@@ -453,6 +567,9 @@ class WebRTCService {
     }
     _pc = created;
     final pc = created;
+    if (!hasTurnRelay && !_turnEndpointMissing && !_closed) {
+      unawaited(_upgradeIceWithTurn());
+    }
 
     pc.onIceCandidate = (candidate) {
       if (candidate.candidate == null || candidate.candidate!.isEmpty) return;
@@ -471,6 +588,8 @@ class WebRTCService {
 
     pc.onConnectionState = (state) {
       debugPrint('WebRTC: bağlantı durumu $state');
+      _peerConnected =
+          state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
       if (!_connectionCtrl.isClosed) _connectionCtrl.add(state);
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _applyBitrateLimits();
@@ -484,13 +603,18 @@ class WebRTCService {
       if (_connectionCtrl.isClosed) return;
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _peerConnected = true;
+        _applyBitrateLimits();
+        _sendMediaState();
         _connectionCtrl
             .add(RTCPeerConnectionState.RTCPeerConnectionStateConnected);
       } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
+        _peerConnected = false;
         _connectionCtrl
             .add(RTCPeerConnectionState.RTCPeerConnectionStateFailed);
       } else if (state ==
           RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+        _peerConnected = false;
         _connectionCtrl
             .add(RTCPeerConnectionState.RTCPeerConnectionStateDisconnected);
       }
@@ -589,7 +713,46 @@ class WebRTCService {
         debugPrint('WebRTC: uzak track yedek akışa eklenemedi: $e');
       }
     }
-    if (stream == null) return;
+    if (event.track.kind == 'video') {
+      _remoteVideoTrack = event.track;
+      event.track.enabled = true;
+      // Video track'ini içeren akışı bul; yoksa yalnız video için akış oluştur.
+      // (Telefon replaceTrack ile gönderdiğinde track akışsız / ayrı akışta
+      // gelebiliyor; masaüstü renderer ses akışında video bulamayıp siyah kalıyordu.)
+      MediaStream? videoHolder;
+      for (final s in event.streams) {
+        if (s.getVideoTracks().any((t) => t.id == event.track.id)) {
+          videoHolder = s;
+          break;
+        }
+      }
+      if (videoHolder == null) {
+        try {
+          _remoteVideoOwnStream ??= await createLocalMediaStream(
+              'ghost_remote_video_${DateTime.now().millisecondsSinceEpoch}');
+          for (final old in _remoteVideoOwnStream!.getVideoTracks()) {
+            if (old.id != event.track.id) {
+              await _remoteVideoOwnStream!.removeTrack(old);
+            }
+          }
+          if (!_remoteVideoOwnStream!
+              .getVideoTracks()
+              .any((t) => t.id == event.track.id)) {
+            await _remoteVideoOwnStream!.addTrack(event.track);
+          }
+          videoHolder = _remoteVideoOwnStream;
+        } catch (e) {
+          debugPrint('WebRTC: uzak video akışı oluşturulamadı: $e');
+        }
+      }
+      _remoteVideoStream = videoHolder ?? stream;
+    }
+    if (stream == null) {
+      if (_remoteVideoTrack != null && _remoteStream != null) {
+        if (!_remoteStreamCtrl.isClosed) _remoteStreamCtrl.add(_remoteStream!);
+      }
+      return;
+    }
 
     // AUDIO FIX: Explicitly enable audio tracks
     for (final track in stream.getAudioTracks()) {
@@ -615,16 +778,20 @@ class WebRTCService {
       throw StateError('Peer connection hazır değil');
     }
     final rawOffer = await pc.createOffer({});
-    final optimizedSdp = MediaCodecOptimizer.optimizeSdp(rawOffer.sdp ?? '');
+    final optimizedSdp = MediaCodecOptimizer.optimizeSdp(rawOffer.sdp ?? '',
+        preferredVideo: p2pVideoCodec);
     final offer = RTCSessionDescription(optimizedSdp, rawOffer.type);
     await pc.setLocalDescription(offer);
+    final e2ee = WebRTCE2EEService.instance;
     await CallSignalingService.instance.sendOffer(_callId!, {
       'type': offer.type,
       'sdp': offer.sdp,
-      'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
+      'frameCryptor': e2ee.isE2EEActive(_callId!),
+      if (e2ee.keyCheckFor(_callId!) != null)
+        'e2eeKeyCheck': e2ee.keyCheckFor(_callId!),
     });
     debugPrint(
-        'WebRTC: offer gönderildi (Opus+FEC/DTX, Video=${MediaCodecOptimizer.instance.preferredVideoCodec.sdpName})');
+        'WebRTC: offer gönderildi (Opus+FEC/DTX, Video=${p2pVideoCodec.sdpName})');
   }
 
   /// Aranan taraf: offer'ı uygular, yerel track'leri bağlar, answer gönderir.
@@ -637,16 +804,26 @@ class WebRTCService {
     _offerHandled = true;
     try {
       final offerHasFrameCryptor = data['frameCryptor'] == true;
+      final e2ee = WebRTCE2EEService.instance;
       if (offerHasFrameCryptor) {
-        if (!WebRTCE2EEService.instance.isE2EEActive(_callId!) &&
+        if (!e2ee.isE2EEActive(_callId!) &&
             WebRTCE2EEService.isSupported &&
             _peerUid != null) {
-          await WebRTCE2EEService.instance.initCall(_callId!, _peerUid!);
+          await e2ee.initCall(_callId!, _peerUid!);
         }
-      } else if (WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
+        if (e2ee.keyCheckMismatch(_callId!, data['e2eeKeyCheck'])) {
+          // İki taraf farklı anahtar türetti: şifreleme açık kalırsa hiçbir
+          // kare çözülemez. FrameCryptor kapatılır, medya DTLS-SRTP ile
+          // (taşımada şifreli) akmaya devam eder.
+          debugPrint(
+              'WebRTC: E2EE anahtar parmak izi uyuşmadı, FrameCryptor kapatılıyor');
+          await e2ee.cleanupCall(_callId!);
+        }
+      } else if (e2ee.isE2EEActive(_callId!)) {
         // Karşı taraf FrameCryptor desteklemiyor veya kapalı: tek taraflı şifrelemeyi önle.
-        await WebRTCE2EEService.instance.cleanupCall(_callId!);
+        await e2ee.cleanupCall(_callId!);
       }
+      _e2eeConfirmed = offerHasFrameCryptor && e2ee.isE2EEActive(_callId!);
 
       await pc.setRemoteDescription(
           RTCSessionDescription(sdp, data['type']?.toString() ?? 'offer'));
@@ -655,17 +832,20 @@ class WebRTCService {
       await _attachLocalTracksAfterOffer(sdp);
 
       final rawAnswer = await pc.createAnswer({});
-      final optimizedAnswerSdp =
-          MediaCodecOptimizer.optimizeSdp(rawAnswer.sdp ?? '');
+      final optimizedAnswerSdp = MediaCodecOptimizer.optimizeSdp(
+          rawAnswer.sdp ?? '',
+          preferredVideo: p2pVideoCodec);
       final answer = RTCSessionDescription(optimizedAnswerSdp, rawAnswer.type);
       await pc.setLocalDescription(answer);
       await CallSignalingService.instance.sendAnswer(_callId!, {
         'type': answer.type,
         'sdp': answer.sdp,
-        'frameCryptor': WebRTCE2EEService.instance.isE2EEActive(_callId!),
+        'frameCryptor': e2ee.isE2EEActive(_callId!),
+        if (e2ee.keyCheckFor(_callId!) != null)
+          'e2eeKeyCheck': e2ee.keyCheckFor(_callId!),
       });
       debugPrint(
-          'WebRTC: answer gönderildi (Opus+FEC/DTX, Video=${MediaCodecOptimizer.instance.preferredVideoCodec.sdpName})');
+          'WebRTC: answer gönderildi (Opus+FEC/DTX, Video=${p2pVideoCodec.sdpName})');
 
       await _flushPendingIce();
       return true;
@@ -792,13 +972,21 @@ class WebRTCService {
     if (pc == null || sdp.isEmpty || _answerHandled || !_isCaller) return false;
     _answerHandled = true;
     try {
-      if (data.containsKey('frameCryptor') &&
-          data['frameCryptor'] != true &&
-          _callId != null &&
-          WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
-        // Aranan taraf FrameCryptor desteklemiyor: tek taraflı şifrelemeyi kapat.
-        await WebRTCE2EEService.instance.cleanupCall(_callId!);
+      final e2ee = WebRTCE2EEService.instance;
+      final callId = _callId;
+      if (callId != null && e2ee.isE2EEActive(callId)) {
+        if (data.containsKey('frameCryptor') && data['frameCryptor'] != true) {
+          // Aranan taraf FrameCryptor desteklemiyor: tek taraflı şifrelemeyi kapat.
+          await e2ee.cleanupCall(callId);
+        } else if (e2ee.keyCheckMismatch(callId, data['e2eeKeyCheck'])) {
+          debugPrint(
+              'WebRTC: E2EE anahtar parmak izi uyuşmadı, FrameCryptor kapatılıyor');
+          await e2ee.cleanupCall(callId);
+        }
       }
+      _e2eeConfirmed = callId != null &&
+          data['frameCryptor'] == true &&
+          e2ee.isE2EEActive(callId);
       await pc.setRemoteDescription(
           RTCSessionDescription(sdp, data['type']?.toString() ?? 'answer'));
       _remoteDescriptionSet = true;
@@ -910,16 +1098,29 @@ class WebRTCService {
           final old = _cameraStream;
           _cameraStream = await _openCamera(deviceId: deviceId);
           await _disposeStream(old);
+          if (deviceId != null && isMobile) {
+            // Cihaz listesinden seçilen kameranın yönünü etiketten çıkar;
+            // aksi halde arka kamera seçilince önizleme ayna kalıyordu.
+            final devices = await enumerateDevices();
+            for (final d in devices) {
+              if (d.deviceId == deviceId) {
+                _facingMode = facingFromLabel(d.label) ?? _facingMode;
+                break;
+              }
+            }
+          }
         }
         if (!_screenSharing) {
           final track = _cameraStream!.getVideoTracks().first;
-          await _videoSender?.replaceTrack(track);
+          // ÖNCE şifreleyici, SONRA track: aksi halde ilk keyframe şifresiz gider,
+          // karşı tarafın çözücüsü onu atar ve görüntü kalıcı siyah kalır.
           if (_videoSender != null &&
               _callId != null &&
               WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
             await WebRTCE2EEService.instance
                 .setupSenderCryptor(_videoSender!, _callId!, 'video');
           }
+          await _videoSender?.replaceTrack(track);
         }
       } else {
         if (!_screenSharing) await _videoSender?.replaceTrack(null);
@@ -941,8 +1142,12 @@ class WebRTCService {
     final track = _cameraStream?.getVideoTracks().firstOrNull;
     if (track == null) return;
     try {
-      await Helper.switchCamera(track);
-      _facingMode = _facingMode == 'user' ? 'environment' : 'user';
+      final switched = await Helper.switchCamera(track);
+      // Masaüstünde "çevirme" yalnızca sonraki web kamerasına geçer; hepsi
+      // kullanıcıya baktığı için yön değişmiş sayılmaz.
+      if (isMobile) {
+        _facingMode = switched ? 'user' : 'environment';
+      }
       _emitLocal();
     } catch (e) {
       debugPrint('WebRTC: kamera çevrilemedi: $e');
@@ -1039,12 +1244,12 @@ class WebRTCService {
     };
 
     try {
-      await _videoSender!.replaceTrack(track);
       if (_callId != null &&
           WebRTCE2EEService.instance.isE2EEActive(_callId!)) {
         await WebRTCE2EEService.instance
             .setupSenderCryptor(_videoSender!, _callId!, 'video');
       }
+      await _videoSender!.replaceTrack(track);
       debugPrint('WebRTC: Video sender track değiştirildi (ekran paylaşımı)');
     } catch (e) {
       debugPrint('WebRTC: Video sender track değiştirilemedi: $e');
@@ -1055,6 +1260,8 @@ class WebRTCService {
       rethrow;
     }
 
+    // Kamera da açıksa ön plan servisi kamera tipini kaybetmesin.
+    await _updateForegroundService();
     _applyBitrateLimits();
     _sendMediaState();
     _emitLocal();
@@ -1131,6 +1338,11 @@ class WebRTCService {
         e.maxBitrate = _screenSharing ? 2500 * 1000 : 1500 * 1000;
         e.active = true;
       }
+      // Ekran paylaşımında yazılar okunabilsin diye çözünürlük korunur;
+      // kamerada akıcılık için dengeli mod kullanılır.
+      params.degradationPreference = _screenSharing
+          ? RTCDegradationPreference.MAINTAIN_RESOLUTION
+          : RTCDegradationPreference.BALANCED;
       await sender.setParameters(params);
     } catch (e) {
       debugPrint('WebRTC: bitrate ayarlanamadı: $e');
@@ -1173,7 +1385,8 @@ class WebRTCService {
   ///
   /// [closePeerConnection] `false` olduğunda `_pc` açık tutulur ve SFU bağlantısı
   /// başarısız olursa [reacquireLocalMedia] ile P2P akışa geri dönülebilir.
-  Future<void> releaseLocalMediaForSfu({bool closePeerConnection = true}) async {
+  Future<void> releaseLocalMediaForSfu(
+      {bool closePeerConnection = true}) async {
     if (!closePeerConnection) {
       try {
         await _audioSender?.replaceTrack(null);
@@ -1211,6 +1424,7 @@ class WebRTCService {
     _pc = null;
     _audioSender = null;
     _videoSender = null;
+    _peerConnected = false;
     _pendingRemoteIce.clear();
   }
 
@@ -1302,6 +1516,12 @@ class WebRTCService {
     try {
       await _remoteFallbackStream?.dispose();
     } catch (_) {}
+    try {
+      await _remoteVideoOwnStream?.dispose();
+    } catch (_) {}
+    _remoteVideoOwnStream = null;
+    _remoteVideoStream = null;
+    _remoteVideoTrack = null;
     _pc = null;
     _dc = null;
     _remoteStream = null;

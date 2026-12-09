@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'firestore_rest.dart';
 import 'mssql_api_service.dart';
+import 'music_search_service.dart';
 import 'story_policy.dart';
 
 class GhostStory {
@@ -19,6 +20,7 @@ class GhostStory {
   final DateTime createdAt;
   final DateTime expiresAt;
   final List<String> viewerUids;
+  final StoryMusic? music;
 
   const GhostStory({
     required this.id,
@@ -30,6 +32,7 @@ class GhostStory {
     required this.createdAt,
     required this.expiresAt,
     this.viewerUids = const [],
+    this.music,
   });
 
   bool isLiveAt(DateTime now) => StoryPolicy.isLive(createdAt, now);
@@ -52,6 +55,7 @@ class GhostStory {
       viewerUids: viewers is List
           ? viewers.map((e) => '$e').where((e) => e.isNotEmpty).toList()
           : const [],
+      music: StoryMusic.fromMap(data['music']),
     );
   }
 }
@@ -156,10 +160,14 @@ class StoryService extends ChangeNotifier {
     String? avatarUrl,
     String text = '',
     String? imageUrl,
+    StoryMusic? music,
   }) async {
     final trimmed = text.trim();
     final image = (imageUrl ?? '').trim();
-    if (authorUid.isEmpty || (trimmed.isEmpty && image.isEmpty)) return;
+    if (authorUid.isEmpty ||
+        (trimmed.isEmpty && image.isEmpty && music == null)) {
+      return;
+    }
     final now = DateTime.now();
     final id = 'story_${authorUid}_${now.millisecondsSinceEpoch}';
     final data = <String, dynamic>{
@@ -168,6 +176,7 @@ class StoryService extends ChangeNotifier {
       if (avatarUrl != null && avatarUrl.isNotEmpty) 'avatarUrl': avatarUrl,
       'text': trimmed,
       if (image.isNotEmpty) 'imageUrl': image,
+      if (music != null) 'music': music.toMap(),
       'createdAt': now,
       'expiresAt': StoryPolicy.expiresAt(now),
       'viewerUids': <String>[],
@@ -193,6 +202,7 @@ class StoryService extends ChangeNotifier {
       createdAt: current.createdAt,
       expiresAt: current.expiresAt,
       viewerUids: nextViewers,
+      music: current.music,
     );
     notifyListeners();
     try {
