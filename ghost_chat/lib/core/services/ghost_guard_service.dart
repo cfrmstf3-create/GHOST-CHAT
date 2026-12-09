@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../security/e2ee_service.dart';
+import '../security/explicit_content_guard.dart';
 
 enum ThreatLevel { safe, suspicious, dangerous }
 
@@ -113,16 +114,7 @@ class GhostGuardService extends ChangeNotifier {
     '.sh',
   ];
 
-  // Müstehcen / Hassas içerik anahtar kelimeleri
-  static final List<String> _nsfwKeywords = [
-    'nsfw',
-    '+18',
-    'xxx',
-    'porn',
-    'adult',
-    'nude',
-    'sex',
-  ];
+  // Müstehcen kelimeler ExplicitContentGuard içinde tutulur.
 
   // ── KONTROL & AYARLAR ──
 
@@ -257,20 +249,12 @@ class GhostGuardService extends ChangeNotifier {
 
   // ── 3. MÜSTEHCEN & HASSAS İÇERİK KONTROLÜ ──
 
-  static final RegExp _nsfwWordRegex = RegExp(
-    r'(?:^|\W)(?:' +
-        _nsfwKeywords.map(RegExp.escape).join('|') +
-        r')(?:$|\W)',
-    caseSensitive: false,
-  );
-
   bool isPotentiallySensitiveContent(String? text, String? mediaUrl) {
     if (!_isShieldActive || !_nsfwFilterEnabled) {
       return false;
     }
 
-    final combined = '${text ?? ''} ${mediaUrl ?? ''}';
-    if (_nsfwWordRegex.hasMatch(combined)) {
+    if (ExplicitContentGuard.textIsExplicit(text, mediaUrl)) {
       _filteredMediaCount++;
       notifyListeners();
       return true;

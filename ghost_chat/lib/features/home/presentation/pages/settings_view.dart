@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../../core/chat/live_translate.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/security/e2ee_service.dart';
@@ -16,6 +17,7 @@ import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_codec_optimizer.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../../core/widgets/ui/ghost_store_dialog.dart';
+import '../../../chat/presentation/widgets/live_translation_line.dart';
 import '../../../auth/presentation/pages/login_page.dart';
 import '../../../auth/presentation/pages/mfa_setup_page.dart';
 import '../../../auth/presentation/pages/sessions_page.dart';
@@ -1202,6 +1204,16 @@ class _SettingsViewState extends State<SettingsView> {
                       color: AppColors.accent, size: 20)
                   : null,
               onTap: () => AppL10n.instance.setLanguage('tr'),
+            ),
+            ListenableBuilder(
+              listenable: LiveTranslate.instance,
+              builder: (context, _) => GhostListTile(
+                icon: Icons.g_translate_rounded,
+                title: 'Sohbet çevirisi',
+                subtitle:
+                    'Gelen mesajlar ${LiveTranslate.instance.languageLabel} okunur',
+                onTap: () => showReadLanguageSheet(context),
+              ),
             ),
             GhostListTile(
               icon: Icons.language_rounded,

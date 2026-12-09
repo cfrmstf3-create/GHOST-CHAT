@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/explicit_content_guard.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/burner_room_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
@@ -206,6 +207,14 @@ class _BurnerRoomDialogState extends State<_BurnerRoomDialog> {
   }
 
   void _send() {
+    if (ExplicitContentGuard.textIsExplicit(_msgCtrl.text)) {
+      showGhostToast(
+        context,
+        const ExplicitContentException().message,
+        type: GhostToastType.error,
+      );
+      return;
+    }
     final sender = AppDataService.instance.currentUser.username;
     if (BurnerRoomService.instance.sendMessage(
       widget.code,

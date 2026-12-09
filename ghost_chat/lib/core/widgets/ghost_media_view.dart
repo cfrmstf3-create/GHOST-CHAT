@@ -27,7 +27,10 @@ class GhostMediaView extends StatelessWidget {
     final effectiveRadius = borderRadius ?? BorderRadius.circular(12);
 
     Widget imageWidget;
-    if (imageSource.startsWith('data:image')) {
+    final cachePx = _decodeCap(context);
+    if (_looksLikeVideo(imageSource)) {
+      imageWidget = _buildErrorWidget();
+    } else if (imageSource.startsWith('data:image')) {
       // Base64 Data URI
       try {
         final commaIdx = imageSource.indexOf(',');
@@ -39,6 +42,8 @@ class GhostMediaView extends StatelessWidget {
           width: width,
           height: height,
           fit: fit,
+          cacheWidth: cachePx,
+          filterQuality: FilterQuality.low,
           errorBuilder: (_, __, ___) => _buildErrorWidget(),
         );
       } catch (e) {
@@ -46,16 +51,15 @@ class GhostMediaView extends StatelessWidget {
       }
     } else if (imageSource.startsWith('http://') ||
         imageSource.startsWith('https://')) {
-      // Web / Network URL
+      // Web / Network URL. Tam boyutu çözmek zayıf ekran kartında uygulamayı kapatır.
       imageWidget = CachedNetworkImage(
         imageUrl: imageSource,
         width: width,
         height: height,
         fit: fit,
-        maxHeightDiskCache: 1024,
-        maxWidthDiskCache: 1024,
-        memCacheHeight: 512,
-        memCacheWidth: 512,
+        maxHeightDiskCache: 1600,
+        maxWidthDiskCache: 1600,
+        memCacheWidth: cachePx,
         placeholder: (context, url) => Container(
           width: width,
           height: height ?? 160,
@@ -79,6 +83,8 @@ class GhostMediaView extends StatelessWidget {
             width: width,
             height: height,
             fit: fit,
+            cacheWidth: cachePx,
+            filterQuality: FilterQuality.low,
             errorBuilder: (_, __, ___) => _buildErrorWidget(),
           );
         } else {
@@ -103,6 +109,21 @@ class GhostMediaView extends StatelessWidget {
         child: imageWidget,
       ),
     );
+  }
+
+  int _decodeCap(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final logical = width;
+    final px = (logical != null && logical.isFinite ? logical : 720) * dpr;
+    return px.round().clamp(64, 1600);
+  }
+
+  bool _looksLikeVideo(String source) {
+    final lower = source.toLowerCase();
+    return lower.startsWith('data:video') ||
+        lower.contains('.mp4') ||
+        lower.contains('.webm') ||
+        lower.contains('.mov');
   }
 
   Widget _buildErrorWidget() {

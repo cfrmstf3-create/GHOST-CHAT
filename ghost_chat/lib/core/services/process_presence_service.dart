@@ -68,14 +68,21 @@ class ProcessPresenceService extends ChangeNotifier {
       final found = matchProcessList('${result.stdout}');
       if (found?.name != _detected?.name) {
         _detected = found;
-        if (found != null) {
-          await CustomStatusService.instance.setStatus(
-            CustomStatus(
-              emoji: found.emoji,
-              activity: found.activity,
-              text: found.name,
-            ),
-          );
+        final current = CustomStatusService.instance.current;
+        final manual = current != null && !current.automatic;
+        if (!manual) {
+          if (found != null) {
+            await CustomStatusService.instance.setStatus(
+              CustomStatus(
+                emoji: found.emoji,
+                activity: found.activity,
+                text: found.name,
+                automatic: true,
+              ),
+            );
+          } else if (current?.automatic == true) {
+            await CustomStatusService.instance.clear();
+          }
         }
         notifyListeners();
       }

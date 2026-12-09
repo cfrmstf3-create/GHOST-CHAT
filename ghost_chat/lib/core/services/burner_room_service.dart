@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../security/explicit_content_guard.dart';
+
 class BurnerMessage {
   final String id;
   final String sender;
@@ -87,6 +89,7 @@ class BurnerRoomService extends ChangeNotifier {
     if (room == null || room.isExpired) return false;
     final clean = text.trim();
     if (clean.isEmpty) return false;
+    if (ExplicitContentGuard.textIsExplicit(clean)) return false;
     room.messages.add(BurnerMessage(
       id: '${DateTime.now().microsecondsSinceEpoch}',
       sender: sender,

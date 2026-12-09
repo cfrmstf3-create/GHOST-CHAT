@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/chat/decision_card.dart';
 import '../../../../core/chat/search_text.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/security/explicit_content_guard.dart';
 import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
 import '../../../../core/services/group_dm_service.dart';
+import 'decision_card_view.dart';
 import '../../../../core/services/voice_mesh_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 
@@ -281,10 +284,24 @@ class _GroupDmDialogState extends State<_GroupDmDialog> {
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700)),
                             const SizedBox(height: 2),
-                            Text(m.text,
-                                style: TextStyle(
-                                    color: AppColors.textPrimary,
-                                    fontSize: 13.5)),
+                            if (DecisionCard.tryParse(m.text) != null)
+                              DecisionCardView(
+                                card: DecisionCard.tryParse(m.text)!,
+                                votes: m.votes,
+                                myUid: me.uid,
+                                pinned: m.pinned,
+                                onVote: (index) => GroupDmService.instance.vote(
+                                  groupId: group.id,
+                                  messageId: m.id,
+                                  uid: me.uid,
+                                  option: index,
+                                ),
+                              )
+                            else
+                              Text(m.text,
+                                  style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 13.5)),
                           ],
                         ),
                       ),
@@ -295,6 +312,27 @@ class _GroupDmDialogState extends State<_GroupDmDialog> {
         const SizedBox(height: 8),
         Row(
           children: [
+            IconButton(
+              tooltip: 'Karar kartı',
+              onPressed: () async {
+                final encoded = await showDecisionCardSheet(context);
+                if (encoded == null) return;
+                final ok = await GroupDmService.instance.sendMessage(
+                  groupId: group.id,
+                  senderUid: me.uid,
+                  senderName: me.username.isEmpty ? 'Ben' : me.username,
+                  text: encoded,
+                );
+                if (!ok && mounted) {
+                  showGhostToast(
+                    context,
+                    'Kart gönderilemedi.',
+                    type: GhostToastType.error,
+                  );
+                }
+              },
+              icon: Icon(Icons.how_to_vote_rounded, color: AppColors.accent),
+            ),
             Expanded(
               child: TextField(
                 controller: _msgCtrl,
@@ -316,6 +354,14 @@ class _GroupDmDialogState extends State<_GroupDmDialog> {
   }
 
   Future<void> _send(GroupDm group, GhostUserModel me) async {
+    if (ExplicitContentGuard.textIsExplicit(_msgCtrl.text)) {
+      showGhostToast(
+        context,
+        const ExplicitContentException().message,
+        type: GhostToastType.error,
+      );
+      return;
+    }
     final ok = await GroupDmService.instance.sendMessage(
       groupId: group.id,
       senderUid: me.uid,

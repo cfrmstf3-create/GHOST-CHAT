@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../../../core/chat/decision_card.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/chat/link_preview_fetch.dart';
 import '../../../../core/chat/search_text.dart';
@@ -12,7 +13,9 @@ import '../../../../core/services/firestore_service.dart';
 import '../../../../core/widgets/ghost_rich_text.dart';
 import '../../../../core/widgets/owned_controllers.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
+import '../../../chat/presentation/widgets/decision_card_view.dart';
 import '../../../chat/presentation/widgets/group_dm_dialog.dart';
+import '../../../chat/presentation/widgets/live_translation_line.dart';
 import 'community_hub.dart';
 import 'gif_picker_dialog.dart';
 import 'mention_suggest_bar.dart';
@@ -659,7 +662,19 @@ class _MessageRow extends StatelessWidget {
                     Text('İletildi · ${message.forwardFrom}',
                         style: TextStyle(
                             color: AppColors.textMuted, fontSize: 11)),
-                  if (message.text.startsWith('[dosya:'))
+                  if (DecisionCard.tryParse(message.text) != null)
+                    DecisionCardView(
+                      card: DecisionCard.tryParse(message.text)!,
+                      votes: message.reactions,
+                      myUid: AppDataService.instance.currentUser.uid,
+                      pinned: message.pinned,
+                      onVote: (index) => voteOnChannelCard(
+                        message.channelId,
+                        message.id,
+                        index,
+                      ),
+                    )
+                  else if (message.text.startsWith('[dosya:'))
                     SelectableText(
                       _fileLabel(message.text),
                       style: TextStyle(
@@ -667,12 +682,25 @@ class _MessageRow extends StatelessWidget {
                         fontSize: AppDataService.instance.chatFontSize,
                       ),
                     )
-                  else
-                    GhostRichText(
-                      text: CommunityDesk.instance
-                          .expandEmoji(serverId, message.text),
-                      fontSize: AppDataService.instance.chatFontSize,
-                    ),
+                  else ...[
+                    if (message.senderUid ==
+                        AppDataService.instance.currentUser.uid)
+                      GhostRichText(
+                        text: CommunityDesk.instance
+                            .expandEmoji(serverId, message.text),
+                        fontSize: AppDataService.instance.chatFontSize,
+                      )
+                    else
+                      IncomingMessageText(
+                        text: message.text,
+                        color: AppColors.textPrimary,
+                        original: GhostRichText(
+                          text: CommunityDesk.instance
+                              .expandEmoji(serverId, message.text),
+                          fontSize: AppDataService.instance.chatFontSize,
+                        ),
+                      ),
+                  ],
                   if (!message.text.startsWith('[dosya:') &&
                       !message.text.startsWith('!['))
                     _LinkLine(text: message.text),
@@ -758,10 +786,13 @@ class _MessageRow extends StatelessWidget {
                           }),
                       ],
                     ),
-                  if (message.reactions.isNotEmpty)
+                  if (message.reactions.values
+                      .any((e) => e.isNotEmpty && !DecisionCard.isVoteToken(e)))
                     Text(
-                      message.reactions.values.join(' '),
-                      style: TextStyle(fontSize: 13),
+                      message.reactions.values
+                          .where((e) => !DecisionCard.isVoteToken(e))
+                          .join(' '),
+                      style: const TextStyle(fontSize: 13),
                     ),
                 ],
               ),
@@ -815,6 +846,17 @@ class _Composer extends StatelessWidget {
                 size: 38,
                 tooltip: 'Dosya / Medya',
                 onPressed: onAttach,
+              ),
+              GhostIconButton(
+                icon: Icons.how_to_vote_rounded,
+                size: 36,
+                tooltip: 'Oylama, buluşma veya hesap kartı',
+                onPressed: () async {
+                  final encoded = await showDecisionCardSheet(context);
+                  if (encoded == null) return;
+                  controller.text = encoded;
+                  onSend();
+                },
               ),
               GhostIconButton(
                 icon: Icons.gif_box_outlined,

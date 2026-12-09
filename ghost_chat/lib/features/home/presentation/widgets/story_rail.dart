@@ -192,8 +192,19 @@ class _StoryComposerState extends State<_StoryComposer> {
   File? _image;
   StoryMusic? _music;
   bool _busy = false;
-  double _textY = 0.38;
+  double _textX = 0.5;
+  double _textY = 0.42;
   int _bgIndex = 0;
+  int _textColor = 0;
+  int _textMode = 0;
+
+  static const _ink = <Color>[
+    Colors.white,
+    Colors.black,
+    Color(0xFFFFE14A),
+    Color(0xFFFF4D6D),
+    Color(0xFF5CE1E6),
+  ];
 
   @override
   void dispose() {
@@ -261,7 +272,10 @@ class _StoryComposerState extends State<_StoryComposer> {
         text: caption,
         imageUrl: imageUrl,
         music: _music,
+        textX: caption.isEmpty ? null : _textX,
         textY: caption.isEmpty ? null : _textY,
+        textColor: _textColor,
+        textMode: _textMode,
         background: _image == null ? _hex(_backgrounds[_bgIndex]) : null,
       );
       if (mounted) Navigator.pop(context, true);
@@ -286,67 +300,65 @@ class _StoryComposerState extends State<_StoryComposer> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final top = (constraints.maxHeight * _textY)
-                      .clamp(12.0, constraints.maxHeight - 120);
                   return Stack(
                     fit: StackFit.expand,
                     children: [
                       ColoredBox(color: bg),
                       if (_image != null)
                         Positioned.fill(
-                          child: Image.file(_image!, fit: BoxFit.cover),
+                          child: Image.file(
+                            _image!,
+                            fit: BoxFit.cover,
+                            cacheWidth: 1080,
+                            filterQuality: FilterQuality.low,
+                          ),
                         ),
-                      Positioned(
-                        left: 20,
-                        right: 20,
-                        top: top,
-                        child: Column(
-                          children: [
-                            GestureDetector(
-                              onVerticalDragUpdate: (d) {
-                                setState(() {
-                                  _textY = (_textY +
-                                          d.delta.dy / constraints.maxHeight)
-                                      .clamp(0.08, 0.78);
-                                });
-                              },
-                              child: Container(
-                                width: 42,
-                                height: 5,
-                                margin: const EdgeInsets.only(bottom: 8),
-                                decoration: BoxDecoration(
-                                  color: Colors.white54,
-                                  borderRadius: BorderRadius.circular(4),
+                      Align(
+                        alignment: Alignment(
+                          (_textX * 2) - 1,
+                          (_textY * 2) - 1,
+                        ),
+                        child: GestureDetector(
+                          onPanUpdate: (d) {
+                            setState(() {
+                              _textX = (_textX +
+                                      d.delta.dx / constraints.maxWidth)
+                                  .clamp(0.08, 0.92);
+                              _textY = (_textY +
+                                      d.delta.dy / constraints.maxHeight)
+                                  .clamp(0.12, 0.82);
+                            });
+                          },
+                          child: FractionallySizedBox(
+                            widthFactor: 0.86,
+                            child: _StoryCaption(
+                              color: _ink[_textColor],
+                              mode: _textMode,
+                              child: TextField(
+                                controller: _text,
+                                maxLength: 200,
+                                maxLines: 4,
+                                minLines: 1,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: _ink[_textColor],
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.15,
+                                ),
+                                decoration: InputDecoration(
+                                  counterText: '',
+                                  border: InputBorder.none,
+                                  hintText: l10n.s('Yazı ekle'),
+                                  hintStyle: TextStyle(
+                                    color: _ink[_textColor].withValues(alpha: 0.7),
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
                               ),
                             ),
-                            TextField(
-                              controller: _text,
-                              maxLength: 200,
-                              maxLines: 4,
-                              minLines: 1,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                height: 1.2,
-                                shadows: [
-                                  Shadow(blurRadius: 12, color: Colors.black87),
-                                ],
-                              ),
-                              decoration: InputDecoration(
-                                counterText: '',
-                                border: InputBorder.none,
-                                hintText: l10n.s('Yazını fotoğrafın üstüne yaz'),
-                                hintStyle: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                       Positioned(
@@ -391,6 +403,30 @@ class _StoryComposerState extends State<_StoryComposer> {
                     onPressed: _busy ? null : _pickMusic,
                     icon: const Icon(Icons.music_note_rounded, color: Colors.white),
                   ),
+                  IconButton(
+                    tooltip: l10n.s('Yazı stili'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _textMode = (_textMode + 1) % 3),
+                    icon: const Icon(Icons.font_download_rounded, color: Colors.white),
+                  ),
+                  for (var i = 0; i < _ink.length; i++)
+                    GestureDetector(
+                      onTap: _busy ? null : () => setState(() => _textColor = i),
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          color: _ink[i],
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _textColor == i ? Colors.white : Colors.white24,
+                            width: _textColor == i ? 2 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
                   const Spacer(),
                   FilledButton(
                     onPressed: _busy ? null : _publish,
@@ -998,6 +1034,40 @@ class _MusicPickerSheetState extends State<_MusicPickerSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _StoryCaption extends StatelessWidget {
+  final Color color;
+  final int mode;
+  final Widget child;
+
+  const _StoryCaption({
+    required this.color,
+    required this.mode,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final background = switch (mode) {
+      1 => Colors.black.withValues(alpha: 0.45),
+      2 => color.withValues(alpha: 0.28),
+      _ => Colors.transparent,
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: mode == 0 ? 0 : 12,
+          vertical: mode == 0 ? 0 : 6,
+        ),
+        child: child,
       ),
     );
   }

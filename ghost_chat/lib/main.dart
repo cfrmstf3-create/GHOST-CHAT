@@ -1,6 +1,9 @@
+import 'dart:io' show Platform;
+
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'core/theme/app_theme.dart';
@@ -19,7 +22,10 @@ import 'core/security/screenshot_service.dart';
 import 'core/services/bot_api_service.dart';
 import 'core/services/channel_mute_service.dart';
 import 'core/services/crash_telemetry_service.dart';
+import 'core/chat/chat_pins.dart';
+import 'core/chat/live_translate.dart';
 import 'core/services/custom_status_service.dart';
+import 'core/services/process_presence_service.dart';
 import 'core/services/ghost_error_log.dart';
 import 'core/services/group_dm_service.dart';
 import 'core/services/media_codec_optimizer.dart';
@@ -30,6 +36,15 @@ import 'core/services/push_notification_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb &&
+      (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.setMinimumSize(const Size(320, 120));
+    } catch (e) {
+      debugPrint('Pencere yöneticisi açılamadı: $e');
+    }
+  }
   // Akıcı avatar/medya yüklemesi ve düşük RAM cihazlarda OOM önleme
   PaintingBinding.instance.imageCache.maximumSize = 200;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 120 * 1024 * 1024;
@@ -79,6 +94,8 @@ void main() async {
     GhostGuardService.instance.loadPersistedLogs(),
     OfflineSyncService.instance.init(),
     CustomStatusService.instance.load(),
+    ChatPins.instance.load(),
+    LiveTranslate.instance.load(),
     ChannelMuteService.instance.load(),
     ServerFolderService.instance.load(),
     ScheduledEventService.instance.load(),
@@ -87,6 +104,9 @@ void main() async {
     BotApiService.instance.load(),
     MediaCodecOptimizer.instance.init(),
   ]);
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
+    ProcessPresenceService.instance.setEnabled(true);
+  }
   RootDetectionService.instance.isRooted().then((rooted) {
     if (rooted) {
       GhostGuardService.instance.logSecurityEvent(

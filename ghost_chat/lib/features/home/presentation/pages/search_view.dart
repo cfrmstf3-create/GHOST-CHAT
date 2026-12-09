@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../../core/chat/local_search_index.dart';
 import '../../../../core/chat/search_text.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/app_data_service.dart';
@@ -300,6 +301,47 @@ class _SearchViewState extends State<SearchView> {
   /// Kullanıcı bir sonuca dokunduğunda aramayı "son aramalar"a kaydet.
   void _rememberCurrentQuery() => _recordRecent(_searchController.text);
 
+  Widget _localCard(AppDataService data, List<LocalSearchHit> hits) {
+    return GhostCard(
+      child: Column(
+        children: [
+          for (final hit in hits.take(8))
+            ListTile(
+              dense: true,
+              leading: Icon(
+                hit.doc.kind == 'bağlantı'
+                    ? Icons.link_rounded
+                    : hit.doc.kind == 'dosya'
+                        ? Icons.insert_drive_file_outlined
+                        : Icons.manage_search_rounded,
+                color: AppColors.accent,
+              ),
+              title: Text(
+                hit.doc.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: AppColors.textPrimary, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                hit.doc.kind,
+                style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+              ),
+              onTap: () {
+                if (hit.doc.kind == 'kanal') {
+                  widget.onOpenServer?.call();
+                  return;
+                }
+                final user = data.findUserByUid(hit.doc.ref);
+                if (user != null) {
+                  _openChatWith(data, user, jumpToText: hit.doc.title);
+                }
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
   void _openChatWith(AppDataService data, GhostUserModel u,
       {String? jumpToText}) {
     _rememberCurrentQuery();
@@ -458,6 +500,12 @@ class _SearchViewState extends State<SearchView> {
         final chats = hasQuery
             ? data.searchChatMessages(rawQuery, limit: 40)
             : const <({String peerUid, GhostChatMessage message, String text})>[];
+        final localHits = hasQuery
+            ? LocalSearchIndex.query(
+                LocalSearchIndex.catalog(data),
+                rawQuery,
+              )
+            : const <LocalSearchHit>[];
 
         final counts = [
           users.length + posts.length + servers.length + chats.length,
@@ -505,6 +553,16 @@ class _SearchViewState extends State<SearchView> {
                       remotePending ? 'Aranıyor…' : 'Eşleşen sunucu yok.')
                   : _serversCard(
                       data, limited ? servers.take(4).toList() : servers),
+            ));
+          }
+          if ((_scope == _scopeAll || _scope == _scopeChats) &&
+              localHits.isNotEmpty) {
+            slivers.add(_section(
+              title: 'Yerel arama',
+              count: localHits.length,
+              scope: _scopeChats,
+              showMore: false,
+              child: _localCard(data, localHits),
             ));
           }
           if ((_scope == _scopeAll || _scope == _scopeChats) &&

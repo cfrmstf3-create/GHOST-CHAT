@@ -3,17 +3,21 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_data_service.dart';
+
 class CustomStatus {
   final String emoji;
   final String activity; // Oynuyor, Dinliyor, İzliyor, Kodluyor, Özel
   final String text;
   final DateTime? expiresAt;
+  final bool automatic;
 
   const CustomStatus({
     required this.emoji,
     required this.activity,
     required this.text,
     this.expiresAt,
+    this.automatic = false,
   });
 
   bool get isExpired =>
@@ -29,6 +33,7 @@ class CustomStatus {
         'activity': activity,
         'text': text,
         'expiresAt': expiresAt?.toIso8601String(),
+        'automatic': automatic,
       };
 
   factory CustomStatus.fromMap(Map<String, dynamic> map) {
@@ -40,6 +45,7 @@ class CustomStatus {
       expiresAt: rawExp != null && rawExp.isNotEmpty
           ? DateTime.tryParse(rawExp)
           : null,
+      automatic: map['automatic'] == true,
     );
   }
 }
@@ -69,12 +75,14 @@ class CustomStatusService extends ChangeNotifier {
         Map<String, dynamic>.from(jsonDecode(raw) as Map),
       );
       _status = parsed.isExpired ? null : parsed;
+      _publish();
       notifyListeners();
     } catch (_) {}
   }
 
   Future<void> setStatus(CustomStatus status) async {
     _status = status;
+    _publish();
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -84,10 +92,21 @@ class CustomStatusService extends ChangeNotifier {
 
   Future<void> clear() async {
     _status = null;
+    _publish();
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefsKey);
+    } catch (_) {}
+  }
+
+  void _publish() {
+    final live = current;
+    try {
+      AppDataService.instance.setCustomStatus(
+        live?.formatted ?? '',
+        live == null ? '' : '${live.activity} ${live.text}'.trim(),
+      );
     } catch (_) {}
   }
 }

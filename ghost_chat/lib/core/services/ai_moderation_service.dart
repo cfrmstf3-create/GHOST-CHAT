@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../algorithms/spam_detection_service.dart';
+import '../security/explicit_content_guard.dart';
 import '../security/auth_token_manager.dart';
 import '../security/pinned_http_client.dart';
 import 'ghost_guard_service.dart';
@@ -19,6 +20,7 @@ enum ModerationCategory {
   violence,
   harassment,
   maliciousLink,
+  explicit,
 }
 
 enum ModerationAction { allow, warn, blur, block }
@@ -146,6 +148,11 @@ class AiModerationService extends ChangeNotifier {
     final trimmed = text.trim();
     final scores = <ModerationCategory, double>{};
     final reasons = <String>[];
+
+    if (ExplicitContentGuard.textIsExplicit(trimmed)) {
+      scores[ModerationCategory.explicit] = 0.94;
+      reasons.add('Müstehcen içerik');
+    }
 
     // 1. Zararlı bağlantı / IP logger / sahte domain taraması
     final linkRes = GhostGuardService.instance.scanTextForMaliciousLinks(trimmed);

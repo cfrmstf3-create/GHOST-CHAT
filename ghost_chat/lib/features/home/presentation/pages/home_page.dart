@@ -285,25 +285,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               return _buildMobileShell(data, unreadNotifs, currentPage);
             }
 
-            return Scaffold(
-              backgroundColor: AppColors.background,
-              body: Row(
-                children: [
-                  _buildDesktopRail(data, unreadNotifs),
-                  Container(width: 1, color: AppColors.border),
-                  Expanded(
-                    child: Stack(
-                      children: [
-                        currentPage,
-                        FloatingCallPip(
-                          onReturnToCall: () => _navigateToIndex(2),
+            return ListenableBuilder(
+              listenable: VoiceWindowMode.instance,
+              builder: (context, _) {
+                final mini = VoiceWindowMode.instance.mini;
+                return Scaffold(
+                  backgroundColor: AppColors.background,
+                  body: Stack(
+                    children: [
+                      Offstage(
+                        offstage: mini,
+                        child: Row(
+                          children: [
+                            _buildDesktopRail(data, unreadNotifs),
+                            Container(width: 1, color: AppColors.border),
+                            Expanded(child: currentPage),
+                          ],
                         ),
-                        const GameOverlayHud(),
-                      ],
-                    ),
+                      ),
+                      FloatingCallPip(
+                        fill: mini,
+                        onReturnToCall: () {
+                          if (mini) {
+                            unawaited(VoiceWindowMode.instance.expand());
+                          }
+                          _navigateToIndex(2);
+                        },
+                      ),
+                      const VoiceMiniHost(),
+                      if (!mini) const GameOverlayHud(),
+                    ],
                   ),
-                ],
-              ),
+                );
+              },
             );
           },
         );
@@ -415,6 +429,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           FloatingCallPip(
             onReturnToCall: () => _navigateToIndex(2),
           ),
+          const VoiceMiniHost(),
           const GameOverlayHud(),
         ],
       ),

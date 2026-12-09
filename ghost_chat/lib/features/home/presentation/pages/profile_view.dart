@@ -421,6 +421,38 @@ class ProfileView extends StatelessWidget {
                   style:
                       TextStyle(color: AppColors.textSecondary, fontSize: 14),
                 ),
+                ListenableBuilder(
+                  listenable: CustomStatusService.instance,
+                  builder: (context, _) {
+                    final mine = user.uid == data.currentUser.uid;
+                    final live = CustomStatusService.instance.current;
+                    final label = mine
+                        ? (live?.formatted ?? user.customStatus)
+                        : (user.customStatus.isNotEmpty
+                            ? user.customStatus
+                            : user.activity);
+                    if (label.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 if (user.email.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(

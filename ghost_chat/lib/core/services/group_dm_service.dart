@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../security/e2ee_service.dart';
+import '../security/explicit_content_guard.dart';
 import 'cloud_sync_helper.dart';
 
 class GroupDmMessage {
@@ -14,6 +15,8 @@ class GroupDmMessage {
   final String senderName;
   final String text;
   final DateTime timestamp;
+  final Map<String, String> votes;
+  final bool pinned;
 
   const GroupDmMessage({
     required this.id,
@@ -21,7 +24,24 @@ class GroupDmMessage {
     required this.senderName,
     required this.text,
     required this.timestamp,
+    this.votes = const {},
+    this.pinned = false,
   });
+
+  GroupDmMessage copyWith({
+    Map<String, String>? votes,
+    bool? pinned,
+  }) {
+    return GroupDmMessage(
+      id: id,
+      senderUid: senderUid,
+      senderName: senderName,
+      text: text,
+      timestamp: timestamp,
+      votes: votes ?? this.votes,
+      pinned: pinned ?? this.pinned,
+    );
+  }
 
   Map<String, dynamic> toMap() => {
         'id': id,
@@ -29,16 +49,27 @@ class GroupDmMessage {
         'senderName': senderName,
         'text': text,
         'timestamp': timestamp.toIso8601String(),
+        if (votes.isNotEmpty) 'votes': votes,
+        if (pinned) 'pinned': true,
       };
 
-  factory GroupDmMessage.fromMap(Map<String, dynamic> map) => GroupDmMessage(
-        id: '${map['id'] ?? ''}',
-        senderUid: '${map['senderUid'] ?? ''}',
-        senderName: '${map['senderName'] ?? ''}',
-        text: '${map['text'] ?? ''}',
-        timestamp: DateTime.tryParse('${map['timestamp'] ?? ''}') ??
-            DateTime.now(),
-      );
+  factory GroupDmMessage.fromMap(Map<String, dynamic> map) {
+    final rawVotes = map['votes'];
+    final votes = <String, String>{};
+    if (rawVotes is Map) {
+      rawVotes.forEach((key, value) => votes['$key'] = '$value');
+    }
+    return GroupDmMessage(
+      id: '${map['id'] ?? ''}',
+      senderUid: '${map['senderUid'] ?? ''}',
+      senderName: '${map['senderName'] ?? ''}',
+      text: '${map['text'] ?? ''}',
+      timestamp:
+          DateTime.tryParse('${map['timestamp'] ?? ''}') ?? DateTime.now(),
+      votes: votes,
+      pinned: map['pinned'] == true,
+    );
+  }
 }
 
 class GroupDm {
@@ -450,6 +481,9 @@ class GroupDmService extends ChangeNotifier {
   }) {
     final clean = text.trim();
     if (clean.isEmpty) return Future<bool>.value(false);
+    if (ExplicitContentGuard.textIsExplicit(clean)) {
+      return Future<bool>.value(false);
+    }
     return _runSerializedForGroup(groupId, () async {
       final idx = _groups.indexWhere((g) => g.id == groupId);
       if (idx < 0) return false;
@@ -496,6 +530,50 @@ class GroupDmService extends ChangeNotifier {
     notifyListeners();
     await _persist();
     await CloudSyncHelper.deleteDoc('group_dms/$groupId');
+  }
+
+  Future<bool> vote({
+    required String groupId,
+    required String messageId,
+    required String uid,
+    required int option,
+  }) {
+    return _runSerializedForGroup(groupId, () async {
+      final idx = _groups.indexWhere((g) => g.id == groupId);
+      if (idx < 0 || uid.isEmpty) return false;
+      final messages = _groups[idx].messages;
+      final messageIndex = messages.indexWhere((m) => m.id == messageId);
+      if (messageIndex < 0) return false;
+      final current = messages[messageIndex];
+      final next = Map<String, String>.from(current.votes);
+      final token = '§$option';
+      if (next[uid] == token) {
+        next.remove(uid);
+      } else {
+        next[uid] = token;
+      }
+      messages[messageIndex] = current.copyWith(votes: next);
+      notifyListeners();
+      await _persist();
+      await _writeCloudDoc(groupId, await _toPersistedGroupMap(_groups[idx]));
+      return true;
+    });
+  }
+
+  Future<bool> togglePin(String groupId, String messageId) {
+    return _runSerializedForGroup(groupId, () async {
+      final idx = _groups.indexWhere((g) => g.id == groupId);
+      if (idx < 0) return false;
+      final messages = _groups[idx].messages;
+      final messageIndex = messages.indexWhere((m) => m.id == messageId);
+      if (messageIndex < 0) return false;
+      final current = messages[messageIndex];
+      messages[messageIndex] = current.copyWith(pinned: !current.pinned);
+      notifyListeners();
+      await _persist();
+      await _writeCloudDoc(groupId, await _toPersistedGroupMap(_groups[idx]));
+      return true;
+    });
   }
 
   Future<void> _persist() {

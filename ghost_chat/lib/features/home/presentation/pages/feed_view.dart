@@ -6,6 +6,7 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
 import '../../../../core/services/ai_moderation_service.dart';
 import '../../../../core/services/app_data_service.dart';
+import '../../../../core/security/explicit_content_guard.dart';
 import '../../../../core/security/input_sanitizer.dart';
 import '../../../../core/services/ghost_guard_service.dart';
 import '../../../../core/services/media_service.dart';
@@ -34,6 +35,8 @@ class _FeedViewState extends State<FeedView> {
   static const double _maxContentWidth = 660;
 
   final _postController = TextEditingController();
+  final _feedScroll = ScrollController();
+  double _feedOffset = 0;
   File? _selectedImage;
   File? _selectedVideo;
   bool _isSubmittingPost = false;
@@ -55,6 +58,10 @@ class _FeedViewState extends State<FeedView> {
   void initState() {
     super.initState();
     _postController.addListener(_onComposerChanged);
+    _feedScroll.addListener(() {
+      if (_feedScroll.hasClients) _feedOffset = _feedScroll.offset;
+    });
+    AppDataService.instance.addListener(_holdFeedScroll);
     AdminPanelView.isCurrentUserAdmin().then((v) {
       if (mounted && v != _isAdminUser) {
         setState(() => _isAdminUser = v);
@@ -66,10 +73,23 @@ class _FeedViewState extends State<FeedView> {
     if (mounted) setState(() {});
   }
 
+  void _holdFeedScroll() {
+    final keep = _feedOffset;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_feedScroll.hasClients || keep < 24) return;
+      if (_feedScroll.offset < 8) {
+        final max = _feedScroll.position.maxScrollExtent;
+        _feedScroll.jumpTo(keep.clamp(0, max));
+      }
+    });
+  }
+
   @override
   void dispose() {
+    AppDataService.instance.removeListener(_holdFeedScroll);
     _postController.removeListener(_onComposerChanged);
     _postController.dispose();
+    _feedScroll.dispose();
     super.dispose();
   }
 
@@ -166,6 +186,10 @@ class _FeedViewState extends State<FeedView> {
         videoUrl: videoUrl,
       );
       posted = true;
+    } on ExplicitContentException catch (e) {
+      if (mounted) {
+        showGhostToast(context, e.message, type: GhostToastType.error);
+      }
     } catch (e) {
       if (mounted) {
         showGhostToast(
@@ -295,6 +319,8 @@ class _FeedViewState extends State<FeedView> {
                   );
 
               return CustomScrollView(
+                controller: _feedScroll,
+                primary: false,
                 slivers: [
                   // Üst Başlık & Hızlı Arama Çubuğu
                   SliverToBoxAdapter(
@@ -1361,6 +1387,15 @@ class _FeedViewState extends State<FeedView> {
 
             void send() {
               final text = commentCtrl.text.trim();
+              if (GhostGuardService.instance
+                  .isPotentiallySensitiveContent(text, null)) {
+                showGhostToast(
+                  context,
+                  const ExplicitContentException().message,
+                  type: GhostToastType.error,
+                );
+                return;
+              }
               if (text.isNotEmpty) {
                 data.addCommentToPost(post.id, text);
                 commentCtrl.clear();
@@ -1893,6 +1928,7 @@ class _ActionButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.pill),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
+          canRequestFocus: false,
           onTap: onTap,
           hoverColor: AppColors.surfaceHover.withOpacity(0.5),
           child: Padding(

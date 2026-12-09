@@ -5,6 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
+import '../security/explicit_content_guard.dart';
+import 'ghost_guard_service.dart';
 import 'firestore_rest.dart';
 import 'mssql_api_service.dart';
 import 'music_search_service.dart';
@@ -21,7 +23,10 @@ class GhostStory {
   final DateTime expiresAt;
   final List<String> viewerUids;
   final StoryMusic? music;
+  final double? textX;
   final double? textY;
+  final int textColor;
+  final int textMode;
   final String? background;
 
   const GhostStory({
@@ -35,7 +40,10 @@ class GhostStory {
     required this.expiresAt,
     this.viewerUids = const [],
     this.music,
+    this.textX,
     this.textY,
+    this.textColor = 0,
+    this.textMode = 0,
     this.background,
   });
 
@@ -60,7 +68,10 @@ class GhostStory {
           ? viewers.map((e) => '$e').where((e) => e.isNotEmpty).toList()
           : const [],
       music: StoryMusic.fromMap(data['music']),
+      textX: (data['textX'] as num?)?.toDouble(),
       textY: (data['textY'] as num?)?.toDouble(),
+      textColor: (data['textColor'] as num?)?.toInt() ?? 0,
+      textMode: (data['textMode'] as num?)?.toInt() ?? 0,
       background: data['background'] as String?,
     );
   }
@@ -167,7 +178,10 @@ class StoryService extends ChangeNotifier {
     String text = '',
     String? imageUrl,
     StoryMusic? music,
+    double? textX,
     double? textY,
+    int textColor = 0,
+    int textMode = 0,
     String? background,
   }) async {
     final trimmed = text.trim();
@@ -175,6 +189,10 @@ class StoryService extends ChangeNotifier {
     if (authorUid.isEmpty ||
         (trimmed.isEmpty && image.isEmpty && music == null)) {
       return;
+    }
+    if (GhostGuardService.instance
+        .isPotentiallySensitiveContent(trimmed, image)) {
+      throw const ExplicitContentException();
     }
     final now = DateTime.now();
     final id = 'story_${authorUid}_${now.millisecondsSinceEpoch}';
@@ -185,7 +203,10 @@ class StoryService extends ChangeNotifier {
       'text': trimmed,
       if (image.isNotEmpty) 'imageUrl': image,
       if (music != null) 'music': music.toMap(),
+      if (textX != null) 'textX': textX.clamp(0.05, 0.95),
       if (textY != null) 'textY': textY.clamp(0.08, 0.82),
+      'textColor': textColor.clamp(0, 4),
+      'textMode': textMode.clamp(0, 2),
       if (background != null && background.isNotEmpty) 'background': background,
       'createdAt': now,
       'expiresAt': StoryPolicy.expiresAt(now),
@@ -213,7 +234,10 @@ class StoryService extends ChangeNotifier {
       expiresAt: current.expiresAt,
       viewerUids: nextViewers,
       music: current.music,
+      textX: current.textX,
       textY: current.textY,
+      textColor: current.textColor,
+      textMode: current.textMode,
       background: current.background,
     );
     notifyListeners();

@@ -288,6 +288,12 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
       return Image.file(
         widget.localFile!,
         fit: BoxFit.contain,
+        cacheWidth: 1600,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, __, ___) => const _ImageMessage(
+          icon: Icons.broken_image_outlined,
+          text: 'Görsel yüklenemedi',
+        ),
       );
     } else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) {
       final url = widget.imageUrl!.trim();
@@ -299,6 +305,8 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
             return Image.memory(
               bytes,
               fit: BoxFit.contain,
+              cacheWidth: 1600,
+              filterQuality: FilterQuality.medium,
               errorBuilder: (_, __, ___) => const _ImageMessage(
                 icon: Icons.broken_image_outlined,
                 text: 'Görsel yüklenemedi',
@@ -312,13 +320,20 @@ class _GhostMediaGalleryDialogState extends State<GhostMediaGalleryDialog> {
           );
         }
       }
+      if (url.startsWith('data:video') ||
+          url.toLowerCase().contains('.mp4') ||
+          url.toLowerCase().contains('.webm')) {
+        return const _ImageMessage(
+          icon: Icons.videocam_off_outlined,
+          text: 'Bu bir video. Görsel olarak açılamaz.',
+        );
+      }
       return CachedNetworkImage(
         imageUrl: url,
         fit: BoxFit.contain,
-        maxHeightDiskCache: 2048,
-        maxWidthDiskCache: 2048,
-        memCacheHeight: 1024,
-        memCacheWidth: 1024,
+        maxHeightDiskCache: 1600,
+        maxWidthDiskCache: 1600,
+        memCacheWidth: 1600,
         placeholder: (context, url) => SizedBox(
           width: 48,
           height: 48,

@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:mime/mime.dart';
 import '../../firebase_options.dart';
 import '../security/auth_token_manager.dart';
+import '../security/explicit_content_guard.dart';
 import '../security/input_sanitizer.dart';
 import '../security/pinned_http_client.dart';
 import '../security/watermark_service.dart';
@@ -196,6 +197,10 @@ class MediaService {
       }
 
       final bytes = await fileToUpload.readAsBytes();
+      final explicit = await compute(explicitImageScan, bytes);
+      if (explicit) {
+        throw const ExplicitContentException();
+      }
 
       final fileName =
           'media_${DateTime.now().millisecondsSinceEpoch}_${fileToUpload.path.split('/').last.split('\\').last}';

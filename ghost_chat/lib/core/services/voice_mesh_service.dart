@@ -53,6 +53,9 @@ class VoicePeerState {
   /// Bağlantı yeniden deneme sayısı (bağlanınca sıfırlanır).
   int restarts = 0;
 
+  /// Son konuşma anı. Seviye kısa süre düşünce çerçeve hemen sönmesin.
+  DateTime? spokeAt;
+
   /// Geçerli offer/answer pazarlığının kimliği. Eski bir offer'a ait cevap
   /// veya ICE adayı yeni bağlantıya uygulanmaz.
   String offerId = '';
@@ -114,8 +117,8 @@ class VoiceMeshService extends ChangeNotifier {
     }
 
     if (isMe) {
-      if (_pushToTalk) return _pttActive && !_muted;
-      return false;
+      if (_pushToTalk) return _pttActive;
+      return _localSpeaking;
     }
     final peer = _peers[uid];
     if (peer == null || peer.muted) return false;
@@ -139,7 +142,26 @@ class VoiceMeshService extends ChangeNotifier {
       _lastSfuLocalStreamId = localId;
       changed = true;
     }
+    final speakerKey = _readSfuSpeakerKey();
+    if (speakerKey != _sfuSpeakerKey) {
+      _sfuSpeakerKey = speakerKey;
+      changed = true;
+    }
     if (changed) notifyListeners();
+  }
+
+  String _readSfuSpeakerKey() {
+    final room = LiveKitBridgeService.instance.room;
+    if (room == null) return '';
+    final ids = <String>[
+      if (room.localParticipant?.isSpeaking == true)
+        room.localParticipant!.identity,
+    ];
+    for (final participant in room.remoteParticipants.values) {
+      if (participant.isSpeaking) ids.add(participant.identity);
+    }
+    ids.sort();
+    return ids.join('|');
   }
 
   String? _lastSfuLocalStreamId;
@@ -449,8 +471,25 @@ class VoiceMeshService extends ChangeNotifier {
   StreamSubscription<QuerySnapshot>? _signalsSub;
   Timer? _restPollTimer;
   Timer? _heartbeatTimer;
+  Timer? _levelTimer;
+  RTCPeerConnection? _meterPc;
+  String? _meterTrackId;
+  bool _meterFailed = false;
+  bool _localSpeaking = false;
+  DateTime? _spokeAt;
+  String _sfuSpeakerKey = '';
+  bool _userLeavePending = false;
 
   String? get activeChannelId => _channelId;
+  String? get selfUid => _myUid;
+
+  /// Mini karttaki Ayrıl düğmesi bunu bir kez tüketir; sunucu ekranı
+  /// ses kanalından çıkar ve oda yeniden katılmaz.
+  bool takeUserLeave() {
+    final pending = _userLeavePending;
+    _userLeavePending = false;
+    return pending;
+  }
   String? get joiningId => _joiningId;
   bool get videoAllowed => _videoAllowed;
   List<VoicePeerState> get peers => _peers.values.toList();
@@ -601,6 +640,7 @@ class VoiceMeshService extends ChangeNotifier {
         if (session != _session) return;
         _publishPresence();
       });
+      if (_localAudioStream != null && !_usingSfu) _startLevelMeter();
     } catch (e) {
       debugPrint('VoiceMesh: odaya katılım tamamlanamadı: $e');
       if (session == _session) {
@@ -1078,6 +1118,7 @@ class VoiceMeshService extends ChangeNotifier {
         await _openOwnedMic(session);
         if (session != _session || _channelId != ch) return;
       }
+      _startLevelMeter();
       notifyListeners();
       try {
         await _publishPresence();
@@ -1753,14 +1794,149 @@ class VoiceMeshService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _startLevelMeter() {
+    if (_usingSfu) return;
+    _levelTimer ??= Timer.periodic(const Duration(milliseconds: 220), (_) {
+      unawaited(_sampleLevels());
+    });
+  }
+
+  Future<void> _stopLevelMeter() async {
+    _levelTimer?.cancel();
+    _levelTimer = null;
+    _localSpeaking = false;
+    _spokeAt = null;
+    _meterFailed = false;
+    _meterTrackId = null;
+    final pc = _meterPc;
+    _meterPc = null;
+    if (pc != null) {
+      try {
+        await pc.close();
+      } catch (_) {}
+      try {
+        await pc.dispose();
+      } catch (_) {}
+    }
+  }
+
+  bool _heldSpeaking(bool hot, DateTime? at, void Function(DateTime?) write) {
+    final now = DateTime.now();
+    if (hot) {
+      write(now);
+      return true;
+    }
+    if (at != null && now.difference(at).inMilliseconds < 480) return true;
+    if (at != null) write(null);
+    return false;
+  }
+
+  double? _audioLevel(List<StatsReport> stats, {required bool remote}) {
+    double? best;
+    for (final report in stats) {
+      final type = report.type;
+      final values = report.values;
+      final kind = '${values['kind'] ?? values['mediaType'] ?? ''}';
+      if (kind.isNotEmpty && kind != 'audio') continue;
+      final wanted = remote
+          ? type == 'inbound-rtp'
+          : (type == 'media-source' || type == 'outbound-rtp');
+      if (!wanted) continue;
+      final raw = values['audioLevel'];
+      final level = raw is num ? raw.toDouble() : double.tryParse('$raw');
+      if (level == null) continue;
+      if (best == null || level > best) best = level;
+    }
+    return best;
+  }
+
+  Future<double?> _localLevel() async {
+    final track = _localAudioTrack;
+    if (track == null || _muted) return 0;
+    for (final peer in _peers.values) {
+      final pc = peer.pc;
+      if (pc == null) continue;
+      try {
+        final level = _audioLevel(await pc.getStats(track), remote: false);
+        if (level != null) return level;
+      } catch (_) {}
+    }
+    await _ensureMeter(track);
+    final meter = _meterPc;
+    if (meter == null) return null;
+    try {
+      return _audioLevel(await meter.getStats(track), remote: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _ensureMeter(MediaStreamTrack track) async {
+    if (_meterFailed) return;
+    if (_meterPc != null && _meterTrackId == track.id) return;
+    final previous = _meterPc;
+    _meterPc = null;
+    _meterTrackId = null;
+    if (previous != null) {
+      try {
+        await previous.close();
+      } catch (_) {}
+      try {
+        await previous.dispose();
+      } catch (_) {}
+    }
+    final stream = _localAudioStream;
+    if (stream == null) return;
+    try {
+      final pc = await createPeerConnection(<String, dynamic>{
+        'iceServers': <dynamic>[],
+      });
+      await pc.addTrack(track, stream);
+      _meterPc = pc;
+      _meterTrackId = track.id;
+    } catch (e) {
+      _meterFailed = true;
+      debugPrint('VoiceMesh: konuşma ölçer açılamadı: $e');
+    }
+  }
+
+  Future<void> _sampleLevels() async {
+    if (_channelId == null || _usingSfu) return;
+    var changed = false;
+    final localHot = !_muted && ((await _localLevel()) ?? 0) >= 0.05;
+    final localNow = _heldSpeaking(localHot, _spokeAt, (v) => _spokeAt = v);
+    if (localNow != _localSpeaking) {
+      _localSpeaking = localNow;
+      changed = true;
+    }
+    for (final peer in _peers.values.toList()) {
+      double? level;
+      final pc = peer.pc;
+      if (pc != null && !peer.muted && !_deafened) {
+        try {
+          level = _audioLevel(await pc.getStats(), remote: true);
+        } catch (_) {}
+      }
+      final hot = !peer.muted && (level ?? 0) >= 0.05;
+      final now = _heldSpeaking(hot, peer.spokeAt, (v) => peer.spokeAt = v);
+      if (now != peer.speaking) {
+        peer.speaking = now;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   /// Odadan ayrılır ve tüm eş bağlantılarını + sunucu kaydını temizler.
   Future<void> leaveRoom() async {
+    _userLeavePending = true;
     _session++;
     _joiningId = null;
     await _dropRoom(disconnectSfu: true);
   }
 
   Future<void> _dropRoom({bool disconnectSfu = true}) async {
+    await _stopLevelMeter();
     final prevCh = _channelId;
     final prevUid = _myUid;
     _channelId = null;

@@ -34,11 +34,25 @@ class _IntroViewState extends State<IntroView> {
 
   static const List<_IntroSlide> _slides = [
     _IntroSlide(
-      title: 'Güvenli iletişim',
-      subtitle: 'Mesaj, ses ve topluluk',
+      title: 'Görünmeden konuş',
+      subtitle: 'Uçtan uca şifre',
       description:
-          'Uçtan uca şifreli mesajlaşma, şifreli sesli/görüntülü aramalar ve 3D topluluk ses odaları tek uygulamada.',
-      icon: Icons.shield_outlined,
+          'Mesajın bu cihazda kilitlenir. Karşı tarafın anahtarı yoksa gönderilmez, düz metin olarak yola çıkmaz.',
+      icon: Icons.lock_outline_rounded,
+    ),
+    _IntroSlide(
+      title: 'Ses her yerden',
+      subtitle: 'Arama ve sunucu odası',
+      description:
+          'Birebir arama ve sunucu ses odası aynı ağda olmak zorunda değil. Konuşurken çerçeve yeşile döner.',
+      icon: Icons.graphic_eq_rounded,
+    ),
+    _IntroSlide(
+      title: 'Anın kendisi',
+      subtitle: 'Durum, medya, sohbet',
+      description:
+          'Fotoğrafın üstüne yazı bırak, sohbetten indir veya yalnız kendin için sil. Kontrol sende kalsın.',
+      icon: Icons.auto_awesome_rounded,
     ),
   ];
 
@@ -287,16 +301,31 @@ class _SlideBody extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      width: compact ? 64 : 72,
-                      height: compact ? 64 : 72,
+                      width: compact ? 108 : 132,
+                      height: compact ? 108 : 132,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: AppColors.accentSoft,
-                        borderRadius: BorderRadius.circular(18),
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            AppColors.accent.withValues(alpha: 0.35),
+                            AppColors.accent.withValues(alpha: 0.05),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: AppColors.accent.withValues(alpha: 0.45),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.accent.withValues(alpha: 0.22),
+                            blurRadius: 28,
+                            spreadRadius: 2,
+                          ),
+                        ],
                       ),
                       child: Icon(
                         slide.icon,
-                        size: compact ? 28 : 32,
+                        size: compact ? 36 : 46,
                         color: AppColors.accent,
                       ),
                     ),

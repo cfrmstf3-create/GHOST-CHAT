@@ -77,6 +77,7 @@ class _ServersViewState extends State<ServersView>
 
   // Ses odası durumları
   bool _isMuted = false;
+  bool _applyingMeshLeave = false;
   bool _isDeafened = false;
   bool _isCameraOn = false;
   bool _isScreenSharing = false;
@@ -107,6 +108,7 @@ class _ServersViewState extends State<ServersView>
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
     HardwareKeyboard.instance.addHandler(_voiceShortcut);
+    VoiceMeshService.instance.addListener(_onVoiceMesh);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final pendingServer = AppDataService.instance.takePendingServerId();
@@ -122,6 +124,7 @@ class _ServersViewState extends State<ServersView>
     _channelSyncSub?.cancel();
     _serverSearchDebounce?.cancel();
     HardwareKeyboard.instance.removeHandler(_voiceShortcut);
+    VoiceMeshService.instance.removeListener(_onVoiceMesh);
     VoiceMeshService.instance.leaveRoom();
     _meetingCodeCtrl.dispose();
     _searchCtrl.dispose();
@@ -133,6 +136,28 @@ class _ServersViewState extends State<ServersView>
     _voiceScreenStream?.dispose();
     _voiceLocalRenderer.dispose();
     super.dispose();
+  }
+
+  void _onVoiceMesh() {
+    if (!mounted) return;
+    final mesh = VoiceMeshService.instance;
+    final left = mesh.takeUserLeave();
+    if (!_applyingMeshLeave &&
+        mesh.activeChannelId != null &&
+        mesh.isMuted != _isMuted) {
+      setState(() => _isMuted = mesh.isMuted);
+    }
+    if (_applyingMeshLeave || !left) return;
+    final servers = AppDataService.instance.getServers();
+    final server = _findSelectedServer(servers);
+    if (server == null) return;
+    final selected = _findSelectedChannel(
+      AppDataService.instance.getChannels(server.id),
+    );
+    if (selected == null || selected.type != 'voice') return;
+    _applyingMeshLeave = true;
+    _leaveVoiceChannel(server);
+    _applyingMeshLeave = false;
   }
 
   void _openDiscovery() {

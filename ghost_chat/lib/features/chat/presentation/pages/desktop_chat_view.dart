@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/chat/chat_pins.dart';
+import '../../../../core/chat/live_translate.dart';
 import '../../../../core/chat/ghost_view.dart';
 import '../../../../core/chat/search_text.dart';
 import '../../../../core/constants/app_colors.dart';
@@ -20,6 +22,9 @@ import '../../../../core/services/media_security_service.dart';
 import '../../../../core/services/offline_sync_service.dart';
 import '../../../../core/widgets/ui/ghost_ui.dart';
 import '../../../servers/presentation/widgets/community_hub.dart';
+import '../chat_exports.dart';
+import '../widgets/decision_card_view.dart';
+import '../widgets/live_translation_line.dart';
 import 'call_screen.dart';
 import 'chat_page.dart';
 import '../widgets/ghost_hangout_sheet.dart';
@@ -409,6 +414,13 @@ class _DesktopChatViewState extends State<DesktopChatView> {
     );
   }
 
+  String _peerName(String uid) {
+    final user = AppDataService.instance.findUserByUid(uid);
+    if (user == null) return 'Sohbet';
+    final full = user.fullName.trim();
+    return full.isNotEmpty ? full : user.username;
+  }
+
   void _showMessageContextMenu(BuildContext context, Offset tapPosition,
       GhostChatMessage msg, bool isMe) {
     final RenderBox overlay =
@@ -498,11 +510,55 @@ class _DesktopChatViewState extends State<DesktopChatView> {
             );
             _inputFocusNode.requestFocus();
           }),
+        item(Icons.push_pin_rounded, 'Sabitle', () {
+          final uid = _selectedUserUid;
+          if (uid == null) return;
+          ChatPins.instance.toggle(uid, msg.id);
+        }),
+        item(Icons.download_rounded, AppL10n.instance.tr('İndir', 'Download'),
+            () {
+          final uid = _selectedUserUid;
+          if (uid == null) return;
+          ChatExports.downloadMessage(
+            context,
+            name: _peerName(uid),
+            text: msg.text,
+            imageUrl: msg.imageUrl,
+            audioDataUri: msg.audioDataUri,
+            time: msg.timestamp,
+          );
+        }),
+        if (_selectedUserUid != null)
+          item(Icons.visibility_off_outlined,
+              AppL10n.instance.tr('Kendin için sil', 'Delete for me'), () {
+            ChatExports.deleteForMe(
+              context,
+              otherUid: _selectedUserUid!,
+              messageId: msg.id,
+            );
+          }),
         if (isMe && _selectedUserUid != null)
-          item(Icons.delete_outline_rounded,
-              AppL10n.instance.tr('Mesajı Sil', 'Delete Message'), () {
-            AppDataService.instance
-                .deleteDirectMessage(_selectedUserUid!, msg.id);
+          item(Icons.delete_forever_outlined,
+              AppL10n.instance.tr('Herkesten sil', 'Delete for everyone'), () {
+            ChatExports.deleteForEveryone(
+              context,
+              otherUid: _selectedUserUid!,
+              messageId: msg.id,
+            );
+          }),
+        if (_selectedUserUid != null)
+          item(Icons.forum_outlined,
+              AppL10n.instance.tr('Sohbeti sil', 'Delete chat'), () async {
+            final uid = _selectedUserUid!;
+            await ChatExports.deleteChat(
+              context,
+              otherUid: uid,
+              name: _peerName(uid),
+            );
+            if (!mounted) return;
+            if (_selectedUserUid == uid) {
+              setState(() => _selectedUserUid = null);
+            }
           }),
         if (msg.imageUrl != null && msg.imageUrl!.isNotEmpty)
           item(Icons.image_outlined,
@@ -1024,6 +1080,24 @@ class _DesktopChatViewState extends State<DesktopChatView> {
           submitOnEnter: true,
           extraActions: [
             GhostIconButton(
+              icon: Icons.how_to_vote_rounded,
+              tooltip: 'Oylama, buluşma veya hesap kartı',
+              onPressed: () async {
+                final encoded = await showDecisionCardSheet(context);
+                if (encoded == null || !mounted) return;
+                AppDataService.instance.sendDirectMessage(
+                  selectedContact.uid,
+                  encoded,
+                  ghostLife: _ghostLife,
+                );
+              },
+            ),
+            GhostIconButton(
+              icon: Icons.translate_rounded,
+              tooltip: 'Okuma dili: ${LiveTranslate.instance.languageLabel}',
+              onPressed: () => showReadLanguageSheet(context),
+            ),
+            GhostIconButton(
               icon: Icons.auto_awesome_rounded,
               tooltip: AppL10n.instance.tr('Hangout oyunları', 'Hangout games'),
               onPressed:
@@ -1120,13 +1194,15 @@ class _DesktopChatViewState extends State<DesktopChatView> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  contact.isOnline
-                      ? (isMutual
-                          ? '🟢 Çevrimiçi · Karşılıklı takip'
-                          : '🟢 Çevrimiçi')
-                      : (isMutual
-                          ? '${contact.onlineStatusText} · @${contact.username}'
-                          : contact.onlineStatusText),
+                  contact.customStatus.isNotEmpty
+                      ? contact.customStatus
+                      : contact.isOnline
+                          ? (isMutual
+                              ? '🟢 Çevrimiçi · Karşılıklı takip'
+                              : '🟢 Çevrimiçi')
+                          : (isMutual
+                              ? '${contact.onlineStatusText} · @${contact.username}'
+                              : contact.onlineStatusText),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1142,6 +1218,37 @@ class _DesktopChatViewState extends State<DesktopChatView> {
             ),
           ),
           const SizedBox(width: 8),
+          GhostIconButton(
+            icon: Icons.download_rounded,
+            tooltip: 'Sohbeti indir',
+            size: 38,
+            onPressed: () {
+              ChatExports.downloadChat(
+                context,
+                name: name,
+                messages: AppDataService.instance.getMessagesForUser(contact.uid),
+                myUid: AppDataService.instance.currentUser.uid,
+              );
+            },
+          ),
+          const SizedBox(width: 4),
+          GhostIconButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: 'Sohbeti sil',
+            size: 38,
+            onPressed: () async {
+              await ChatExports.deleteChat(
+                context,
+                otherUid: contact.uid,
+                name: name,
+              );
+              if (!mounted) return;
+              if (_selectedUserUid == contact.uid) {
+                setState(() => _selectedUserUid = null);
+              }
+            },
+          ),
+          const SizedBox(width: 4),
           GhostIconButton(
             icon: Icons.call_outlined,
             tooltip: 'Sesli Arama',
