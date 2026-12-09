@@ -59,7 +59,7 @@ jobs:
           sha256sum * > SHA256SUMS.txt
 
       - name: Attest k6 Official Report (SLSA Level 3)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "tests/load/results/ci/k6_summary.json"
 
