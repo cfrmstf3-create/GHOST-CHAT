@@ -23,7 +23,7 @@
 | **🛡️ GHOST GUARD** | Cihaz içi + AI Vision (NSFW & Gore), OWASP SQLi/XSS/Path Traversal WAF, Casbin RBAC/IDOR, Session Hijacking & HMAC Replay koruması, OpenPhish + YARA RAT/Trojan tarayıcı |
 | **🎙️ Canlı Ses & Görüntü** | Frankfurt **LiveKit Cloud SFU** + WebRTC P2P, tek kişiye **Fısıltı (Whisper)**, **Ortak Spotify / YouTube Dinleme**, canlı konuşma halkası |
 | **🎵 Hikayeler & Sosyal** | Instagram kalitesinde gradient hikaye stüdyosu, global **Deezer + Apple iTunes** durum müziği, WhatsApp tarzı canlı oylamalar, otomatik oyun/müzik aktivitesi (`VALORANT`, `LoL`, `Spotify`) |
-| **🚀 Kurumsal Performans** | Resmi Grafana k6 stres testinde **11.708 istek · %0.000 hata · 2.65 ms P95** yanıt süresi, 429 kota önbellek kalkanı, Gorse + pgvector + Redis öneri motoru |
+| **🚀 Performans (Yerel HTTP Testi)** | Yerel backend Grafana k6 koşusunda **11.708 istek · %0.000 hata · 2.65 ms P95** *(49 VU tepe değeri, `/health` & `/metrics` uçları; kimlik doğrulamalı mesaj/ses/ödeme akışlarını kapsamaz — bkz. `tests/load/results/`)* |
 
 ---
 

@@ -34,4 +34,4 @@ Lütfen güvenlik açıklarını herkese açık GitHub Issue olarak **açmayın*
 
 - **Taşıma Güvenliği:** TLS 1.2+/HTTPS + Sertifika Sabitleme (`pinned_http_client.dart`) + HMAC-SHA256 sabit zamanlı doğrulama.
 - **Sunucu Kalkanı:** OWASP SQLi/XSS/Path Traversal WAF, Casbin RBAC/IDOR, Session Hijacking engeli, OpenPhish + YARA RAT tarayıcı.
-- **Kişisel Veri Koruma:** 6698 sayılı KVKK uyumluluğu ([KVKK_COMPLIANCE.md](KVKK_COMPLIANCE.md)).
+- **Kişisel Veri Koruma:** 6698 sayılı KVKK teknik hazırlık belgeleri ([KVKK_COMPLIANCE.md](KVKK_COMPLIANCE.md)) — nihai hukuk/veri sorumlusu onayı üretim öncesi kontrol listesinde açıktır ([deploy/PRODUCTION_READINESS.md](deploy/PRODUCTION_READINESS.md)).
