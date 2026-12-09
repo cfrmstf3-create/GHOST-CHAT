@@ -34,7 +34,7 @@ jobs:
           flutter test --no-pub --coverage
 
       - name: Setup Node.js & run backend tests
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "20"
 
