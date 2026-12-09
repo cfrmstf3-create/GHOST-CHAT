@@ -1,0 +1,7 @@
+Remediation performed 2026-12-04
+- Updated vulnerable npm dependencies and safe transitive overrides in root, iyzico-backend, Firebase Functions.
+- Functions uses firebase-functions/v1 compatibility import to build against v7.
+- Snyk authenticated CLI SCA: 3 manifests passed with 0 known vulnerable paths.
+- iyzico-backend tests: 10/10 pass. Firebase Functions build: pass; tests 10/10 pass.
+- See Snyk/ for provider JSON and SHA256 sums.
+- Scope caveat: this is not an all-bugs guarantee, external product certification, or public badge.

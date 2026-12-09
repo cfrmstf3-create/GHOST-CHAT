@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.GHOSTECH.GHOSCHAT",
+      "sha256_cert_fingerprints": [
+        "9C:2E:72:E0:45:DE:A1:79:AA:CC:F3:5D:00:65:1B:8E:71:14:35:8B:01:1C:37:D7:09:C5:EB:B8:E9:3D:06:CE"
+      ]
+    }
+  }
+]

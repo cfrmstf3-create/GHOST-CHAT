@@ -1,0 +1,93 @@
+name: Staging Flow Check
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_voice:
+        description: Make one LiveKit token request against staging
+        type: boolean
+        required: false
+        default: false
+      enable_upload:
+        description: Write one small probe file to the staging bucket
+        type: boolean
+        required: false
+        default: false
+      enable_payment_sandbox:
+        description: Start one iyzico sandbox checkout (never production)
+        type: boolean
+        required: false
+        default: false
+      confirm_iyzico_sandbox:
+        description: Confirm the staging backend uses iyzico sandbox credentials
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-flow
+  cancel-in-progress: false
+
+jobs:
+  flow:
+    name: Single-VU staging flow
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
+      - name: Check required staging inputs
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          K6_AUTH_TOKEN: ${{ secrets.K6_AUTH_TOKEN }}
+          K6_USER_UID: ${{ secrets.K6_USER_UID }}
+          K6_RECEIVER_UID: ${{ secrets.K6_RECEIVER_UID }}
+          K6_RECEIVER_TOKEN: ${{ secrets.K6_RECEIVER_TOKEN }}
+          CONFIRM_PAYMENT_SANDBOX: ${{ inputs.confirm_iyzico_sandbox }}
+          ENABLE_PAYMENT: ${{ inputs.enable_payment_sandbox }}
+        run: |
+          set -euo pipefail
+          test -n "$BASE_URL" || { echo "Missing staging secret BASE_URL"; exit 1; }
+          test -n "$K6_AUTH_TOKEN" || { echo "Missing test-user secret K6_AUTH_TOKEN"; exit 1; }
+          test -n "$K6_USER_UID" || { echo "Missing test-user secret K6_USER_UID"; exit 1; }
+          test -n "$K6_RECEIVER_UID" || { echo "Missing receiver secret K6_RECEIVER_UID"; exit 1; }
+          test -n "$K6_RECEIVER_TOKEN" || { echo "Missing receiver secret K6_RECEIVER_TOKEN"; exit 1; }
+          case "$BASE_URL" in https://*) ;; *) echo "BASE_URL must use HTTPS"; exit 1;; esac
+          if [ "$ENABLE_PAYMENT" = "true" ] && [ "$CONFIRM_PAYMENT_SANDBOX" != "true" ]; then
+            echo "Payment flow requires explicit sandbox confirmation"; exit 1
+          fi
+      - name: Run authenticated one-VU flow
+        env:
+          BASE_URL: ${{ secrets.BASE_URL }}
+          PROFILE: flow
+          K6_TARGET_AUTHORIZED: 'true'
+          K6_AUTH_TOKEN: ${{ secrets.K6_AUTH_TOKEN }}
+          K6_USER_UID: ${{ secrets.K6_USER_UID }}
+          K6_RECEIVER_UID: ${{ secrets.K6_RECEIVER_UID }}
+          K6_RECEIVER_TOKEN: ${{ secrets.K6_RECEIVER_TOKEN }}
+          K6_USER_EMAIL: ${{ secrets.K6_USER_EMAIL }}
+          K6_ENABLE_VOICE: ${{ inputs.enable_voice }}
+          K6_ENABLE_UPLOAD: ${{ inputs.enable_upload }}
+          K6_ENABLE_PAYMENT_SANDBOX: ${{ inputs.enable_payment_sandbox }}
+          K6_IYZICO_SANDBOX_CONFIRMED: ${{ inputs.confirm_iyzico_sandbox }}
+          OUT_DIR: tests/load/results/staging-${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT_DIR"
+          k6 run tests/load/k6_ghost_chat_stress.js 2>&1 | tee "$OUT_DIR/console.log"
+          status=${PIPESTATUS[0]}
+          find "$OUT_DIR" -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 \
+            | sort -z | xargs -0 -r sha256sum > "$OUT_DIR/SHA256SUMS.txt"
+          exit "$status"
+      - name: Preserve flow evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-flow-${{ github.run_id }}
+          path: tests/load/results/staging-${{ github.run_id }}/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ghost-chat-livekit-token",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-04",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "GAME_ROOMS", "class_name": "GameRoom" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "ghost-chat-ae9f9",
+    "LIVEKIT_URL": "wss://ghost-chat-9ek9qk4e.livekit.cloud",
+    "ALLOWED_ORIGINS": "https://ghost-chat-ae9f9.web.app"
+  }
+}

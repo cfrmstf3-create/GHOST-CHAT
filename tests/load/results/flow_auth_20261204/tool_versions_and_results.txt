@@ -1,0 +1,8 @@
+Analyzer command: dart analyze --format machine lib test
+Analyzer working directory: ghost_chat
+Analyzer exit code: 0
+Analyzer diagnostics: 0
+Dart SDK: 3.14.0 stable
+k6: v2.4.0
+Flutter test suite: 197 passed, 0 failed, exit code 0
+k6 profile: flow; 1 VU, 30 seconds, local backend + Firebase Auth Emulator

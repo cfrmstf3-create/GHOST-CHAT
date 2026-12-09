@@ -1,0 +1,10 @@
+{
+  "tool": "Snyk CLI",
+  "version": "1.1309.1",
+  "command": "snyk test --all-projects",
+  "started_local": "20261204_154028",
+  "exit_code": 2,
+  "target": "local workspace manifests",
+  "credential": "OAuth authenticated",
+  "classification": "Scan failed or project detection incomplete"
+}

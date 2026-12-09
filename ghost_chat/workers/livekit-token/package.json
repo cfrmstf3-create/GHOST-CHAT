@@ -1,0 +1,13 @@
+{
+  "name": "ghost-chat-livekit-token-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:game-engine": "npm --prefix ../../functions run build:worker-engine",
+    "build": "npm run build:game-engine",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

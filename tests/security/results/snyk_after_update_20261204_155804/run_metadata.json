@@ -1,0 +1,17 @@
+[
+  {
+    "project": "root-node",
+    "exit_code": 0,
+    "json": true
+  },
+  {
+    "project": "backend",
+    "exit_code": 1,
+    "json": true
+  },
+  {
+    "project": "firebase-functions",
+    "exit_code": 1,
+    "json": true
+  }
+]

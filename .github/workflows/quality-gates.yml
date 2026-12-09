@@ -1,0 +1,112 @@
+name: Quality Gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter:
+    name: Flutter analyze and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ghost_chat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: dart analyze --format machine lib test
+      - run: flutter test --reporter expanded
+
+  node:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # firebase-admin 14, @google-cloud/* ve mssql'in Azure bağımlılıkları Node >= 22 ister.
+          - project: iyzico-backend
+            node: '24'
+          # Firebase Functions çalışma ortamı package.json engines ile Node 20'ye sabit.
+          - project: ghost_chat/functions
+            node: '20'
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: ${{ matrix.project }}/package-lock.json
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - if: matrix.project == 'ghost_chat/functions'
+        run: npm run build
+      - run: npm test
+
+  dependency-scan:
+    name: Dependency vulnerability scan
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --recursive
+        ./
+      fail-on-vuln: true
+
+  # OSV bulgularını herkese açık annotation ve iş özeti olarak yazar; SARIF
+  # artifact'i ve Code scanning sekmesi giriş yapmadan görülemez.
+  dependency-report:
+    name: Dependency scan findings
+    needs: dependency-scan
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*OSV Scanner SARIF file'
+          path: osv
+          merge-multiple: true
+      - name: Summarize findings
+        shell: python
+        run: |
+          import glob, json, os
+          rows = []
+          for path in glob.glob("osv/**/*", recursive=True):
+              if not os.path.isfile(path):
+                  continue
+              try:
+                  sarif = json.load(open(path, encoding="utf-8"))
+              except ValueError:
+                  continue
+              for run in sarif.get("runs", []):
+                  for r in run.get("results", []):
+                      loc = (r.get("locations") or [{}])[0].get("physicalLocation", {}).get("artifactLocation", {}).get("uri", "?")
+                      msg = r.get("message", {}).get("text", "").splitlines()[0][:200]
+                      rows.append((r.get("ruleId", "?"), loc, msg))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write(f"### OSV findings: {len(rows)}\n\n| Advisory | File | Detail |\n|---|---|---|\n")
+              for rule, loc, msg in rows:
+                  s.write(f"| {rule} | {loc} | {msg.replace('|', '/')} |\n")
+          for rule, loc, msg in rows[:40]:
+              print(f"::warning file={loc},title=OSV {rule}::{msg}")
+          print(f"OSV findings: {len(rows)}")

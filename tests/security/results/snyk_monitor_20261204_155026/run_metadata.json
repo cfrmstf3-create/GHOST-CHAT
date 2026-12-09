@@ -1,0 +1,12 @@
+{
+  "tool": "Snyk CLI",
+  "version": "1.1309.1",
+  "command": "snyk monitor for root npm, Firebase Functions, and payment backend manifests",
+  "created_local": "2026-12-04T15:50:51.4147140+03:00",
+  "destination": "Authenticated Snyk organization dashboard",
+  "project_logs": [
+    "ghost-chat-backend.log",
+    "ghost-chat-functions.log",
+    "ghost-chat-root-node.log"
+  ]
+}

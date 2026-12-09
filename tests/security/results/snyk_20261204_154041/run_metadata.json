@@ -1,0 +1,9 @@
+{
+  "tool": "Snyk CLI",
+  "version": "1.1309.1",
+  "command": "snyk test --all-projects",
+  "started_local": "2026-12-04T15:40:41+03:00",
+  "exit_code": 1,
+  "target": "local workspace manifests",
+  "classification": "Findings require attention"
+}
