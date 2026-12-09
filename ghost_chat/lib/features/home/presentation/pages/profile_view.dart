@@ -820,17 +820,14 @@ class ProfileView extends StatelessWidget {
                         try {
                           url = await MediaSecurityService.uploadSecure(file);
                         } on BackendUnavailableException catch (e) {
-                          // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
-                          debugPrint(
-                              '⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
                           if (ctx.mounted) {
                             showGhostToast(
                               ctx,
-                              '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
-                              type: GhostToastType.warning,
+                              '❌ Yükleme hatası: $e',
+                              type: GhostToastType.error,
                             );
                           }
-                          url = await MediaService.processAndUploadImage(file);
+                          url = null;
                         } catch (e) {
                           // Virüs, rate limit, auth hataları - fallback yapma
                           if (ctx.mounted) {

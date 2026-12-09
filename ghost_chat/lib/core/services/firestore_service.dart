@@ -47,6 +47,9 @@ class FirestoreService {
     return isAvailable;
   }
 
+  /// Masaüstünde mesaj akışı REST ile gelir; telefon yerel dinleyici kullanır.
+  static bool get liveMessageStream => _useNativeFirestore;
+
   /// MSSQL aktifse veya yerel Firebase SDK yoksa/masaüstünde devre dışıysa REST/MSSQL katmanını kullan.
   static bool get _rest => useMssql || !_useNativeFirestore;
 
@@ -161,6 +164,11 @@ class FirestoreService {
       'username_lower': username.toLowerCase(),
       'fullName': fullName ?? username,
       'fullName_lower': (fullName ?? username).toLowerCase(),
+      'searchTokens': SearchText.indexTokens([
+        username,
+        fullName ?? username,
+        email.contains('@') ? email.split('@').first : email,
+      ]),
       'email': email,
       if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
       'bio': bio ?? '',
@@ -244,6 +252,8 @@ class FirestoreService {
         if (fullName != null) 'fullName_lower': fullName.toLowerCase(),
         if (username != null) 'username': username,
         if (username != null) 'username_lower': username.toLowerCase(),
+        if (username != null || fullName != null)
+          'searchTokens': SearchText.indexTokens([username, fullName]),
         if (bio != null) 'bio': bio,
         if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
         if (badge != null) 'badge': badge,
@@ -265,6 +275,8 @@ class FirestoreService {
         if (fullName != null) 'fullName_lower': fullName.toLowerCase(),
         if (username != null) 'username': username,
         if (username != null) 'username_lower': username.toLowerCase(),
+        if (username != null || fullName != null)
+          'searchTokens': SearchText.indexTokens([username, fullName]),
         if (bio != null) 'bio': bio,
         if (profileImageUrl != null) 'profileImageUrl': profileImageUrl,
         if (badge != null) 'badge': badge,
@@ -957,10 +969,9 @@ class FirestoreService {
 
   // ========== ARAMA (kullanıcı / gönderi / sunucu) ==========
   //
-  // Arama her zaman Firebase'de de yapılır: MSSQL backend'i yayında değilse,
-  // uyuyorsa veya bazı kayıtlar yalnızca Firestore'a yazılmışsa sonuçlar yine
-  // gelir. Geniş "içerir" araması için son dokümanlar kısa süreli önbelleğe
-  // alınır; böylece her tuş vuruşunda yüzlerce Firestore okuması yapılmaz.
+  // Arama Firebase'dedir. Kayıtlardaki searchTokens alanı katlanmış kelimeyi
+  // bulur; eski kayıtlarda username_lower ön eki ve kısa dizin taraması devreye
+  // girer. Dizin kısa süreli önbelleğe alınır.
 
   static const Duration _directoryTtl = Duration(minutes: 3);
   static final Map<String, ({DateTime at, List<Map<String, dynamic>> rows})>
@@ -1052,6 +1063,7 @@ class FirestoreService {
       try {
         final snap = await db
             .collection(_usersCollection)
+            .orderBy(field)
             .where(field, isGreaterThanOrEqualTo: prefix)
             .where(field, isLessThan: '$prefix\uf8ff')
             .limit(20)
@@ -1067,7 +1079,37 @@ class FirestoreService {
         [field, '>=', prefix],
         [field, '<', '$prefix\uf8ff'],
       ],
+      orderBy: field,
       limit: 20,
+      firestoreOnly: true,
+    );
+  }
+
+  /// `searchTokens` içinde katlanmış kelimeyi arar. Tek alan, otomatik dizin.
+  static Future<List<Map<String, dynamic>>> _tokenQuery(
+    String collection,
+    String token,
+  ) async {
+    if (token.length < 2) return const [];
+    final db = _firebaseDb;
+    if (db != null) {
+      try {
+        final snap = await db
+            .collection(collection)
+            .where('searchTokens', arrayContains: token)
+            .limit(40)
+            .get();
+        return snap.docs.map((d) => _withDocId(d.id, d.data())).toList();
+      } catch (e) {
+        debugPrint('Jeton araması ($collection) native: $e');
+      }
+    }
+    return FirestoreRest.query(
+      collection,
+      where: [
+        ['searchTokens', 'array-contains', token],
+      ],
+      limit: 40,
       firestoreOnly: true,
     );
   }
@@ -1098,25 +1140,35 @@ class FirestoreService {
           final m = _withDocId(d.id, d.data());
           if (same(m)) return m;
         }
-        return null;
       } catch (e) {
         debugPrint('Kullanıcı adı çözümlenemedi (native): $e');
         return null;
       }
+    } else {
+      try {
+        final rows = await FirestoreRest.query(
+          _usersCollection,
+          where: [
+            ['username_lower', '==', lower],
+          ],
+          limit: 3,
+        ).timeout(const Duration(seconds: 6));
+        for (final m in rows) {
+          if (same(m)) return m;
+        }
+      } catch (e) {
+        debugPrint('Kullanıcı adı çözümlenemedi (REST): $e');
+      }
     }
+    final folded = SearchText.tokens(clean);
+    if (folded.isEmpty) return null;
     try {
-      final rows = await FirestoreRest.query(
-        _usersCollection,
-        where: [
-          ['username_lower', '==', lower],
-        ],
-        limit: 3,
-      ).timeout(const Duration(seconds: 6));
+      final rows = await _tokenQuery(_usersCollection, folded.first);
       for (final m in rows) {
         if (same(m)) return m;
       }
     } catch (e) {
-      debugPrint('Kullanıcı adı çözümlenemedi (REST): $e');
+      debugPrint('Kullanıcı adı jeton araması: $e');
     }
     return null;
   }
@@ -1170,27 +1222,32 @@ class FirestoreService {
     if (useMssql && !MssqlApiService.isTemporarilyUnavailable) {
       tasks.add(() async {
         try {
-          final res =
-              await MssqlApiService.searchAll(raw, scope: 'users', limit: 25);
+          final res = await MssqlApiService.searchAll(raw, scope: 'users', limit: 25)
+              .timeout(const Duration(seconds: 4));
           take(res.users, trusted: true);
         } catch (_) {}
       }());
     }
 
-    var prefix = raw.toLowerCase();
-    while (prefix.startsWith('@')) {
-      prefix = prefix.substring(1);
-    }
-    for (final field in const ['username_lower', 'fullName_lower']) {
-      tasks.add(() async {
-        try {
-          take(await _userPrefixQuery(field, prefix));
-        } catch (_) {}
-      }());
+    final lowerPrefix = SearchText.storedLowerPrefix(raw);
+    if (lowerPrefix != null) {
+      for (final field in const ['username_lower', 'fullName_lower']) {
+        tasks.add(() async {
+          try {
+            take(await _userPrefixQuery(field, lowerPrefix));
+          } catch (_) {}
+        }());
+      }
     }
     tasks.add(() async {
       try {
-        take(await _cachedDirectory(_usersCollection, limit: 500));
+        take(await _tokenQuery(_usersCollection, tokens.first));
+      } catch (_) {}
+    }());
+    tasks.add(() async {
+      try {
+        take(await _cachedDirectory(_usersCollection,
+            limit: 1000, orderBy: 'lastSeen'));
       } catch (e) {
         debugPrint('Firestore searchUsers error: $e');
       }
@@ -1230,22 +1287,39 @@ class FirestoreService {
     if (useMssql && !MssqlApiService.isTemporarilyUnavailable) {
       tasks.add(() async {
         try {
-          final res =
-              await MssqlApiService.searchAll(raw, scope: 'posts', limit: 30);
+          final res = await MssqlApiService.searchAll(raw, scope: 'posts', limit: 30)
+              .timeout(const Duration(seconds: 4));
           take(res.posts);
         } catch (_) {}
       }());
     }
     tasks.add(() async {
       try {
+        take(await _tokenQuery(_postsCollection, tokens.first));
+      } catch (_) {}
+    }());
+    tasks.add(() async {
+      try {
         take(await _cachedDirectory(_postsCollection,
-            limit: 300, orderBy: 'createdAt'));
+            limit: 400, orderBy: 'createdAt'));
       } catch (e) {
         debugPrint('Firestore searchPosts error: $e');
       }
     }());
     await Future.wait(tasks);
-    return results.values.take(40).toList();
+    final list = results.values.toList()
+      ..sort((a, b) {
+        int s(Map<String, dynamic> m) => SearchText.score(
+              tokens,
+              primary: ['${m['contentText'] ?? m['content'] ?? ''}'],
+              secondary: [
+                '${m['authorUsername'] ?? ''}',
+                '${m['tag'] ?? ''}',
+              ],
+            );
+        return s(b).compareTo(s(a));
+      });
+    return list.length > 40 ? list.sublist(0, 40) : list;
   }
 
   /// Sunucu araması: ad, açıklama, davet kodu, kategori ve etiketler.
@@ -1278,14 +1352,20 @@ class FirestoreService {
       tasks.add(() async {
         try {
           final res =
-              await MssqlApiService.searchAll(raw, scope: 'servers', limit: 20);
+              await MssqlApiService.searchAll(raw, scope: 'servers', limit: 20)
+              .timeout(const Duration(seconds: 4));
           take(res.servers);
         } catch (_) {}
       }());
     }
     tasks.add(() async {
       try {
-        take(await _cachedDirectory(_serversCollection, limit: 300));
+        take(await _tokenQuery(_serversCollection, tokens.first));
+      } catch (_) {}
+    }());
+    tasks.add(() async {
+      try {
+        take(await _cachedDirectory(_serversCollection, limit: 400));
       } catch (e) {
         debugPrint('Firestore searchServers error: $e');
       }
@@ -1340,6 +1420,12 @@ class FirestoreService {
     String? id,
   }) async {
     final defaultId = id ?? 'post_${DateTime.now().millisecondsSinceEpoch}';
+    final searchTokens = SearchText.indexTokens([
+      contentText,
+      tag ?? '#genel',
+      authorUsername,
+      authorName,
+    ]);
     if (_rest) {
       final uid = _myUid;
       if (uid == null) return defaultId;
@@ -1354,6 +1440,7 @@ class FirestoreService {
         'mediaUrl': mediaUrl,
         'mediaType': mediaType,
         'tag': tag ?? '#genel',
+        'searchTokens': searchTokens,
         'likesCount': 0,
         'commentsCount': 0,
         'createdAt': DateTime.now(),
@@ -1378,6 +1465,7 @@ class FirestoreService {
         'mediaUrl': mediaUrl,
         'mediaType': mediaType,
         'tag': tag ?? '#genel',
+        'searchTokens': searchTokens,
         'likesCount': 0,
         'commentsCount': 0,
         'createdAt': FieldValue.serverTimestamp(),
@@ -2613,6 +2701,12 @@ class FirestoreService {
     String? code,
     List<Map<String, String>>? channels,
   }) async {
+    final searchTokens = SearchText.indexTokens([
+      name,
+      description,
+      code,
+      category ?? 'Topluluk',
+    ]);
     final specs = (channels != null && channels.isNotEmpty)
         ? channels
         : [
@@ -2632,6 +2726,7 @@ class FirestoreService {
         if (code != null && code.isNotEmpty) 'code': code,
         'memberCount': 1,
         'category': category ?? 'Topluluk',
+        'searchTokens': searchTokens,
         'createdAt': now,
       });
       if (!serverOk) {
@@ -2674,6 +2769,7 @@ class FirestoreService {
       if (code != null && code.isNotEmpty) 'code': code,
       'memberCount': 1,
       'category': category ?? 'Topluluk',
+      'searchTokens': searchTokens,
       'createdAt': now,
     });
     var pos = 0;

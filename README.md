@@ -17,8 +17,8 @@ Site: https://ghost-chat-ae9f9.web.app/
 Kurulum dosyaları:
 
 - Linux: https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Linux_Kurulum_x64.sh?download=true
-- Windows: https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Kurulum_x64.exe?download=true
-- Android: https://huggingface.co/datasets/gezgin1314/ghost-chat-downloads/resolve/main/GHOST_CHAT_Android.apk?download=true
+- Windows: https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Setup-x64.exe
+- Android: https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Android.apk
 
 Linux paketini indirince şöyle kurarsın:
 

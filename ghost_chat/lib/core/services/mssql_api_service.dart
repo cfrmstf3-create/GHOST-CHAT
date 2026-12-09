@@ -34,16 +34,15 @@ class MssqlSearchResult {
 /// Firebase ID Token doğrulaması ile Node.js backend'in `/api/db/*` uç
 /// noktaları üzerinden MSSQL'de yürütülür.
 ///
-/// Varsayılan veritabanı sağlayıcısı `mssql` olarak ayarlıdır.
-/// İstenirse `--dart-define=GHOST_DB_PROVIDER=firestore` ile Firestore'a
-/// dönülebilir veya `--dart-define=GHOST_BACKEND_URL=https://...` ile özel
-/// sunucu adresi verilebilir.
+/// Varsayılan veritabanı Firebase'dir. Canlıda MSSQL sunucusu yok; profil,
+/// gönderi ve arama da Firestore'da durur. Eski hibrit yol yalnızca
+/// `--dart-define=GHOST_DB_PROVIDER=mssql` ile açılır.
 class MssqlApiService {
   MssqlApiService._();
 
   static const String _dbProvider = String.fromEnvironment(
     'GHOST_DB_PROVIDER',
-    defaultValue: 'mssql',
+    defaultValue: 'firestore',
   );
 
   static const String _backendUrl = String.fromEnvironment(

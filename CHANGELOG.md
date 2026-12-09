@@ -2,6 +2,19 @@
 
 Bu proje [Semantic Versioning](https://semver.org/) ve [Keep a Changelog](https://keepachangelog.com/) standartlarını izler.
 
+## [4.4.4] - 2026-12-09
+### Düzeltildi
+- Windows ve Linux sohbeti yaklaşık 2 saniyede bir yalnızca mesajları yeniler. Fotoğraf ve dosya Firebase Storage'a gider. Uzun ses kaydı belge yerine Storage adresinde durur.
+- Karşı tarafın şifreleme anahtarı yoksa mesaj sohbette bekler ve anahtar yazılınca gönderilir. Kayıtlı anahtar silinmez.
+- GIF araması Tenor anahtarı yokken Wikimedia Commons'a düşer.
+- Durum paylaşımında yazı fotoğrafın üstüne yazılır ve kaydırılır. Müzik araması Deezer ile iTunes'u birleştirir; tam parça Spotify'da açılır.
+- Farklı ağdaki sesli arama LiveKit rölesine 400 ms içinde geçer.
+
+## [4.4.3] - 2026-12-07
+### Düzeltildi
+- Windows aramaları LiveKit SFU rölesini yeniden kullanır. `sfuDisabled` artık karşı tarafı da doğrudan bağlantıya kilitlemez. LiveKit yeniden bağlanma zamanlayıcısı oda kapatılarak atlanır ve arama P2P yedeğine döner.
+- Karşı tarafın E2EE anahtarı sunucuda yoksa ona bir anahtar isteği yazılır. Uygulama açılınca bekleyen istek üzerine açık anahtar yeniden yayımlanır.
+
 ## [4.4.2] - 2026-12-07
 ### Düzeltildi
 - E2EE açık anahtarı sunucuda yokken mesaj gönderilmez ve cihazda kayıtlı anahtar silinmez. Ağ hatası, anahtarın silinmesi sanılmaz. Kendi anahtarının yazımı birkaç kez yeniden denenir. MSSQL profilinde anahtar yoksa Firestore'daki açık anahtar da okunur.

@@ -557,19 +557,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       try {
         imageUrl = await MediaSecurityService.uploadSecure(_selectedImage!);
       } on BackendUnavailableException catch (e) {
-        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
-        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
         if (mounted) {
+          setState(() => _isUploading = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor'),
-              duration: Duration(seconds: 3),
-              backgroundColor: Colors.orange,
+            SnackBar(
+              content: Text('❌ Yükleme hatası: $e'),
+              backgroundColor: Colors.red,
             ),
           );
         }
-        imageUrl = await MediaService.processAndUploadImage(_selectedImage!);
+        return;
       } catch (e) {
         // Virüs, rate limit, auth hataları - fallback yapma
         if (mounted) {

@@ -86,8 +86,8 @@ function renderRelease() {
     });
     document.querySelectorAll('.js-version-label').forEach((el) => {
       el.textContent = t(
-        `Yeni: v${release.version} · arama kararlılığı`,
-        `New: v${release.version} · call stability`,
+        `Yeni: v${release.version} · sohbet ve durum`,
+        `New: v${release.version} · chat and status`,
       );
     });
   }

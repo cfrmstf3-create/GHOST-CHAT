@@ -64,10 +64,11 @@ class _CallScreenState extends State<CallScreen>
   bool _cleanedUp = false;
   bool _sfuFallbackActive = false;
   bool _sfuConnecting = false;
-  // Windows aramaları P2P'de kalır. livekit_client Engine._reconnectTimeout
-  // zamanlayıcısı yeniden bağlanırken Windows WebRTC eklentisini çökertiyor.
-  // Karşı taraf da aynı bayrakla SFU'dan çıkar; iki taraf ayrı yola düşmesin.
-  bool _sfuDisabledForCall = !kIsWeb && Platform.isWindows;
+  // SFU her platformda açık. Windows dahil LiveKit Cloud kendi rölesini
+  // kullanır; aksi halde Windows `sfuDisabled` yazıp karşı tarafı da
+  // STUN-only P2P'ye kilitliyordu. Yeniden bağlanma zamanlayıcısı
+  // LiveKitBridgeService içinde oda kapatılarak atlanır.
+  bool _sfuDisabledForCall = false;
   bool _sfuRelaySignalConsumed = false;
   bool _sfuCameraOn = false;
   bool _sfuScreenSharing = false;
@@ -216,10 +217,8 @@ class _CallScreenState extends State<CallScreen>
         .listenToCallUpdates(_callId)
         .listen((data) {
       if (!mounted || _state == CallState.ended) return;
-      if (data['sfuDisabled'] == true && !_sfuDisabledForCall) {
-        _sfuDisabledForCall = true;
-        _sfuFallbackTimer?.cancel();
-      }
+      // Eski sürüm `sfuDisabled` yazınca iki taraf da STUN'a düşüyordu.
+      // Farklı ağlarda o yol kurulamaz. Röle her zaman açık kalır.
       final status = data['status']?.toString();
 
       if (status == 'rejected') {
@@ -510,15 +509,12 @@ class _CallScreenState extends State<CallScreen>
   void _armConnectTimeout() {
     _connectTimeout?.cancel();
     _sfuFallbackTimer?.cancel();
-    // IP koruma (relay) politikası aktifse doğrudan LiveKit SFU rölesi üzerinden bağlan;
-    // aksi halde P2P 9 sn içinde kurulamazsa (4.5G/CGNAT) SFU rölesine geç.
+    // Ses, aynı ağ şartı olmadan LiveKit sunucusundan gider.
+    // Doğrudan P2P yalnızca aynı Wi-Fi'de tesadüfen kurulur; ona güvenilmez.
     if (VoiceFxService.instance.isSfuEnabled &&
         !_sfuDisabledForCall &&
         !_sfuFallbackActive) {
-      final delay = _forceRelay
-          ? const Duration(milliseconds: 600)
-          : const Duration(seconds: 9);
-      _sfuFallbackTimer = Timer(delay, () {
+      _sfuFallbackTimer = Timer(const Duration(milliseconds: 400), () {
         if (mounted &&
             (_state == CallState.connecting ||
                 _state == CallState.reconnecting)) {
@@ -541,6 +537,10 @@ class _CallScreenState extends State<CallScreen>
   void _onSfuUpdated() {
     if (!mounted || !_sfuFallbackActive) return;
     final lk = LiveKitBridgeService.instance;
+    if (!lk.isConnected || lk.reconnectAbandoned) {
+      unawaited(_revertSfuToP2p());
+      return;
+    }
     if (_sfuAwaitingPeer && lk.hasRemoteParticipant(widget.remoteUser.uid)) {
       // Karşı taraf SFU odasına girdi: artık P2P bağlantısı güvenle kapatılabilir.
       _sfuAwaitingPeer = false;
@@ -711,6 +711,7 @@ class _CallScreenState extends State<CallScreen>
   /// açık tutulan P2P bağlantısına geri döner (yerel medya yeniden bağlanır).
   Future<void> _revertSfuToP2p() async {
     if (!mounted || _state == CallState.ended || !_sfuFallbackActive) return;
+    _sfuFallbackActive = false;
     debugPrint('SFU: karşı taraf odaya gelmedi, P2P bağlantısına dönülüyor');
     _sfuGaveUp = true;
     _sfuAwaitingPeer = false;
@@ -762,7 +763,6 @@ class _CallScreenState extends State<CallScreen>
         // durumu değiştirmez.
         if (_sfuFallbackActive) break;
         _connectTimeout?.cancel();
-        _sfuFallbackTimer?.cancel();
         _reconnectTimer?.cancel();
         _ringTimeout?.cancel();
         if (_state != CallState.inCall) {

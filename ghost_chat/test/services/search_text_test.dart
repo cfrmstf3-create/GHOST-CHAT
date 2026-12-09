@@ -38,6 +38,13 @@ void main() {
       expect(SearchText.tokens('@'), isEmpty);
       expect(SearchText.hasQuery('#'), isFalse);
       expect(SearchText.hasQuery('a'), isTrue);
+      expect(SearchText.storedLowerPrefix('@Işık yılmaz'), 'işık');
+      expect(SearchText.storedLowerPrefix('ali can'), 'ali');
+      final tokens = SearchText.indexTokens(['Işık Yılmaz', '#oyun']);
+      expect(tokens, contains('isik'));
+      expect(tokens, contains('yilmaz'));
+      expect(tokens, contains('oyun'));
+      expect(tokens, contains('isi'));
     });
 
     test('her kelime alanlardan birinde geçmeli; sıra önemsiz', () {

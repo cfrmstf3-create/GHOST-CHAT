@@ -408,6 +408,72 @@ class MediaService {
     }
   }
 
+  /// `data:audio/...;base64,...` yükünü Storage'a koyar. Kısa kayıtlar olduğu gibi kalır.
+  static Future<String> uploadAudioDataUri(String dataUri) async {
+    if (!dataUri.startsWith('data:audio/') || dataUri.length < 80000) {
+      return dataUri;
+    }
+    final comma = dataUri.indexOf(',');
+    if (comma < 0) return dataUri;
+    final header = dataUri.substring(0, comma);
+    final contentType = header.substring('data:'.length).split(';').first;
+    List<int> bytes;
+    try {
+      bytes = base64Decode(dataUri.substring(comma + 1));
+    } catch (_) {
+      return dataUri;
+    }
+    final ext = contentType.contains('wav')
+        ? 'wav'
+        : contentType.contains('mpeg')
+            ? 'mp3'
+            : 'm4a';
+    final url = await _postStorageBytes(
+      bytes,
+      'voice_${DateTime.now().millisecondsSinceEpoch}.$ext',
+      contentType.isEmpty ? 'audio/mp4' : contentType,
+    );
+    return (url == null || url.isEmpty) ? dataUri : url;
+  }
+
+  static Future<String?> _postStorageBytes(
+    List<int> bytes,
+    String fileName,
+    String contentType,
+  ) async {
+    try {
+      final uid = _resolveAuthenticatedUid();
+      final safeName = fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final objectPath = buildUploadObjectPath(uid, safeName);
+      final encodedPath = Uri.encodeComponent(objectPath);
+      final idToken = await AuthTokenManager.instance.getValidIdToken();
+      final uri = Uri.parse(
+        'https://firebasestorage.googleapis.com/v0/b/$_storageBucket/o?uploadType=media&name=$encodedPath',
+      );
+      final res = await SecureHttp.client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': contentType,
+              if (idToken != null && idToken.isNotEmpty)
+                'Authorization': 'Bearer $idToken',
+            },
+            body: bytes,
+          )
+          .timeout(const Duration(seconds: 30));
+      if (res.statusCode == 200 || res.statusCode == 201) {
+        final data = jsonDecode(res.body);
+        return buildDownloadUrl(
+          encodedPath,
+          data is Map ? data['downloadTokens'] : null,
+        );
+      }
+    } catch (e) {
+      debugPrint('MediaService._postStorageBytes: $e');
+    }
+    return null;
+  }
+
   /// PDF, ofis ve arşiv dosyasını Storage'a koyar. Satır içi kopya tutulmaz.
   static Future<String?> processAndUploadDocument(File file) async {
     try {

@@ -170,9 +170,30 @@ class VoiceNoteService {
   Future<void> playVoiceNote(String source) async {
     try {
       if (source.startsWith('http://') || source.startsWith('https://')) {
-        final uri = Uri.parse(source);
-        if (await canLaunchUrl(uri)) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        final client = HttpClient();
+        try {
+          final req = await client.getUrl(Uri.parse(source));
+          final res = await req.close().timeout(const Duration(seconds: 20));
+          if (res.statusCode != 200) return;
+          final bytes = <int>[];
+          await for (final chunk in res) {
+            bytes.addAll(chunk);
+            if (bytes.length > 8 * 1024 * 1024) return;
+          }
+          final lower = source.toLowerCase();
+          final ext = lower.contains('.wav')
+              ? 'wav'
+              : lower.contains('.mp3')
+                  ? 'mp3'
+                  : 'm4a';
+          final tempDir = await getTemporaryDirectory();
+          final out = File(
+            '${tempDir.path}/ghost_play_${DateTime.now().millisecondsSinceEpoch}.$ext',
+          );
+          await out.writeAsBytes(bytes);
+          await _playLocalFile(out);
+        } finally {
+          client.close(force: true);
         }
         return;
       }
@@ -189,7 +210,14 @@ class VoiceNoteService {
         '${tempDir.path}/ghost_play_${DateTime.now().millisecondsSinceEpoch}.$ext',
       );
       await out.writeAsBytes(bytes);
+      await _playLocalFile(out);
+    } catch (e) {
+      debugPrint('VoiceNoteService.playVoiceNote hatası: $e');
+    }
+  }
 
+  Future<void> _playLocalFile(File out) async {
+    try {
       if (!kIsWeb && Platform.isLinux) {
         // paplay (PulseAudio/PipeWire) veya aplay ile arka planda çal
         try {

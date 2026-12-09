@@ -304,17 +304,15 @@ class _DesktopChatViewState extends State<DesktopChatView> {
       try {
         imageUrl = await MediaSecurityService.uploadSecure(_selectedChatImage!);
       } on BackendUnavailableException catch (e) {
-        // Backend kullanılamıyor, doğrudan yükleme yap (fallback)
-        debugPrint('⚠️  Güvenli yükleme başarısız, fallback kullanılıyor: $e');
         if (mounted) {
+          setState(() => _isUploadingMedia = false);
           showGhostToast(
             context,
-            '⚠️  Güvenli yükleme kullanılamıyor, doğrudan yükleme yapılıyor',
-            type: GhostToastType.warning,
+            '❌ Yükleme hatası: $e',
+            type: GhostToastType.error,
           );
         }
-        imageUrl =
-            await MediaService.processAndUploadImage(_selectedChatImage!);
+        return;
       } catch (e) {
         // Virüs, rate limit, auth hataları - fallback yapma
         if (mounted) {

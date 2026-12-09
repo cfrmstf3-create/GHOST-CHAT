@@ -167,6 +167,13 @@ class E2EEService with ChangeNotifier {
     }
   }
 
+  /// Açık anahtarı yeniden yazar. Karşı taraf anahtar istediğinde de çağrılır.
+  Future<void> retryPublishPublicKey() {
+    final uid = _uid;
+    if (uid == null || uid.isEmpty) return Future<void>.value();
+    return _publishOwnKeyWithRetry(uid);
+  }
+
   Future<void> _publishOwnKeyWithRetry(String uid) async {
     if (_publicKeyB64 == null || _publicKeyB64!.isEmpty) return;
     Object? lastError;

@@ -22,7 +22,17 @@ void main() {
   });
 
   group('MssqlApiService', () {
-    test('defaults to MSSQL while keeping messages, notifications and private push on Firebase', () {
+    test('defaults to Firestore and does not route collections to MSSQL', () {
+      expect(MssqlApiService.isEnabled, isFalse);
+      expect(FirestoreService.useMssql, isFalse);
+      expect(MssqlApiService.handlesCollection('users'), isFalse);
+      expect(MssqlApiService.handlesCollection('posts'), isFalse);
+      expect(MssqlApiService.handlesCollection('messages'), isFalse);
+      expect(MssqlApiService.handlesCollection('calls'), isFalse);
+    });
+
+    test('MSSQL override keeps messages, calls and private data on Firebase', () {
+      MssqlApiService.providerOverrideForTesting = 'mssql';
       expect(MssqlApiService.isEnabled, isTrue);
       expect(FirestoreService.useMssql, isTrue);
 

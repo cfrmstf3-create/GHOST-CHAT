@@ -1,25 +1,25 @@
 {
-  "version": "4.4.0",
-  "build": 32,
-  "releasedAt": "2026-12-07",
+  "version": "4.4.4",
+  "build": 36,
+  "releasedAt": "2026-12-09",
   "downloadUrl": "https://ghost-chat-ae9f9.web.app/#download",
   "apkUrl": "https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Android.apk",
-  "notes": "Sesli ve görüntülü aramalarda kararlılık: siyah görüntü, sessiz arama ve aynalama hataları giderildi. Sunucu ses odalarında mikrofon, yeniden bağlanma ve fısıltı düzeltmeleri.",
-  "notesEn": "Call stability: fixes for black video, silent calls and mirroring. Voice rooms: microphone, reconnection and whisper fixes.",
+  "notes": "Masaüstünde mesajlar yaklaşık 2 saniyede gelir. Fotoğraf, dosya ve uzun ses kaydı Firebase’e yüklenir. Durumda yazı fotoğrafın üstüne yazılır; tam şarkı Spotify’da açılır.",
+  "notesEn": "Desktop messages arrive in about 2 seconds. Photos, files and long voice notes upload to Firebase. Status text sits on the photo; the full track opens in Spotify.",
   "platforms": {
     "windows": {
-      "version": "4.4.0",
+      "version": "4.4.4",
       "file": "GHOST-CHAT-Setup-x64.exe",
       "url": "https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Setup-x64.exe",
-      "sizeMb": 64,
-      "sha256": "3941795d053b7108a11a2af8e8c2590bdfc4948ed0db1b4f902884f2368a575b"
+      "sizeMb": 26,
+      "sha256": "fcf7e69a9152648087f019ef814ef48b2e16008f3d8f0d36625a5e03d795f088"
     },
     "android": {
-      "version": "4.4.0",
+      "version": "4.4.4",
       "file": "GHOST-CHAT-Android.apk",
       "url": "https://github.com/cfrmstf3-create/GHOST-CHAT/releases/latest/download/GHOST-CHAT-Android.apk",
-      "sizeMb": 119,
-      "sha256": "c13e8bb6394e03c70236cbf358bce17e358886648723ddf96209e14fc7061d7d"
+      "sizeMb": 126,
+      "sha256": "1e50e482e1cd6666e5d9e0c7c96c60f35512824e0f9227bd6bd34c4e2b2e479b"
     },
     "linux": {
       "version": "4.3.0",

@@ -21,6 +21,8 @@ class GhostStory {
   final DateTime expiresAt;
   final List<String> viewerUids;
   final StoryMusic? music;
+  final double? textY;
+  final String? background;
 
   const GhostStory({
     required this.id,
@@ -33,6 +35,8 @@ class GhostStory {
     required this.expiresAt,
     this.viewerUids = const [],
     this.music,
+    this.textY,
+    this.background,
   });
 
   bool isLiveAt(DateTime now) => StoryPolicy.isLive(createdAt, now);
@@ -56,6 +60,8 @@ class GhostStory {
           ? viewers.map((e) => '$e').where((e) => e.isNotEmpty).toList()
           : const [],
       music: StoryMusic.fromMap(data['music']),
+      textY: (data['textY'] as num?)?.toDouble(),
+      background: data['background'] as String?,
     );
   }
 }
@@ -161,6 +167,8 @@ class StoryService extends ChangeNotifier {
     String text = '',
     String? imageUrl,
     StoryMusic? music,
+    double? textY,
+    String? background,
   }) async {
     final trimmed = text.trim();
     final image = (imageUrl ?? '').trim();
@@ -177,6 +185,8 @@ class StoryService extends ChangeNotifier {
       'text': trimmed,
       if (image.isNotEmpty) 'imageUrl': image,
       if (music != null) 'music': music.toMap(),
+      if (textY != null) 'textY': textY.clamp(0.08, 0.82),
+      if (background != null && background.isNotEmpty) 'background': background,
       'createdAt': now,
       'expiresAt': StoryPolicy.expiresAt(now),
       'viewerUids': <String>[],
@@ -203,6 +213,8 @@ class StoryService extends ChangeNotifier {
       expiresAt: current.expiresAt,
       viewerUids: nextViewers,
       music: current.music,
+      textY: current.textY,
+      background: current.background,
     );
     notifyListeners();
     try {

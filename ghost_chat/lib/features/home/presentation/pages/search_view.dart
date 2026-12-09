@@ -10,9 +10,9 @@ import 'profile_view.dart' show ProfileAvatar;
 
 /// Keşfet / Global arama: kişiler, gönderiler, sunucular ve özel mesajlar.
 ///
-/// Yerel sonuçlar yazarken anında gösterilir; bulut (Firebase + varsa MSSQL)
-/// sonuçları kısa bir gecikmeyle eklenir. Türkçe karakter ve büyük/küçük harf
-/// farkı aramayı etkilemez (`isik` → `Işık`).
+/// Yerel sonuçlar yazarken anında gösterilir; Firebase sonuçları kısa bir
+/// gecikmeyle eklenir. Türkçe karakter ve büyük/küçük harf farkı aramayı
+/// etkilemez (`isik` → `Işık`).
 class SearchView extends StatefulWidget {
   final VoidCallback onOpenChat;
   final VoidCallback? onOpenServer;

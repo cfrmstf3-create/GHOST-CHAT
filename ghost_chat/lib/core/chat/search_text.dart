@@ -126,6 +126,48 @@ class SearchText {
   /// Sorgu, anlamlı bir arama terimi içeriyor mu?
   static bool hasQuery(String? query) => tokens(query).isNotEmpty;
 
+  /// Firestore'da `username_lower` / `fullName_lower` nasıl yazıldıysa öyle
+  /// ön ek. `toLowerCase` Türkçe harfi korur (`Işık` → `ışık`). Katlanmış
+  /// jeton (`isik`) bu alana yazılmaz.
+  static String? storedLowerPrefix(String? query) {
+    if (query == null) return null;
+    final parts = query.trim().split(RegExp(r'\s+'));
+    if (parts.isEmpty) return null;
+    var word = parts.first;
+    while (word.startsWith('@') || word.startsWith('#')) {
+      if (word.length == 1) return null;
+      word = word.substring(1);
+    }
+    if (word.isEmpty) return null;
+    return word.toLowerCase();
+  }
+
+  /// Firestore `array-contains` araması için katlanmış kelimeler ve kısa
+  /// ön ekleri. `ışık` yazan biri `isik` ve `isi` ile de bulunur.
+  static List<String> indexTokens(Iterable<String?> fields, {int max = 40}) {
+    final out = <String>[];
+    void add(String token) {
+      if (token.length < 2 || out.length >= max || out.contains(token)) return;
+      out.add(token);
+    }
+
+    for (final field in fields) {
+      for (final raw in fold(field).split(' ')) {
+        var word = raw;
+        while (word.startsWith('@') || word.startsWith('#')) {
+          word = word.substring(1);
+        }
+        if (word.length < 2) continue;
+        add(word);
+        final cap = word.length < 8 ? word.length : 8;
+        for (var i = 2; i < cap; i++) {
+          add(word.substring(0, i));
+        }
+      }
+    }
+    return out;
+  }
+
   /// Her anahtar kelime [fields] alanlarından en az birinde geçiyorsa `true`.
   /// Kelime listesi boşsa her şey eşleşir.
   static bool matchesAll(List<String> queryTokens, Iterable<String?> fields) {

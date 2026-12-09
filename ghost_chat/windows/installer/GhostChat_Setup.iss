@@ -5,7 +5,7 @@
 ; =====================================================================
 
 #define MyAppName "GHOST CHAT"
-#define MyAppVersion "4.4.2"
+#define MyAppVersion "4.4.4"
 #define MyAppPublisher "GHOSTECH"
 #define MyAppURL "https://ghost-chat-ae9f9.web.app"
 #define MyAppExeName "ghost_chat.exe"

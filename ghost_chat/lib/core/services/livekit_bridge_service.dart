@@ -107,6 +107,8 @@ class LiveKitBridgeService extends ChangeNotifier {
   lk.BaseKeyProvider? _activeKeyProvider;
   bool _deafened = false;
   bool _e2eeActive = false;
+  bool _reconnectAbandoned = false;
+  bool _leavingInsteadOfReconnect = false;
 
   @visibleForTesting
   http.Client? httpClientForTest;
@@ -140,6 +142,9 @@ class LiveKitBridgeService extends ChangeNotifier {
   LiveKitDiagnostic? get lastDiagnostic => _lastDiagnostic;
   lk.Room? get room => _room;
   bool get isE2eeEnabled => _e2eeActive && isConnected;
+
+  /// LiveKit yeniden bağlanma zamanlayıcısı yerine oda kapatıldı.
+  bool get reconnectAbandoned => _reconnectAbandoned;
 
   bool get isConnected =>
       _state == LiveKitConnectionState.connected && _room != null;
@@ -264,6 +269,22 @@ class LiveKitBridgeService extends ChangeNotifier {
 
   /// LiveKit SFU odasına bağlanır, isteğe bağlı E2EE anahtarını uygular ve
   /// yapılandırılmış hata/durum sonucu döner.
+  Future<void> _leaveInsteadOfReconnecting() async {
+    if (_leavingInsteadOfReconnect) return;
+    _leavingInsteadOfReconnect = true;
+    _reconnectAbandoned = true;
+    _state = LiveKitConnectionState.fallbackMesh;
+    _lastError = 'SFU yeniden bağlanması kapatıldı';
+    notifyListeners();
+    try {
+      await disconnect();
+    } finally {
+      _state = LiveKitConnectionState.fallbackMesh;
+      _leavingInsteadOfReconnect = false;
+      notifyListeners();
+    }
+  }
+
   Future<LiveKitConnectResult> connectToRoomDetailed({
     required String roomName,
     String? displayName,
@@ -276,6 +297,8 @@ class LiveKitBridgeService extends ChangeNotifier {
     Future<void> Function()? onConnectedBeforePublish,
     bool requireMicPublish = false,
   }) async {
+    _reconnectAbandoned = false;
+    _leavingInsteadOfReconnect = false;
     await disconnect();
     final creds = await requestRoomToken(
       roomName: roomName,
@@ -363,6 +386,15 @@ class LiveKitBridgeService extends ChangeNotifier {
 
       _listener = room.createListener()
         ..on<lk.RoomEvent>((event) {
+          if (event is lk.RoomAttemptReconnectEvent ||
+              event is lk.RoomReconnectingEvent) {
+            // LiveKit'in yeniden bağlanma zamanlayıcısı Windows WebRTC
+            // eklentisini çökertiyor. Odayı kapatıp aramanın P2P yedeğine
+            // dönmesini sağla; zamanlayıcı gövdesi kapalı odada WebRTC'ye
+            // dokunmadan çıkar.
+            unawaited(_leaveInsteadOfReconnecting());
+            return;
+          }
           if (event is lk.TrackSubscribedEvent && _deafened) {
             final track = event.track;
             if (track is lk.RemoteAudioTrack) {

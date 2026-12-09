@@ -93,16 +93,13 @@ void main() {
       PushNotificationService.instance.authTokenResolverForTest = null;
     });
 
-    test('posts authenticated push payload to Render relay', () async {
-      Map<String, dynamic>? capturedBody;
-      String? capturedAuth;
-
+    test('does not call the retired Render push relay', () async {
+      var hits = 0;
       PushNotificationService.instance.authTokenResolverForTest =
           () async => 'firebase-id-token';
       PushNotificationService.instance.httpClientForTest =
           MockClient((request) async {
-        capturedAuth = request.headers['Authorization'];
-        capturedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        hits += 1;
         return http.Response(jsonEncode({'success': true, 'sent': 1}), 200);
       });
 
@@ -114,10 +111,7 @@ void main() {
         data: {'type': 'call', 'callId': 'c-123'},
       );
 
-      expect(capturedAuth, 'Bearer firebase-id-token');
-      expect(capturedBody?['targetUid'], 'peer-uid-1');
-      expect(capturedBody?['title'], 'Gelen Arama');
-      expect(capturedBody?['data'], {'type': 'call', 'callId': 'c-123'});
+      expect(hits, 0);
     });
   });
 }

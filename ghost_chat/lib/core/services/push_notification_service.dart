@@ -113,12 +113,15 @@ class PushNotificationService {
         body: body,
         fromUid: fromUid,
       );
-      await _sendViaRenderRelay(
-        targetUid: targetUid,
-        title: title,
-        body: body,
-        data: data,
-      );
+      if (!_pushRelayEndpoint
+          .contains('ghost-chat-backend-voae.onrender.com/api/push/send')) {
+        await _sendViaRenderRelay(
+          targetUid: targetUid,
+          title: title,
+          body: body,
+          data: data,
+        );
+      }
     }
     if (!isCloudPushConfigured) return;
     try {

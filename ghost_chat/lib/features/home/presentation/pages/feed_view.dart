@@ -119,9 +119,8 @@ class _FeedViewState extends State<FeedView> {
       if (selectedImage != null) {
         try {
           uploadedUrl = await MediaSecurityService.uploadSecure(selectedImage);
-        } on BackendUnavailableException catch (e) {
-          debugPrint('⚠️ Güvenli yükleme kullanılamıyor, yedek deneniyor: $e');
-          uploadedUrl = await MediaService.processAndUploadImage(selectedImage);
+        } on BackendUnavailableException {
+          uploadedUrl = null;
         }
         if (uploadedUrl == null) {
           throw StateError('Image upload failed');

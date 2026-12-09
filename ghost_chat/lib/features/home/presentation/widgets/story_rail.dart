@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/l10n/app_l10n.dart';
@@ -80,11 +81,8 @@ class _StoryRailState extends State<StoryRail> {
   }
 
   Future<void> _compose(BuildContext context) async {
-    final published = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.surface,
-      builder: (_) => const _StoryComposer(),
+    final published = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const _StoryComposer()),
     );
     if (published == true) await StoryService.instance.refresh();
   }
@@ -180,10 +178,22 @@ class _StoryComposer extends StatefulWidget {
 }
 
 class _StoryComposerState extends State<_StoryComposer> {
+  static const _backgrounds = <Color>[
+    Color(0xFF12141C),
+    Color(0xFF5B2A86),
+    Color(0xFF0E7490),
+    Color(0xFF9F1239),
+    Color(0xFF1D4ED8),
+    Color(0xFF166534),
+    Color(0xFFB45309),
+  ];
+
   final _text = TextEditingController();
   File? _image;
   StoryMusic? _music;
   bool _busy = false;
+  double _textY = 0.38;
+  int _bgIndex = 0;
 
   @override
   void dispose() {
@@ -206,14 +216,25 @@ class _StoryComposerState extends State<_StoryComposer> {
     if (picked != null && mounted) setState(() => _music = picked);
   }
 
+  String _hex(Color color) {
+    final rgb = color.toARGB32() & 0xFFFFFF;
+    return '#${rgb.toRadixString(16).padLeft(6, '0')}';
+  }
+
   Future<void> _publish() async {
     final l10n = AppL10n.of(context);
     final me = AppDataService.instance.currentUser;
     if (me.uid.isEmpty) return;
-    if (_text.text.trim().isEmpty && _image == null && _music == null) {
+    var caption = _text.text.trim();
+    if (caption.isEmpty && _image == null && _music != null) {
+      caption = '${_music!.title} — ${_music!.artist}';
+    }
+    if (caption.isEmpty && _image == null) {
       showGhostToast(
-          context, l10n.s('Hikaye için yazı, görsel veya müzik ekle.'),
-          type: GhostToastType.warning);
+        context,
+        l10n.s('Yazı yaz, fotoğraf seç veya bir şarkı ekle.'),
+        type: GhostToastType.warning,
+      );
       return;
     }
     setState(() => _busy = true);
@@ -221,14 +242,27 @@ class _StoryComposerState extends State<_StoryComposer> {
       String? imageUrl;
       if (_image != null) {
         imageUrl = await MediaService.processAndUploadImage(_image!);
+        if (imageUrl == null || imageUrl.isEmpty) {
+          if (mounted) {
+            showGhostToast(
+              context,
+              l10n.s('Fotoğraf yüklenemedi.'),
+              type: GhostToastType.error,
+            );
+            setState(() => _busy = false);
+          }
+          return;
+        }
       }
       await StoryService.instance.publish(
         authorUid: me.uid,
         authorName: me.fullName.isNotEmpty ? me.fullName : me.username,
         avatarUrl: me.profileImageUrl,
-        text: _text.text,
+        text: caption,
         imageUrl: imageUrl,
         music: _music,
+        textY: caption.isEmpty ? null : _textY,
+        background: _image == null ? _hex(_backgrounds[_bgIndex]) : null,
       );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -242,79 +276,176 @@ class _StoryComposerState extends State<_StoryComposer> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppL10n.of(context);
-    final bottom = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 16, 20, 16 + bottom),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l10n.s('Hikaye paylaş'),
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+    final bg = _backgrounds[_bgIndex];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final top = (constraints.maxHeight * _textY)
+                      .clamp(12.0, constraints.maxHeight - 120);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ColoredBox(color: bg),
+                      if (_image != null)
+                        Positioned.fill(
+                          child: Image.file(_image!, fit: BoxFit.cover),
+                        ),
+                      Positioned(
+                        left: 20,
+                        right: 20,
+                        top: top,
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              onVerticalDragUpdate: (d) {
+                                setState(() {
+                                  _textY = (_textY +
+                                          d.delta.dy / constraints.maxHeight)
+                                      .clamp(0.08, 0.78);
+                                });
+                              },
+                              child: Container(
+                                width: 42,
+                                height: 5,
+                                margin: const EdgeInsets.only(bottom: 8),
+                                decoration: BoxDecoration(
+                                  color: Colors.white54,
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              ),
+                            ),
+                            TextField(
+                              controller: _text,
+                              maxLength: 200,
+                              maxLines: 4,
+                              minLines: 1,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w800,
+                                height: 1.2,
+                                shadows: [
+                                  Shadow(blurRadius: 12, color: Colors.black87),
+                                ],
+                              ),
+                              decoration: InputDecoration(
+                                counterText: '',
+                                border: InputBorder.none,
+                                hintText: l10n.s('Yazını fotoğrafın üstüne yaz'),
+                                hintStyle: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: 8,
+                        top: 4,
+                        child: IconButton(
+                          onPressed: _busy ? null : () => Navigator.pop(context),
+                          icon: const Icon(Icons.close, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            l10n.s('24 saat sonra kendiliğinden silinir.'),
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _text,
-            maxLength: 200,
-            maxLines: 3,
-            decoration: InputDecoration(
-              hintText: l10n.s('Bir şeyler yaz...'),
-            ),
-          ),
-          if (_image != null)
+            if (_music != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: _MusicChip(
+                  music: _music!,
+                  dark: true,
+                  onRemove: _busy ? null : () => setState(() => _music = null),
+                ),
+              ),
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.file(_image!, height: 140, fit: BoxFit.cover),
+              padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: l10n.s('Görsel'),
+                    onPressed: _busy ? null : _pick,
+                    icon: const Icon(Icons.image_outlined, color: Colors.white),
+                  ),
+                  if (_image != null)
+                    IconButton(
+                      tooltip: l10n.s('Görseli kaldır'),
+                      onPressed: _busy ? null : () => setState(() => _image = null),
+                      icon: const Icon(Icons.hide_image_outlined, color: Colors.white70),
+                    ),
+                  IconButton(
+                    tooltip: l10n.s('Müzik'),
+                    onPressed: _busy ? null : _pickMusic,
+                    icon: const Icon(Icons.music_note_rounded, color: Colors.white),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: _busy ? null : _publish,
+                    child: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(l10n.s('Paylaş')),
+                  ),
+                ],
               ),
             ),
-          if (_music != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _MusicChip(
-                music: _music!,
-                onRemove: _busy ? null : () => setState(() => _music = null),
+            if (_image == null)
+              SizedBox(
+                height: 36,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.only(left: 12, right: 12, bottom: 8),
+                  itemCount: _backgrounds.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final selected = i == _bgIndex;
+                    return GestureDetector(
+                      onTap: _busy ? null : () => setState(() => _bgIndex = i),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: _backgrounds[i],
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selected ? Colors.white : Colors.white24,
+                            width: selected ? 2 : 1,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-          Row(
-            children: [
-              GhostButton.ghost(
-                label: l10n.s('Görsel'),
-                icon: Icons.image_outlined,
-                compact: true,
-                onPressed: _busy ? null : _pick,
-              ),
-              const SizedBox(width: 8),
-              GhostButton.ghost(
-                label: l10n.s('Müzik'),
-                icon: Icons.music_note_rounded,
-                compact: true,
-                onPressed: _busy ? null : _pickMusic,
-              ),
-              const Spacer(),
-              GhostButton(
-                label: l10n.s('Paylaş'),
-                loading: _busy,
-                compact: true,
-                onPressed: _busy ? null : _publish,
-              ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+}
+
+Color _storyBackground(String? hex) {
+  if (hex == null || hex.isEmpty) return Colors.black;
+  final raw = hex.replaceFirst('#', '');
+  final value = int.tryParse(raw, radix: 16);
+  if (value == null) return Colors.black;
+  return Color(0xFF000000 | value);
 }
 
 Widget _storyImage(String url) {
@@ -324,7 +455,7 @@ Widget _storyImage(String url) {
     try {
       return Image.memory(
         base64Decode(url.substring(comma + 1)),
-        fit: BoxFit.contain,
+        fit: BoxFit.cover,
       );
     } catch (_) {
       return const SizedBox.shrink();
@@ -332,7 +463,7 @@ Widget _storyImage(String url) {
   }
   return Image.network(
     url,
-    fit: BoxFit.contain,
+    fit: BoxFit.cover,
     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
   );
 }
@@ -392,6 +523,12 @@ class _StoryViewerPageState extends State<StoryViewerPage> {
     _player.setVolume(_muted ? 0 : 1);
   }
 
+  Future<void> _openMusic(StoryMusic music) async {
+    final uri = Uri.tryParse(music.openUrl);
+    if (uri == null) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   void _mark(int index) {
     final me = AppDataService.instance.currentUser.uid;
     if (index < 0 || index >= widget.stories.length) return;
@@ -413,67 +550,101 @@ class _StoryViewerPageState extends State<StoryViewerPage> {
         },
         itemBuilder: (context, i) {
           final story = widget.stories[i];
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              if (story.imageUrl != null && story.imageUrl!.isNotEmpty)
-                _storyImage(story.imageUrl!),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final placed = story.textY != null && story.text.isNotEmpty;
+              final top = placed
+                  ? (constraints.maxHeight * story.textY!)
+                      .clamp(48.0, constraints.maxHeight - 140)
+                  : 0.0;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: _storyBackground(story.background)),
+                  if (story.imageUrl != null && story.imageUrl!.isNotEmpty)
+                    Positioned.fill(child: _storyImage(story.imageUrl!)),
+                  if (placed)
+                    Positioned(
+                      left: 24,
+                      right: 24,
+                      top: top,
+                      child: Text(
+                        story.text,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w800,
+                          height: 1.2,
+                          shadows: [
+                            Shadow(blurRadius: 14, color: Colors.black87),
+                          ],
+                        ),
+                      ),
+                    ),
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              story.authorName,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  story.authorName,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                  ),
+                                ),
                               ),
+                              IconButton(
+                                onPressed: () => Navigator.pop(context),
+                                icon: const Icon(Icons.close, color: Colors.white),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            l10n.tr(
+                              '${_index + 1} / ${widget.stories.length}',
+                              '${_index + 1} / ${widget.stories.length}',
+                            ),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
                             ),
                           ),
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon: const Icon(Icons.close, color: Colors.white),
-                          ),
+                          const Spacer(),
+                          if (story.music != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: _MusicChip(
+                                music: story.music!,
+                                dark: true,
+                                muted: _muted,
+                                onToggleMute:
+                                    story.music!.hasPreview ? _toggleMute : null,
+                                onOpen: () => _openMusic(story.music!),
+                              ),
+                            ),
+                          if (!placed && story.text.isNotEmpty)
+                            Text(
+                              story.text,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                height: 1.35,
+                              ),
+                            ),
                         ],
                       ),
-                      Text(
-                        l10n.tr(
-                          '${_index + 1} / ${widget.stories.length}',
-                          '${_index + 1} / ${widget.stories.length}',
-                        ),
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                      const Spacer(),
-                      if (story.music != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _MusicChip(
-                            music: story.music!,
-                            dark: true,
-                            muted: _muted,
-                            onToggleMute: _toggleMute,
-                          ),
-                        ),
-                      if (story.text.isNotEmpty)
-                        Text(
-                          story.text,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            height: 1.35,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           );
         },
       ),
@@ -489,6 +660,7 @@ class _MusicChip extends StatelessWidget {
   final bool muted;
   final VoidCallback? onRemove;
   final VoidCallback? onToggleMute;
+  final VoidCallback? onOpen;
 
   const _MusicChip({
     required this.music,
@@ -496,6 +668,7 @@ class _MusicChip extends StatelessWidget {
     this.muted = false,
     this.onRemove,
     this.onToggleMute,
+    this.onOpen,
   });
 
   @override
@@ -566,6 +739,13 @@ class _MusicChip extends StatelessWidget {
                 size: 20,
               ),
             ),
+          if (onOpen != null)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Spotify',
+              onPressed: onOpen,
+              icon: Icon(Icons.open_in_new_rounded, color: fg, size: 18),
+            ),
           if (onRemove != null)
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -635,6 +815,13 @@ class _MusicPickerSheetState extends State<_MusicPickerSheet> {
   }
 
   Future<void> _togglePreview(StoryMusic m) async {
+    if (!m.hasPreview) {
+      final uri = Uri.tryParse(m.openUrl);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      return;
+    }
     try {
       if (_playingId == m.trackId) {
         await _previewPlayer.stop();
@@ -675,6 +862,11 @@ class _MusicPickerSheetState extends State<_MusicPickerSheet> {
                   icon: Icon(Icons.close, color: AppColors.textSecondary),
                 ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Önizleme burada çalar. Tam şarkı Spotify’da açılır.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -757,9 +949,11 @@ class _MusicPickerSheetState extends State<_MusicPickerSheet> {
                                       child: Padding(
                                         padding: const EdgeInsets.all(6),
                                         child: Icon(
-                                          isPlaying
-                                              ? Icons.stop_rounded
-                                              : Icons.play_arrow_rounded,
+                                          !m.hasPreview
+                                              ? Icons.open_in_new_rounded
+                                              : (isPlaying
+                                                  ? Icons.stop_rounded
+                                                  : Icons.play_arrow_rounded),
                                           color: Colors.white,
                                           size: 20,
                                         ),
@@ -779,7 +973,9 @@ class _MusicPickerSheetState extends State<_MusicPickerSheet> {
                                 ),
                               ),
                               subtitle: Text(
-                                m.artist,
+                                m.hasPreview
+                                    ? m.artist
+                                    : '${m.artist} · Spotify’da aç',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(

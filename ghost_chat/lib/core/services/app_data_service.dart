@@ -19,6 +19,7 @@ import 'server_keep.dart';
 import '../chat/ghost_view.dart';
 import '../chat/search_text.dart';
 import 'firestore_rest.dart';
+import 'media_service.dart';
 import 'call_signaling_service.dart';
 import 'market_service.dart';
 import 'push_notification_service.dart';
@@ -352,6 +353,7 @@ class GhostChatMessage {
   GhostChatMessage copyWith({
     String? text,
     String? imageUrl,
+    String? audioDataUri,
     bool clearMedia = false,
     bool? isEdited,
     Map<String, String>? reactions,
@@ -365,7 +367,7 @@ class GhostChatMessage {
       receiverUid: receiverUid,
       text: text ?? this.text,
       imageUrl: clearMedia ? null : (imageUrl ?? this.imageUrl),
-      audioDataUri: clearMedia ? null : audioDataUri,
+      audioDataUri: clearMedia ? null : (audioDataUri ?? this.audioDataUri),
       audioDurationSec: clearMedia ? null : audioDurationSec,
       replyToId: replyToId,
       replyToText: replyToText,
@@ -1003,6 +1005,8 @@ class AppDataService extends ChangeNotifier {
   /// Direkt mesaj gönderme / düzenleme sırasında oluşan E2EE hataları.
   final ValueNotifier<String?> lastDirectMessageError =
       ValueNotifier<String?>(null);
+
+  final Set<String> _e2eeKeyAsked = {};
 
   /// Son `sendDirectMessage` çağrısının asenkron gönderim sonucu (`true` = başarılı).
   Future<bool>? lastSendFuture;
@@ -1672,6 +1676,7 @@ class AppDataService extends ChangeNotifier {
   static const Duration _syncInterval = Duration(seconds: 15);
   static const Duration _pendingGrace = Duration(minutes: 2);
   Timer? _syncTimer;
+  Timer? _messagePoll;
   StreamSubscription<List<Map<String, dynamic>>>? _notifWatch;
   bool _notifWatchPrimed = false;
   bool _foreground = true;
@@ -1682,6 +1687,9 @@ class AppDataService extends ChangeNotifier {
   Future<void>? _e2eeInitFuture;
   String _lastSyncSig = '';
   final Set<String> _cloudMsgIds = {};
+  final Set<String> _heldMessageIds = {};
+  final List<_PendingEncryptedSend> _e2eeOutbox = [];
+  bool _messageRefreshing = false;
   final Set<String> _cloudNotifIds = {};
 
   Future<void> _awaitE2EEInit() async {
@@ -1736,6 +1744,7 @@ class AppDataService extends ChangeNotifier {
     _e2eeInitFuture = e2eeFuture;
     CallSignalingService.instance.init(uid, username: _currentUser?.username);
     _watchNotifications(uid);
+    unawaited(_republishIfKeyRequested(uid));
     _syncTimer?.cancel();
     _lastSyncSig = '';
     () async {
@@ -1744,16 +1753,39 @@ class AppDataService extends ChangeNotifier {
       await syncNow();
     }();
     _syncTimer = Timer.periodic(_syncInterval, (_) => syncNow());
+    _messagePoll?.cancel();
+    if (!FirestoreService.liveMessageStream) {
+      _messagePoll = Timer.periodic(const Duration(seconds: 2), (_) {
+        unawaited(refreshDirectMessages());
+      });
+    }
   }
 
   void _stopSync() {
     _syncTimer?.cancel();
     _syncTimer = null;
+    _messagePoll?.cancel();
+    _messagePoll = null;
     _notifWatch?.cancel();
     _notifWatch = null;
     _notifWatchPrimed = false;
     _e2eeInitFuture = null;
     FirestoreService.restUid = null;
+  }
+
+  Future<void> _republishIfKeyRequested(String uid) async {
+    await _awaitE2EEInit();
+    if (_currentUser?.uid != uid) return;
+    try {
+      final rows = await FirestoreService.fetchNotifications(uid);
+      final pending = rows.any(
+        (n) => n['type'] == 'e2ee_key_request' && n['isRead'] != true,
+      );
+      if (!pending) return;
+      await E2EEService.instance.retryPublishPublicKey();
+    } catch (e) {
+      debugPrint('E2EE anahtar isteği kontrolü: $e');
+    }
   }
 
   void _watchNotifications(String uid) {
@@ -1776,6 +1808,9 @@ class AppDataService extends ChangeNotifier {
         );
         _notifications.insert(0, item);
         changed = true;
+        if (item.type == 'e2ee_key_request' && !item.isRead) {
+          unawaited(E2EEService.instance.retryPublishPublicKey());
+        }
         if (_notifWatchPrimed && !item.isRead && alertsEnabled) {
           unawaited(PushNotificationService.instance.showLocalAlert(
             title: item.title.isEmpty ? 'GHOST CHAT' : item.title,
@@ -2084,7 +2119,12 @@ class AppDataService extends ChangeNotifier {
 
   /// Buluttan tüm verileri çeker ve yerel durumla birleştirir.
   Future<void> syncNow() async {
-    if (_syncing || !isAuthenticated || FirestoreRest.isQuotaBlocked) return;
+    if (_syncing ||
+        _messageRefreshing ||
+        !isAuthenticated ||
+        FirestoreRest.isQuotaBlocked) {
+      return;
+    }
     _syncing = true;
     try {
       await _awaitE2EEInit();
@@ -2249,7 +2289,8 @@ class AppDataService extends ChangeNotifier {
       _chatMessages.forEach((other, list) {
         for (final m in list) {
           if (!newMsgIds.contains(m.id) &&
-              now.difference(m.timestamp) < _pendingGrace) {
+              (now.difference(m.timestamp) < _pendingGrace ||
+                  _heldMessageIds.contains(m.id))) {
             newChats.putIfAbsent(other, () => []).add(m);
           }
         }
@@ -2666,10 +2707,167 @@ class AppDataService extends ChangeNotifier {
       }
       _saveToStorage();
       notifyListeners();
+      await _flushE2eeOutbox();
     } catch (e) {
       debugPrint('Bulut senkronizasyon hatası: $e');
     } finally {
       _syncing = false;
+    }
+  }
+
+  /// Masaüstünde yerel dinleyici yoktur. Gelen mesajları kısa aralıkla çeker.
+  Future<void> refreshDirectMessages() async {
+    if (_messageRefreshing ||
+        _syncing ||
+        !_foreground ||
+        !isAuthenticated ||
+        FirestoreRest.isQuotaBlocked ||
+        FirestoreService.liveMessageStream) {
+      return;
+    }
+    _messageRefreshing = true;
+    try {
+      await _awaitE2EEInit();
+      final me = _currentUser?.uid;
+      if (me == null || !isAuthenticated) return;
+      final cloudMsgs = await FirestoreService.fetchUserMessages(me);
+      var changed = false;
+      for (final m in cloudMsgs) {
+        final sender = '${m['senderUid'] ?? ''}';
+        final receiver = '${m['receiverUid'] ?? ''}';
+        final other = sender == me ? receiver : sender;
+        if (other.isEmpty) continue;
+        final id = '${m['_docId']}';
+        if (_chatMessages[other]?.any((x) => x.id == id) ?? false) continue;
+        final rawMsgText = '${m['messageText'] ?? m['text'] ?? ''}';
+        final wasRawEncrypted = E2EEService.isEncrypted(rawMsgText);
+        String msgText = rawMsgText;
+        if (wasRawEncrypted) {
+          try {
+            msgText = await E2EEService.instance.decrypt(
+              rawMsgText,
+              senderUid: sender,
+              receiverUid: receiver,
+            );
+            if (E2EEService.isEncrypted(msgText) || msgText.isEmpty) {
+              msgText = '🔒 Şifreli mesaj çözülemedi';
+            }
+          } catch (_) {
+            msgText = '🔒 Şifreli mesaj çözülemedi';
+          }
+        }
+        final life = '${m['ghostLife'] ?? ''}';
+        final openedAt = DateTime.tryParse('${m['ghostOpenedAt'] ?? ''}');
+        final expiresAt = DateTime.tryParse('${m['ghostExpiresAt'] ?? ''}');
+        final spent = GhostView.spent(
+          life: life,
+          text: msgText,
+          openedAt: openedAt,
+          expiresAt: expiresAt,
+        );
+        final visibleText = spent ? GhostView.tombstone : msgText;
+        final imgUrl = spent
+            ? null
+            : (m['mediaUrl'] as String? ?? m['imageUrl'] as String?);
+        final stored = GhostChatMessage(
+          id: id,
+          senderUid: sender,
+          receiverUid: receiver,
+          text: visibleText,
+          imageUrl: imgUrl,
+          audioDataUri: spent ? null : m['audioDataUri'] as String?,
+          audioDurationSec:
+              spent ? null : (m['audioDurationSec'] as num?)?.toInt(),
+          timestamp: _dt(m['createdAt']),
+          isRead: m['isRead'] == true,
+          isEncrypted: wasRawEncrypted || m['isEncrypted'] == true,
+          ghostLife: life,
+          ghostExpiresAt: expiresAt,
+          ghostOpenedAt: openedAt ?? (spent ? DateTime.now() : null),
+        );
+        _chatMessages.putIfAbsent(other, () => []).add(stored);
+        changed = true;
+        if (sender != me &&
+            m['isRead'] != true &&
+            _hasCompletedInitialSync &&
+            alertsEnabled) {
+          final senderName = '${m['senderUsername'] ?? 'Bir Hayalet'}';
+          DesktopNotificationService.showNotification(
+            title: '💬 $senderName',
+            body: GhostView.isLife(life)
+                ? 'Tek bakışlık bir gönderi'
+                : (visibleText.isNotEmpty
+                    ? visibleText
+                    : (imgUrl != null ? '📷 Bir fotoğraf gönderdi' : 'Yeni bir mesajın var')),
+          );
+        }
+      }
+      if (changed) {
+        for (final list in _chatMessages.values) {
+          list.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+        }
+        _saveToStorage();
+        notifyListeners();
+      }
+      await _flushE2eeOutbox();
+    } catch (e) {
+      debugPrint('Mesaj yenileme hatası: $e');
+    } finally {
+      _messageRefreshing = false;
+    }
+  }
+
+  Future<void> _flushE2eeOutbox() async {
+    if (_e2eeOutbox.isEmpty || !isAuthenticated) return;
+    final me = _currentUser?.uid;
+    if (me == null) return;
+    final pending = List<_PendingEncryptedSend>.of(_e2eeOutbox);
+    for (final item in pending) {
+      try {
+        await _awaitE2EEInit();
+        var wireText = item.text;
+        if (item.text.isNotEmpty) {
+          wireText = await E2EEService.instance.encryptFor(
+            item.receiverUid,
+            item.text,
+            allowPlaintextIfPeerUnregistered: true,
+          );
+          if (!E2EEService.isEncrypted(wireText)) continue;
+        }
+        final sentEncrypted = item.text.isNotEmpty
+            ? E2EEService.isEncrypted(wireText)
+            : E2EEService.instance.isReady;
+        await FirestoreService.sendMessage(
+          id: item.id,
+          receiverUid: item.receiverUid,
+          messageText: wireText,
+          mediaUrl: item.imageUrl,
+          audioDataUri: item.audioDataUri,
+          audioDurationSec: item.audioDurationSec,
+          replyToId: item.replyToId,
+          replyToText: (item.replyToText != null &&
+                  item.replyToText!.isNotEmpty &&
+                  sentEncrypted)
+              ? '🔒 Şifreli mesaj'
+              : item.replyToText,
+          replyToSender: item.replyToSender,
+          senderUid: me,
+          senderUsername: currentUser.username,
+          ghostLife: item.ghostLife,
+          ghostExpiresAt: item.expires,
+          isEncrypted: sentEncrypted,
+        );
+        _e2eeOutbox.removeWhere((p) => p.id == item.id);
+        _heldMessageIds.remove(item.id);
+        unawaited(PushNotificationService.instance.sendPushToUser(
+          targetUid: item.receiverUid,
+          fromUid: me,
+          title: '@${currentUser.username}',
+          body: item.ghostLife.isNotEmpty
+              ? 'Tek bakışlık bir gönderi'
+              : '🔒 Yeni şifreli mesaj',
+        ));
+      } catch (_) {}
     }
   }
 
@@ -3294,6 +3492,30 @@ class AppDataService extends ChangeNotifier {
     // Firestore'a E2EE ile şifrelenmiş olarak gönder + Push tetikle
     lastSendFuture = () async {
       await _awaitE2EEInit();
+      var wireAudio = audioDataUri;
+      if (wireAudio != null && wireAudio.startsWith('data:audio/')) {
+        final uploaded = await MediaService.uploadAudioDataUri(wireAudio);
+        if (uploaded != wireAudio) {
+          wireAudio = uploaded;
+          final localList = _chatMessages[receiverUid];
+          final idx = localList?.indexWhere((m) => m.id == msg.id) ?? -1;
+          if (localList != null && idx >= 0) {
+            localList[idx] = localList[idx].copyWith(audioDataUri: uploaded);
+          }
+        }
+      }
+      if (wireAudio != null &&
+          wireAudio.startsWith('data:') &&
+          wireAudio.length > 500000) {
+        _emitDirectMessageError(
+            'Ses kaydı yüklenemedi. Bağlantıyı kontrol edip tekrar dene.');
+        final list = _chatMessages[receiverUid];
+        list?.removeWhere((m) => m.id == msg.id);
+        if (list != null && list.isEmpty) _chatMessages.remove(receiverUid);
+        _saveToStorage();
+        notifyListeners();
+        return false;
+      }
       String wireText = sanitized;
       if (E2EEService.instance.isReady) {
         try {
@@ -3309,6 +3531,40 @@ class AppDataService extends ChangeNotifier {
           }
         } catch (e) {
           debugPrint('🚨 E2EE gönderim engellendi: $e');
+          final missingKey = e is E2EETofuException &&
+              e.message.contains('sunucuda yok');
+          if (missingKey) {
+            if (_e2eeKeyAsked.add(receiverUid)) {
+              unawaited(FirestoreService.createNotification(
+                userUid: receiverUid,
+                type: 'e2ee_key_request',
+                title: 'Şifreleme anahtarı gerekli',
+                body: 'Sana şifreli mesaj gönderilebilmesi için uygulamayı aç.',
+                relatedUserUid: currentUser.uid,
+                sendPush: false,
+              ));
+            }
+            _heldMessageIds.add(msg.id);
+            _e2eeOutbox.removeWhere((p) => p.id == msg.id);
+            _e2eeOutbox.add(_PendingEncryptedSend(
+              id: msg.id,
+              receiverUid: receiverUid,
+              text: sanitized,
+              imageUrl: imageUrl,
+              audioDataUri: wireAudio,
+              audioDurationSec: audioDurationSec,
+              replyToId: replyToId,
+              replyToText: replyToText,
+              replyToSender: replyToSender,
+              ghostLife: life,
+              expires: expires,
+            ));
+            _emitDirectMessageError(
+                'Mesaj bekliyor. Karşı taraf uygulamayı açınca gönderilecek.');
+            _saveToStorage();
+            notifyListeners();
+            return false;
+          }
           final list = _chatMessages[receiverUid];
           if (list != null) {
             list.removeWhere((m) => m.id == msg.id);
@@ -3347,7 +3603,7 @@ class AppDataService extends ChangeNotifier {
           receiverUid: receiverUid,
           messageText: wireText,
           mediaUrl: imageUrl,
-          audioDataUri: audioDataUri,
+          audioDataUri: wireAudio,
           audioDurationSec: audioDurationSec,
           replyToId: replyToId,
           replyToText: wireReplyToText,
@@ -4920,4 +5176,32 @@ class AppDataService extends ChangeNotifier {
     _lastReadTimestamps[channelId] = DateTime.now();
     notifyListeners();
   }
+}
+
+class _PendingEncryptedSend {
+  final String id;
+  final String receiverUid;
+  final String text;
+  final String? imageUrl;
+  final String? audioDataUri;
+  final int? audioDurationSec;
+  final String? replyToId;
+  final String? replyToText;
+  final String? replyToSender;
+  final String ghostLife;
+  final DateTime? expires;
+
+  const _PendingEncryptedSend({
+    required this.id,
+    required this.receiverUid,
+    required this.text,
+    this.imageUrl,
+    this.audioDataUri,
+    this.audioDurationSec,
+    this.replyToId,
+    this.replyToText,
+    this.replyToSender,
+    required this.ghostLife,
+    this.expires,
+  });
 }

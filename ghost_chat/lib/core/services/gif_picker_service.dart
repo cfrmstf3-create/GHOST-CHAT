@@ -66,7 +66,8 @@ class GifPickerService {
 
   static Future<List<GifItem>> search(String query) async {
     final q = query.trim();
-    if (_tenorKey.isNotEmpty && q.isNotEmpty) {
+    if (q.isEmpty) return builtInGifs;
+    if (_tenorKey.isNotEmpty) {
       try {
         final uri = Uri.https('tenor.googleapis.com', '/v2/search', {
           'q': q,
@@ -97,7 +98,57 @@ class GifPickerService {
       } catch (_) {}
     }
 
-    return searchBuiltIn(q);
+    final local = searchBuiltIn(q);
+    if (local.isNotEmpty) return local;
+    final commons = await _searchCommons(q);
+    if (commons.isNotEmpty) return commons;
+    return const [];
+  }
+
+  static Future<List<GifItem>> _searchCommons(String query) async {
+    try {
+      final uri = Uri.https('commons.wikimedia.org', '/w/api.php', {
+        'action': 'query',
+        'format': 'json',
+        'generator': 'search',
+        'gsrsearch': '$query filemime:image/gif',
+        'gsrnamespace': '6',
+        'gsrlimit': '12',
+        'prop': 'imageinfo',
+        'iiprop': 'url|mime',
+        'origin': '*',
+      });
+      final res = await http.get(
+        uri,
+        headers: const {
+          'User-Agent': 'GhostChat/4.4 (https://ghost-chat-ae9f9.web.app)',
+          'Accept': 'application/json',
+        },
+      ).timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return const [];
+      final body = jsonDecode(res.body);
+      final queryNode = body is Map ? body['query'] : null;
+      final pages = queryNode is Map ? queryNode['pages'] : null;
+      if (pages is! Map) return const [];
+      final parsed = <GifItem>[];
+      for (final row in pages.values) {
+        if (row is! Map) continue;
+        final info = row['imageinfo'];
+        if (info is! List || info.isEmpty || info.first is! Map) continue;
+        final first = info.first as Map;
+        final mime = '${first['mime'] ?? ''}';
+        final url = '${first['url'] ?? ''}';
+        if (url.isEmpty) continue;
+        if (mime != 'image/gif' && !url.toLowerCase().endsWith('.gif')) {
+          continue;
+        }
+        final title = '${row['title'] ?? query}'.replaceFirst('File:', '');
+        parsed.add(GifItem(title: title, url: url, tag: query));
+      }
+      return parsed;
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// Yerleşik katalogda Türkçe/aksan duyarsız arama (ör. "alkis" → "Alkış").

@@ -22,12 +22,17 @@ service firebase.storage {
              && request.resource.size <= 10 * 1024 * 1024;
     }
 
+    function isAllowedAudio() {
+      return request.resource.contentType.matches('audio/(mp4|mpeg|wav|x-wav|webm|aac|mp3|x-m4a|m4a)')
+             && request.resource.size <= 8 * 1024 * 1024;
+    }
+
     // Kullanıcıya özel yükleme dizini (tercih edilen yol)
     match /uploads/{userId}/{fileName} {
       allow read: if isAuthenticated();
       allow create, update: if isAuthenticated()
                             && request.auth.uid == userId
-                            && (isAllowedImage() || isAllowedVideo() || isAllowedDocument());
+                            && (isAllowedImage() || isAllowedVideo() || isAllowedDocument() || isAllowedAudio());
       allow delete: if isAuthenticated() && request.auth.uid == userId;
     }
 
@@ -37,7 +42,7 @@ service firebase.storage {
       allow create: if isAuthenticated()
                     && request.resource.metadata != null
                     && request.resource.metadata.uploadedBy == request.auth.uid
-                    && (isAllowedImage() || isAllowedVideo() || isAllowedDocument());
+                    && (isAllowedImage() || isAllowedVideo() || isAllowedDocument() || isAllowedAudio());
       allow delete: if isAuthenticated()
                     && resource.metadata.uploadedBy == request.auth.uid;
     }
